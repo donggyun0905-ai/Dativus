@@ -6,6 +6,7 @@
 ---
 
 ## 💡 프로젝트 개요
+본 저장소는 팀 프로젝트 Dativus를 기반으로 본인이 이어서 개발 중인 개인 사본입니다. (원본: carrot-Dativus/Dativus)
 
 다티부스(Dativus)는 단순한 단일 LLM 호출을 넘어, LangGraph를 활용한 다중 에이전트(Multi-Agent) 협업 및 라우팅 구조를 통해 할루시네이션을 최소화하고 응답 품질을 극대화하는 AI 챗봇 시스템입니다.
 
@@ -95,7 +96,7 @@ FastAPI 컨테이너 최초 실행 시 자동으로 다운로드됩니다 **(약
 ### 1. 저장소 클론
 
 ```bash
-git clone https://github.com/carrot-Dativus/Dativus.git
+git clone https://github.com/donggyun0905-ai/Dativus.git
 cd Dativus
 ```
 
