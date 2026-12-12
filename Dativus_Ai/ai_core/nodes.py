@@ -40,6 +40,7 @@ from database.memory_store import (
     format_episodic_context,
     CONSOLIDATE_THRESHOLD as _EP_CONSOLIDATE_THRESHOLD,
 )
+from database.memory import record_turn, recall
 from langchain_ollama import ChatOllama
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -80,12 +81,16 @@ _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 local_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=1500, base_url=_ollama_url)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
 clarify_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+# Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
+# 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
+GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
+GROQ_MAIN_MODEL = os.getenv("GROQ_MAIN_MODEL", "openai/gpt-oss-120b")
 # 라우팅 · Critic · 대시보드 — 속도 우선
-external_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.1-8b-instant", max_tokens=1500)
-# 전문 분석 — 품질 우선 (70B)
-expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.3-70b-versatile", max_tokens=2000)
-# 코딩/수학 · 재작성 — 정밀도 우선 (70B)
-coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.3-70b-versatile", max_tokens=3000)
+external_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_FAST_MODEL, max_tokens=1500)
+# 전문 분석 — 품질 우선
+expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=2000)
+# 코딩/수학 · 재작성 — 정밀도 우선
+coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=3000)
 
 
 # ==========================================
@@ -584,19 +589,13 @@ def conversation_memory_node(state: AgentState):
 
     # 이전 턴 에피소딕 저장 + 시맨틱 통합 (백그라운드)
     # 동기 저장 → 저장 완료 후 로딩해야 이번 턴에 반영됨
-    if workspace_id and history_list:
-        save_episode_from_history(workspace_id, history_list)
-        ep_count = count_episodes(workspace_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(workspace_id, limit=20)
-            threading.Thread(
-                target=consolidate_to_semantic,
-                args=(workspace_id, ep_text, local_llm),
-                daemon=True,
-            ).start()
-
-    episodic_ctx = format_episodic_context(workspace_id, limit=5) if workspace_id else ""
-    semantic_ctx = load_semantic_facts(workspace_id, limit=6) if workspace_id else ""
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다 (되묻기·동기 API 포함)
+    # 시맨틱 사실은 질문과 관련 있는 것부터 (사실이 적으면 전부)
+    # 관련 없는 기억이 가벼운 대화에 섞이지 않게: 이 질문에서 사실들 평균보다 0.07 이상 유사한 것만.
+    # 고정 기준(0.45)은 잡담도 통과시켰다 (2026-12-12 PC 실측). 0.07은 사실 4개짜리 한 곳에서 본 추측값.
+    # 사용자 이름은 기준과 상관없이 넣는다
+    episodic_ctx, semantic_ctx = recall(workspace_id, state.get("query", ""), model, semantic_limit=6,
+                                        min_margin=float(os.getenv("SEMANTIC_MIN_MARGIN", "0.07")))
 
     turn_info = f"{len(history_list)}턴 대화 맥락" if history_list else "이전 대화 없음"
     mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
@@ -611,17 +610,7 @@ def code_search_node(state: AgentState):
     workspace_id = state.get("workspace_id")
     history_list = state.get("history", [])
 
-    # 동기 저장
-    if workspace_id and history_list:
-        save_episode_from_history(workspace_id, history_list)
-        ep_count = count_episodes(workspace_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(workspace_id, limit=20)
-            threading.Thread(
-                target=consolidate_to_semantic,
-                args=(workspace_id, ep_text, local_llm),
-                daemon=True,
-            ).start()
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다
 
     print(f"📚 [레퍼런스 검색] 코드 예시·기술 문서 검색 중...")
 
@@ -692,11 +681,7 @@ def query_rewriter_node(state: AgentState):
 
 def _save_episode_and_maybe_consolidate(ws_id: str, history_list: list):
     """에피소딕 저장 + threshold 도달 시 시맨틱 통합. 모든 에이전트 경로에서 공유."""
-    save_episode_from_history(ws_id, history_list)
-    ep_count = count_episodes(ws_id)
-    if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-        ep_text = format_episodic_context(ws_id, limit=20)
-        consolidate_to_semantic(ws_id, ep_text, local_llm)
+    record_turn(ws_id, history_list, local_llm)
 
 
 def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: list = None):
@@ -704,11 +689,7 @@ def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: li
     에피소드 저장은 selective_search_node 진입 시 동기적으로 이미 완료됨."""
 
     # ── Phase 2 Item 8: 시맨틱 통합만 (에피소드는 이미 동기 저장됨) ────────
-    if ws_id and history_list:
-        ep_count = count_episodes(ws_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(ws_id, limit=20)
-            consolidate_to_semantic(ws_id, ep_text, local_llm)
+    # 에피소드 저장과 시맨틱 통합은 요청 끝의 record_exchange가 맡는다
 
     # ── 기존 GraphRAG 트리플 추출 + 저장 ────────────────────────────────
     new_triples = _extract_triples(history_str, query)
@@ -776,15 +757,10 @@ def selective_search_node(state: AgentState):
 
     # 동기 저장 → 저장 완료 후 로딩 (이번 턴에 반영)
     history_list_top = state.get("history", [])
-    if workspace_id and history_list_top:
-        save_episode_from_history(workspace_id, history_list_top)
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다
 
     # ── Fix 2: 에피소딕/시맨틱 메모리는 레인과 무관하게 항상 로딩 ─────────────
-    episodic_ctx = format_episodic_context(workspace_id, limit=5) if workspace_id else ""
-    semantic_ctx = (
-        load_semantic_facts_for_query(workspace_id, main_query, model, limit=8)
-        if workspace_id else ""
-    )
+    episodic_ctx, semantic_ctx = recall(workspace_id, main_query, model, semantic_limit=8)
     if episodic_ctx or semantic_ctx:
         mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
         print(f"🧠 [Memory] 메모리 계층 로딩 완료 ({mem_info})")
@@ -1135,11 +1111,12 @@ def general_agent_node(state: AgentState):
 
     # Phase 2 Item 8: conversation_memory_node가 로딩한 단/장기 메모리
     episodic_ctx = (state.get("episodic_context", "") or "")[:400]
-    semantic_ctx = (state.get("semantic_context", "") or "")[:200]
+    semantic_ctx = (state.get("semantic_context", "") or "")[:600]
 
     # 기억 관련 질문 판단 — 세션 내·외 모두 커버
     memory_keywords = ["방금", "기억", "아까", "이전에", "뭐 물어", "뭐라고", "말했잖", "어떤 질문",
-                       "지난번", "저번에", "전에 했던", "예전에"]
+                       "지난번", "저번에", "전에 했던", "예전에",
+                       "내 이름", "나에 대해", "내가 누구", "나 알아", "나를 알아", "내 취향", "내가 좋아"]
     is_memory_query = any(kw in query for kw in memory_keywords)
 
     # 에피소딕/시맨틱: 기억 질문이거나 현재 쿼리와 토픽 단어가 겹칠 때만 주입
@@ -1157,9 +1134,15 @@ def general_agent_node(state: AgentState):
         else:
             episodic_section = f"[이전 대화 참고]\n{episodic_ctx}"
 
+    # 장기 기억(SemanticFact)은 사용자에 대해 정리된 짧은 사실이라 항상 넣는다.
+    # 전에는 기억 단어나 단어 겹침이 있을 때만 넣어서 "내 이름 알아?"에 답하지 못했다.
     semantic_section = ""
-    if semantic_ctx and (is_memory_query or _has_topic_overlap(semantic_ctx)):
-        semantic_section = f"[팀 장기 지식]\n{semantic_ctx}"
+    if semantic_ctx:
+        semantic_section = (
+            f"[사용자에 대해 기억하는 사실 — 질문에 답하는 데 직접 필요할 때만 활용. "
+            f"인사·잡담·감사 같은 가벼운 말에는 이 사실을 꺼내지 말 것]\n"
+            f"{semantic_ctx}"
+        )
 
     memory_instruction = (
         "반드시 위의 이전 대화 기록에서 실제 내용을 찾아 구체적으로 답하세요. "
@@ -1176,7 +1159,7 @@ def general_agent_node(state: AgentState):
         persona_block,
         GENERAL_OUTPUT_FORMAT,
         "당신은 친절한 대화 요원입니다.",
-        "내부 섹션 헤더([이전 대화 기록], [팀 장기 지식], [이전 대화] 등)를 절대 답변에 그대로 출력하지 마세요.",
+        "내부 섹션 헤더([이전 대화 기록], [사용자에 대해 기억하는 사실], [이전 대화] 등)를 절대 답변에 그대로 출력하지 마세요.",
         episodic_section,
         semantic_section,
         history_section,

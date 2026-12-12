@@ -26,6 +26,7 @@ from ai_core.nodes import pop_pending_logs
 from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
+from database.memory import record_exchange as _record_exchange
 _graph_ensure()
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -137,19 +138,39 @@ async def chat_with_ai(
 
     latency = round(time.time() - start_time, 2)
     final_answer = result.get("final_answer", "")
+    _remember_exchange(workspace_id, user_id, body.query,
+                       final_answer or result.get("clarify_question", ""),
+                       "clarify" if result.get("need_clarification") else result.get("target_agent_name", ""))
     estimated_tokens = int((len(body.query) + len(final_answer)) * 0.8)
 
     print(f"⏱️ [운영 로그] 일반 동기식 답변 생성 완료.")
     print(f"   ➔ 소요 시간: {latency}초 | 소모 토큰 추정: {estimated_tokens} Tokens")
     print(f"==================================================================")
 
+    clarify = bool(result.get("need_clarification"))
     return {
         "status": "success",
         "query": body.query,
-        "answer": final_answer,
+        # 되묻기로 끝나면 최종 답이 없으므로 되묻는 질문을 답으로 돌려준다
+        "answer": final_answer or (result.get("clarify_question", "") if clarify else ""),
+        "need_clarification": clarify,
+        "clarify_options": result.get("clarify_options", []) if clarify else [],
         "latency": latency,
         "tokens": estimated_tokens
     }
+
+
+def _remember_exchange(workspace_id, user_id, query: str, answer: str, agent: str):
+    """이번 턴을 단기 기억에 적고 Brain_Data로 보낸다. 응답을 막지 않도록 백그라운드 스레드에서."""
+    if not workspace_id or not answer:
+        return
+    import threading as _th
+    _th.Thread(
+        target=_record_exchange,
+        args=(workspace_id, query, answer, _local_llm),
+        kwargs={"user_id": user_id or "", "agent": agent or ""},
+        daemon=True,
+    ).start()
 
 
 def _send_webhook(url: str, document_id: str, status: str, bearer_token: str = ""):
@@ -308,6 +329,8 @@ async def chat_with_ai_stream(
 
         queue = asyncio.Queue()
         current_multi_agent_responses = []
+        routed_agent = body.force_agent or ""   # 이번 턴을 맡은 경로 (기억 기록용)
+        clarify_text = ""
 
         async def run_langgraph():
             try:
@@ -372,6 +395,7 @@ async def chat_with_ai_stream(
 
                             if node_name == "supervisor" and is_dict:
                                 target = output.get("target_agent_name", "")
+                                routed_agent = target or routed_agent
                                 if target in ("general_agent", "expert_agent", "coding_math_agent"):
                                     yield f"data: [ROUTE]{target}\n\n"
                                     _tracer.record_routing(_trace_id, target)
@@ -379,6 +403,8 @@ async def chat_with_ai_stream(
                             elif node_name == "clarify" and is_dict and output.get("need_clarification"):
                                 # 역질문 이벤트 즉시 전송
                                 import json as _json
+                                clarify_text = output.get("clarify_question", "")
+                                routed_agent = "clarify"
                                 payload = {
                                     "question": output.get("clarify_question", ""),
                                     "options": output.get("clarify_options", []),
@@ -490,6 +516,11 @@ async def chat_with_ai_stream(
 
         latency = round(time.time() - start_time, 2)
         estimated_tokens = int((len(body.query) + len(current_final_answer)) * 0.8)
+
+        # 이번 턴을 바로 기억에 적는다 (되묻기로 끝난 턴도 포함)
+        _remember_exchange(workspace_id, user_id, body.query,
+                           _clean_final_answer(current_final_answer) if current_final_answer else clarify_text,
+                           routed_agent)
 
         yield f"data: [LOG]소요 시간: {latency}초 | 소모 토큰: {estimated_tokens}\n\n"
         await asyncio.sleep(0.05)
@@ -629,7 +660,7 @@ class OptimizeRequest(BaseModel):
 async def optimize_system_prompt(request: OptimizeRequest):
     print("🧠 [Auto-Optimizer] 오답 노트 분석 및 프롬프트 자가 진화 시작...")
 
-    optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.1-8b-instant")
+    optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
 
     log_text = ""
     for i, log in enumerate(request.logs):
@@ -757,3 +788,44 @@ async def get_traces(n: int = 50, token_payload: dict = Depends(verify_token)):
     """최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
     records = await asyncio.to_thread(_tracer.load_recent_traces, n)
     return {"count": len(records), "traces": records}
+
+# --------------------------------------------------------------------------
+# Brain_Data 수면 재생 → 장기 기억 통합 (docs/brain-data-integration.md)
+# 사용자 JWT가 아니라 서비스 간 공유 비밀(BRAIN_SERVICE_TOKEN)로 인증한다.
+# BRAIN_SERVICE_TOKEN이 비어 있으면 이 API는 꺼져 있다.
+# --------------------------------------------------------------------------
+import hmac as _hmac
+from database.memory import consolidate_sleep as _consolidate_sleep
+
+
+class SleepEpisode(BaseModel):
+    event_id: Optional[str] = None
+    ts_ms: Optional[int] = None
+    kind: Optional[str] = "casual"
+    score: Optional[float] = 0.0
+    user: str
+    ai: Optional[str] = ""
+
+
+class SleepConsolidateRequest(BaseModel):
+    workspace_id: str
+    episodes: list[SleepEpisode]
+
+
+def _verify_brain_token(request: Request):
+    expected = os.getenv("BRAIN_SERVICE_TOKEN", "")
+    given = request.headers.get("X-Brain-Token", "")
+    if not expected:
+        raise HTTPException(status_code=403, detail="수면 재생 API가 꺼져 있습니다 (BRAIN_SERVICE_TOKEN 미설정).")
+    if not _hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Brain 서비스 토큰이 올바르지 않습니다.")
+
+
+@app.post("/api/v1/memory/consolidate")
+async def sleep_consolidate(req: SleepConsolidateRequest, request: Request):
+    """Brain_Data가 밤마다 고른 단기 기억을 장기 기억(Neo4j SemanticFact)으로 통합."""
+    _verify_brain_token(request)
+    episodes = [e.model_dump() for e in req.episodes]
+    result = await asyncio.to_thread(_consolidate_sleep, req.workspace_id, episodes, _local_llm)
+    print(f"🌙 [SleepReplay] ws={req.workspace_id[:8]}… 턴 {len(episodes)}개 → 묶음 {result['chunks']}, 사실 {result['facts']}개")
+    return {"status": "success", "received": len(episodes), **result}

@@ -139,3 +139,6 @@ xxhash==3.6.0
 yarl==1.23.0
 zipp==3.23.0
 zstandard==0.25.0
+
+# Brain_Data 연결용 Kafka 발행기 (BRAIN_KAFKA_BOOTSTRAP을 비우면 쓰지 않음)
+confluent-kafka>=2.6

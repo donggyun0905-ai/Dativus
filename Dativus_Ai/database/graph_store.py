@@ -543,7 +543,7 @@ def get_triples_raw(workspace_id: str, limit: int = 60) -> list:
 # ──────────────────────────────────────────────
 # Semantic Memory (장기 지식 저장소) — Phase 2 Item 8
 # ──────────────────────────────────────────────
-_SEMANTIC_FACT_TYPES = {"user_preference", "domain_expertise", "recurring_topic", "key_decision"}
+_SEMANTIC_FACT_TYPES = {"user_identity", "user_preference", "domain_expertise", "recurring_topic", "key_decision"}
 _SEMANTIC_CONSOLIDATE_INTERVAL = 300  # 동일 워크스페이스에서 5분에 1회만 통합
 _last_consolidate: dict = {}
 
@@ -592,9 +592,15 @@ def load_semantic_facts(workspace_id: str, limit: int = 10) -> str:
     return text
 
 
-def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: int = 8) -> str:
+def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: int = 8,
+                                  min_score: float | None = None, min_margin: float | None = None) -> str:
     """현재 쿼리와 임베딩 유사도 기준으로 관련도 높은 시맨틱 사실 반환.
     팩트가 limit 이하면 정렬 없이 전체 반환, 초과하면 상위 limit개만.
+    min_score를 주면 유사도가 그보다 낮은 사실은 뺀다.
+    min_margin을 주면 '이 질문에서 사실들 평균 유사도보다 min_margin 이상 높은' 사실만 남긴다.
+    bge-m3는 관계없는 짧은 한국어 문장끼리도 0.38~0.50이 나와 고정 기준으로는 나뉘지 않는다
+    (2026-12-12 PC 실측: 잡담의 무관한 사실 +0.03~0.05, 관련 사실 +0.08~0.28). 사실이 3개 미만이면 평균이
+    의미가 없어 이 조건은 쓰지 않는다. 사용자 이름(user_identity 중 '이름')은 항상 넣는다.
     """
     if not workspace_id or not query:
         return ""
@@ -606,7 +612,7 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
         rows = result.data()
     if not rows:
         return ""
-    if len(rows) <= limit:
+    if len(rows) <= limit and min_score is None and min_margin is None:
         return "\n".join(f"[{row['ft']}] {row['content']}" for row in rows)
     # 임베딩 유사도로 상위 limit개 선택
     import numpy as np
@@ -614,27 +620,62 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
     contents = [row["content"] for row in rows]
     fact_embs = model.encode(contents, normalize_embeddings=True, batch_size=64)
     scores = np.array(fact_embs) @ np.array(query_emb)   # shape (N,)
-    top_indices = np.argsort(scores)[::-1][:limit]
-    print(f"🧠 [SemanticMemory] 관련도 필터: {len(rows)}개 → 상위 {limit}개 선택")
+    mean = float(scores.mean())
+    use_margin = min_margin is not None and len(rows) >= 3
+
+    def _keep(i: int) -> bool:
+        if rows[i]["ft"] == "user_identity" and "이름" in rows[i]["content"]:
+            return True
+        if min_score is not None and scores[i] < min_score:
+            return False
+        if use_margin and scores[i] - mean < min_margin:
+            return False
+        return True
+
+    top_indices = [i for i in np.argsort(scores)[::-1][:limit] if _keep(i)]
+    print(f"🧠 [SemanticMemory] 관련도 필터: {len(rows)}개 → {len(top_indices)}개 선택")
     return "\n".join(f"[{rows[i]['ft']}] {rows[i]['content']}" for i in top_indices)
 
 
-def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm) -> int:
+def _norm_fact(text: str) -> str:
+    """같은 문장 판정용: 공백·문장부호·끝맺음 차이를 없앤다."""
+    import re as _re
+    t = _re.sub(r"[\s\.,!?'\"·]+", "", text or "")
+    t = _re.sub(r"(합니다|한다|해요|함)$", "하", t)          # 선호합니다 / 선호한다 → 선호하
+    return _re.sub(r"(입니다|이에요|예요|이다|다|요)$", "", t)
+
+
+def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm,
+                            *, throttle: bool = True, max_facts: int = 3) -> int:
     """에피소딕 메모리 패턴을 추출 → SemanticFact로 승격.
-    5분 스로틀 적용 (반복 호출 비용 절감).
+    5분 스로틀 적용 (반복 호출 비용 절감). 밤 수면 재생은 throttle=False로 부른다.
     """
     if not workspace_id or not episodic_text:
         return 0
-    now = time.time()
-    if now - _last_consolidate.get(workspace_id, 0) < _SEMANTIC_CONSOLIDATE_INTERVAL:
-        return 0
-    _last_consolidate[workspace_id] = now
+    if throttle:
+        now = time.time()
+        if now - _last_consolidate.get(workspace_id, 0) < _SEMANTIC_CONSOLIDATE_INTERVAL:
+            return 0
+        _last_consolidate[workspace_id] = now
 
+    # 이미 저장된 사실을 함께 보여 줘서 같은 뜻을 다시 만들지 않게 한다
+    try:
+        existing = load_semantic_facts(workspace_id, limit=30)
+    except Exception:
+        existing = ""
     prompt = (
-        "다음 대화 에피소드에서 이 워크스페이스에 대해 장기적으로 기억할 중요 사실을 최대 3개 추출하세요.\n"
+        f"다음 대화 에피소드에서 이 사용자에 대해 장기적으로 기억할 중요 사실을 최대 {max_facts}개 추출하세요.\n"
+        "규칙:\n"
+        "- 사실은 반드시 '사용자:'로 시작하는 줄, 즉 사용자가 직접 한 말에서만 뽑으세요. "
+        "'Dati:'(AI)가 추천하거나 예로 든 내용은 사용자의 사실이 아닙니다.\n"
+        "- 주어는 항상 '사용자'로 쓰세요. 이름을 밝혔다면 '사용자 이름은 ○○이다'처럼 따로 하나의 사실로 남기세요.\n"
+        "- [핵심] 표시가 붙은 턴은 사용자가 직접 밝힌 선호·결정·정정·자기 정보이므로 우선 반영하세요.\n"
+        "- 아래 [이미 저장된 사실]과 같은 뜻이면 출력하지 마세요. 새로 알게 된 것만 쓰세요.\n"
         "각 사실은 다음 중 하나로 분류하세요:\n"
+        "  user_identity(이름·직업·사는 곳·가족·반려동물 등 사용자 자신에 대한 사실),\n"
         "  user_preference(사용자 선호/습관), domain_expertise(전문 분야/기술스택),\n"
         "  recurring_topic(반복되는 주제), key_decision(핵심 결정/방향)\n\n"
+        f"[이미 저장된 사실]:\n{existing or '(없음)'}\n\n"
         f"[대화 에피소드]:\n{episodic_text}\n\n"
         '결과를 JSON으로 출력하세요:\n'
         '{"facts": [{"fact_type": "user_preference", "content": "사실 내용"}]}'
@@ -648,11 +689,12 @@ def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm) -> int:
             return 0
         data = _json.loads(m.group(0))
         facts = data.get("facts", [])
+        _norm_existing = {_norm_fact(l.split("] ", 1)[-1]) for l in existing.splitlines() if l.strip()}
         count = 0
-        for f in facts[:3]:
+        for f in facts[:max_facts]:
             ft = f.get("fact_type", "domain_expertise")
             content = f.get("content", "").strip()
-            if content:
+            if content and _norm_fact(content) not in _norm_existing:
                 save_semantic_fact(workspace_id, ft, content)
                 count += 1
         if count:

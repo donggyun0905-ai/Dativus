@@ -6,7 +6,7 @@ import os
 # 주로 초안 작성(External LLM)과 1차 판단에 사용됩니다.
 external_llm = ChatGroq(
     temperature=0.2, # 관리자와 초안 작성용이므로 약간의 일관성 유지
-    model_name="llama3-70b-8192",
+    model_name=os.getenv("GROQ_MAIN_MODEL", "openai/gpt-oss-120b"),   # llama3-70b-8192는 Groq에서 내려감
     api_key=os.environ.get("GROQ_API_KEY"),
     max_retries=1 # 💡 에러 시 빠르게 Fallback(로컬)으로 넘어가도록 재시도 횟수 제한
 )
