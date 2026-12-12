@@ -22,6 +22,8 @@ import threading
 
 from database import brain_bus
 from database.memory_store import (
+    save_episode,
+    prune_episodes,
     save_episode_from_history,
     count_episodes,
     format_episodic_context,
@@ -71,6 +73,34 @@ def record_turn(
     if not workspace_id or not history_list:
         return None
     ep = save_episode_from_history(workspace_id, history_list)
+    if ep:
+        brain_bus.publish_episode(workspace_id, ep, user_id=user_id, agent=agent)
+    if consolidate and llm is not None:
+        maybe_consolidate(workspace_id, llm)
+    return ep
+
+
+def record_exchange(
+    workspace_id: str,
+    user_msg: str,
+    ai_msg: str,
+    llm=None,
+    *,
+    user_id: str = "",
+    agent: str = "",
+    consolidate: bool = True,
+) -> dict | None:
+    """요청이 끝난 직후 이번 턴(질문 + 최종 답)을 바로 기억에 적는다.
+
+    전에는 '다음 요청의 history에서 직전 턴을 꺼내 저장'했다. 그래서
+    ① 다음 요청이 되묻기 경로로 가거나 오지 않으면 턴이 빠지고
+    ② 다음 턴을 맡은 에이전트 이름이 붙고
+    ③ history를 안 보내는 /api/v1/chat에서는 아예 쌓이지 않았다.
+    이 함수는 세 문제를 한 번에 없앤다. 저장한 에피소드를 돌려준다."""
+    if not workspace_id or not (user_msg or "").strip() or not (ai_msg or "").strip():
+        return None
+    ep = save_episode(workspace_id, user_msg, ai_msg)
+    prune_episodes(workspace_id)
     if ep:
         brain_bus.publish_episode(workspace_id, ep, user_id=user_id, agent=agent)
     if consolidate and llm is not None:

@@ -125,6 +125,31 @@ class TestMemoryInterface(unittest.TestCase):
             self.assertFalse(mem.maybe_consolidate("ws-s", MagicMock(), background=False))
         cons.assert_not_called()
 
+    def test_record_exchange_saves_current_turn_with_its_agent(self):
+        import database.memory as mem
+        from database.memory_store import load_recent_episodes
+        with patch.object(mem.brain_bus, "publish_episode") as pub:
+            ep = mem.record_exchange("ws-x", "카프카 파티션이 뭐야?", "어떤 맥락인지 알려 주세요.",
+                                     agent="clarify", consolidate=False)
+        self.assertEqual(ep["user"], "카프카 파티션이 뭐야?")
+        self.assertEqual(pub.call_args.kwargs["agent"], "clarify")
+        self.assertEqual(len(load_recent_episodes("ws-x")), 1)
+
+    def test_record_exchange_skips_empty_answer(self):
+        import database.memory as mem
+        with patch.object(mem.brain_bus, "publish_episode") as pub:
+            self.assertIsNone(mem.record_exchange("ws-x", "질문", "   "))
+        pub.assert_not_called()
+
+    def test_record_exchange_checks_consolidation_every_turn(self):
+        import database.memory as mem
+        from database.memory_store import CONSOLIDATE_THRESHOLD
+        with patch.object(mem.brain_bus, "publish_episode"), \
+             patch.object(mem, "maybe_consolidate") as mc:
+            for i in range(CONSOLIDATE_THRESHOLD):
+                mem.record_exchange("ws-t", f"q{i}", f"a{i}", MagicMock())
+        self.assertEqual(mc.call_count, CONSOLIDATE_THRESHOLD)
+
     def test_recall_empty_workspace(self):
         import database.memory as mem
         self.assertEqual(mem.recall(""), ("", ""))

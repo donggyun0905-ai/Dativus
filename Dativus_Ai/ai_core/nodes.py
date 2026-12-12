@@ -40,7 +40,7 @@ from database.memory_store import (
     format_episodic_context,
     CONSOLIDATE_THRESHOLD as _EP_CONSOLIDATE_THRESHOLD,
 )
-from database.memory import record_turn, recall, maybe_consolidate
+from database.memory import record_turn, recall
 from langchain_ollama import ChatOllama
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -589,10 +589,9 @@ def conversation_memory_node(state: AgentState):
 
     # 이전 턴 에피소딕 저장 + 시맨틱 통합 (백그라운드)
     # 동기 저장 → 저장 완료 후 로딩해야 이번 턴에 반영됨
-    record_turn(workspace_id, history_list, local_llm,
-                user_id=state.get("user_id", ""), agent="general_agent")
-
-    episodic_ctx, semantic_ctx = recall(workspace_id, semantic_limit=6)
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다 (되묻기·동기 API 포함)
+    # 시맨틱 사실은 질문과 관련 있는 것부터 (사실이 적으면 전부)
+    episodic_ctx, semantic_ctx = recall(workspace_id, state.get("query", ""), model, semantic_limit=6)
 
     turn_info = f"{len(history_list)}턴 대화 맥락" if history_list else "이전 대화 없음"
     mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
@@ -607,9 +606,7 @@ def code_search_node(state: AgentState):
     workspace_id = state.get("workspace_id")
     history_list = state.get("history", [])
 
-    # 동기 저장 (+ 기준 도달 시 백그라운드 시맨틱 통합)
-    record_turn(workspace_id, history_list, local_llm,
-                user_id=state.get("user_id", ""), agent="coding_math_agent")
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다
 
     print(f"📚 [레퍼런스 검색] 코드 예시·기술 문서 검색 중...")
 
@@ -688,8 +685,7 @@ def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: li
     에피소드 저장은 selective_search_node 진입 시 동기적으로 이미 완료됨."""
 
     # ── Phase 2 Item 8: 시맨틱 통합만 (에피소드는 이미 동기 저장됨) ────────
-    if ws_id and history_list:
-        maybe_consolidate(ws_id, local_llm, background=False)
+    # 에피소드 저장과 시맨틱 통합은 요청 끝의 record_exchange가 맡는다
 
     # ── 기존 GraphRAG 트리플 추출 + 저장 ────────────────────────────────
     new_triples = _extract_triples(history_str, query)
@@ -757,9 +753,7 @@ def selective_search_node(state: AgentState):
 
     # 동기 저장 → 저장 완료 후 로딩 (이번 턴에 반영)
     history_list_top = state.get("history", [])
-    # 시맨틱 통합은 graph 레인의 _save_graph_async가 백그라운드에서 맡는다
-    record_turn(workspace_id, history_list_top, consolidate=False,
-                user_id=state.get("user_id", ""), agent="expert_agent")
+    # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다
 
     # ── Fix 2: 에피소딕/시맨틱 메모리는 레인과 무관하게 항상 로딩 ─────────────
     episodic_ctx, semantic_ctx = recall(workspace_id, main_query, model, semantic_limit=8)
@@ -1113,11 +1107,12 @@ def general_agent_node(state: AgentState):
 
     # Phase 2 Item 8: conversation_memory_node가 로딩한 단/장기 메모리
     episodic_ctx = (state.get("episodic_context", "") or "")[:400]
-    semantic_ctx = (state.get("semantic_context", "") or "")[:200]
+    semantic_ctx = (state.get("semantic_context", "") or "")[:600]
 
     # 기억 관련 질문 판단 — 세션 내·외 모두 커버
     memory_keywords = ["방금", "기억", "아까", "이전에", "뭐 물어", "뭐라고", "말했잖", "어떤 질문",
-                       "지난번", "저번에", "전에 했던", "예전에"]
+                       "지난번", "저번에", "전에 했던", "예전에",
+                       "내 이름", "나에 대해", "내가 누구", "나 알아", "나를 알아", "내 취향", "내가 좋아"]
     is_memory_query = any(kw in query for kw in memory_keywords)
 
     # 에피소딕/시맨틱: 기억 질문이거나 현재 쿼리와 토픽 단어가 겹칠 때만 주입
@@ -1135,9 +1130,14 @@ def general_agent_node(state: AgentState):
         else:
             episodic_section = f"[이전 대화 참고]\n{episodic_ctx}"
 
+    # 장기 기억(SemanticFact)은 사용자에 대해 정리된 짧은 사실이라 항상 넣는다.
+    # 전에는 기억 단어나 단어 겹침이 있을 때만 넣어서 "내 이름 알아?"에 답하지 못했다.
     semantic_section = ""
-    if semantic_ctx and (is_memory_query or _has_topic_overlap(semantic_ctx)):
-        semantic_section = f"[팀 장기 지식]\n{semantic_ctx}"
+    if semantic_ctx:
+        semantic_section = (
+            f"[사용자에 대해 기억하는 사실 — 질문과 관련 있을 때만 자연스럽게 활용, 관련 없으면 언급하지 말 것]\n"
+            f"{semantic_ctx}"
+        )
 
     memory_instruction = (
         "반드시 위의 이전 대화 기록에서 실제 내용을 찾아 구체적으로 답하세요. "
@@ -1154,7 +1154,7 @@ def general_agent_node(state: AgentState):
         persona_block,
         GENERAL_OUTPUT_FORMAT,
         "당신은 친절한 대화 요원입니다.",
-        "내부 섹션 헤더([이전 대화 기록], [팀 장기 지식], [이전 대화] 등)를 절대 답변에 그대로 출력하지 마세요.",
+        "내부 섹션 헤더([이전 대화 기록], [사용자에 대해 기억하는 사실], [이전 대화] 등)를 절대 답변에 그대로 출력하지 마세요.",
         episodic_section,
         semantic_section,
         history_section,
