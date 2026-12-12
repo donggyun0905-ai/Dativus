@@ -117,7 +117,7 @@ export default function App() {
     items.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tab' ? -1 : 1))
     const target = extractOpenTarget(q)
     const pk = await call('dativus_screen', {
-      kind: 'pick', body: { query: q, target, candidates: items.map((it) => it.name.replace(/\s*-\s*(오디오 재생 중|Audio playing)\s*$/i, '')) },
+      kind: 'pick', body: { query: q, target, candidates: items.map((it) => it.name) },
     })
     const it = items[pk.index]
     if (pk.index < 0 || !it) { showText(`'${target || q}' 창은 못 찾았어...`); return }

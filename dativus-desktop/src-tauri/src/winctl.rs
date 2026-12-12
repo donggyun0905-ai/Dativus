@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 pub struct WinItem {
     /// "window" | "tab"
     pub kind: String,
-    /// 탭이면 탭 이름, 창이면 창 제목
+    /// 고를 때 쓰는 이름 (브라우저가 붙인 "오디오 재생", "메모리 사용량" 같은 꼬리는 뗌)
     pub name: String,
+    /// 브라우저가 보여 준 원래 이름 (다시 찾을 때 이걸로 맞춘다)
+    pub raw: String,
     /// 이 항목이 속한 창 제목
     pub window: String,
     /// 소리가 나는 탭인지 (Chrome/Edge 이름 표시로 판단)
@@ -18,11 +20,23 @@ pub struct WinItem {
     pub index: usize,
 }
 
-/// 탭 이름에 붙는 "소리 재생 중" 표시 (Chrome, Edge 한국어/영어)
+/// 탭 이름에 붙는 "소리 재생 중" 표시. Chrome: "- 오디오 재생 중", Edge: "- 오디오 재생 -".
+/// 맨 "재생"만으로는 판단하지 않는다 (제목에 '수면 재생' 같은 말이 있을 수 있음).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_playing(name: &str) -> bool {
     let n = name.to_lowercase();
-    ["오디오 재생 중", "오디오 재생중", "audio playing", "playing audio", "소리 재생"].iter().any(|k| n.contains(k))
+    ["- 오디오 재생", "audio playing", "playing audio", "- 소리 재생"].iter().any(|k| n.contains(k))
+}
+
+/// 브라우저가 탭 이름 뒤에 붙인 상태 표시를 뗀다
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn clean_name(name: &str) -> String {
+    const MARKERS: [&str; 8] = [
+        " - 오디오 재생", " - 메모리 사용량", " - 음소거", " - 소리 재생",
+        " - Audio playing", " - audio playing", " - Memory usage", " - Muted",
+    ];
+    let end = MARKERS.iter().filter_map(|m| name.find(m)).min().unwrap_or(name.len());
+    name[..end].trim().to_string()
 }
 
 #[cfg(windows)]
@@ -37,7 +51,7 @@ mod imp {
         let Ok(root) = auto.get_root_element() else { return vec![] };
         auto.create_matcher()
             .from(root)
-            .depth(1)
+            .depth(2) // depth(1)은 이 라이브러리에서 아무것도 못 찾는다 (PC 실측)
             .timeout(0)
             .control_type(ControlType::Window)
             .find_all()
@@ -48,7 +62,11 @@ mod imp {
             .collect()
     }
 
+    /// 브라우저 탭 줄의 탭만. 웹 페이지 안의 탭처럼 생긴 버튼(유튜브 '모두', '추천' 등)은 뺀다:
+    /// 부모가 Tab이고, 위로 올라가며 Document(웹 내용)를 거치지 않는 것.
+    /// 최소화된 창은 탭 줄이 안 보여서 빈 목록이 된다 (그때는 창 제목으로 고른다).
     fn tabs_of(auto: &UIAutomation, w: &UIElement) -> Vec<UIElement> {
+        let Ok(walker) = auto.get_control_view_walker() else { return vec![] };
         auto.create_matcher()
             .from(w.clone())
             .depth(12)
@@ -56,6 +74,28 @@ mod imp {
             .control_type(ControlType::TabItem)
             .find_all()
             .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !t.get_name().unwrap_or_default().trim().is_empty())
+            .filter(|t| {
+                let Ok(parent) = walker.get_parent(t) else { return false };
+                if parent.get_control_type().map(|c| c != ControlType::Tab).unwrap_or(true) {
+                    return false;
+                }
+                let mut cur = parent;
+                for _ in 0..15 {
+                    match cur.get_control_type() {
+                        Ok(ControlType::Document) => return false,
+                        Ok(ControlType::Window) => return true,
+                        _ => {}
+                    }
+                    match walker.get_parent(&cur) {
+                        Ok(p) => cur = p,
+                        Err(_) => return true,
+                    }
+                }
+                true
+            })
+            .collect()
     }
 
     fn is_browser(w: &UIElement) -> bool {
@@ -68,14 +108,11 @@ mod imp {
         let mut out = Vec::new();
         for (i, w) in top_windows(&auto).into_iter().enumerate().take(40) {
             let title = w.get_name().unwrap_or_default().trim().to_string();
-            out.push(WinItem { kind: "window".into(), name: title.clone(), window: title.clone(), playing: false, index: i });
+            out.push(WinItem { kind: "window".into(), name: clean_name(&title), raw: title.clone(), window: title.clone(), playing: is_playing(&title), index: i });
             if is_browser(&w) {
                 for t in tabs_of(&auto, &w).into_iter().take(60) {
-                    let name = t.get_name().unwrap_or_default().trim().to_string();
-                    if name.is_empty() {
-                        continue;
-                    }
-                    out.push(WinItem { kind: "tab".into(), playing: is_playing(&name), name, window: title.clone(), index: i });
+                    let raw = t.get_name().unwrap_or_default().trim().to_string();
+                    out.push(WinItem { kind: "tab".into(), playing: is_playing(&raw), name: clean_name(&raw), raw, window: title.clone(), index: i });
                 }
             }
         }
@@ -103,7 +140,7 @@ mod imp {
         if item.kind == "tab" {
             let tab = tabs_of(&auto, &w)
                 .into_iter()
-                .find(|t| t.get_name().unwrap_or_default().trim() == item.name)
+                .find(|t| t.get_name().unwrap_or_default().trim() == item.raw)
                 .ok_or("그 탭이 닫혔어요")?;
             match tab.get_pattern::<UISelectionItemPattern>() {
                 Ok(sp) => sp.select().map_err(|e| e.to_string())?,
@@ -145,6 +182,15 @@ mod tests {
     fn playing_marker() {
         assert!(super::is_playing("Lofi beats - YouTube - 오디오 재생 중"));
         assert!(super::is_playing("Song - YouTube - Audio playing"));
+        assert!(super::is_playing("Lofi - YouTube - 오디오 재생 - 메모리 사용량 높음 - 846 MB"));
         assert!(!super::is_playing("GitHub - Dativus"));
+        assert!(!super::is_playing("수면 재생 목록 - YouTube"));
+    }
+
+    #[test]
+    fn cleans_browser_suffixes() {
+        assert_eq!(super::clean_name("Lofi - YouTube - 오디오 재생 - 메모리 사용량 높음 - 846 MB"), "Lofi - YouTube");
+        assert_eq!(super::clean_name("Song - YouTube - 오디오 재생 중"), "Song - YouTube");
+        assert_eq!(super::clean_name("GitHub - Dativus"), "GitHub - Dativus");
     }
 }
