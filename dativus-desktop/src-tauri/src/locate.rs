@@ -176,46 +176,49 @@ mod imp {
         let result = engine.RecognizeAsync(&bmp).map_err(|e| e.to_string())?.get().map_err(|e| e.to_string())?;
         drop(bmp);
 
-        let t = norm(target);
+        // 줄과 단어 상자를 먼저 모은 뒤, 후보 이름을 순서대로 맞춰 본다
+        type Boxed = (String, (f64, f64, f64, f64));
         let mut screen_text = String::new();
-        let mut hit: Option<(f64, f64, String)> = None;
+        let mut lines: Vec<(String, Vec<Boxed>)> = Vec::new();
         for line in result.Lines().map_err(|e| e.to_string())? {
             let text = line.Text().map(|s| s.to_string()).unwrap_or_default();
             if screen_text.len() < 4000 {
                 screen_text.push_str(&text);
                 screen_text.push('\n');
             }
-            if hit.is_some() || !norm(&text).contains(&t) {
-                continue;
-            }
-            // 줄 안에서 target이 걸친 단어들만 골라 그 영역의 가운데
             let words: Vec<_> = line.Words().map(|v| v.into_iter().collect()).unwrap_or_default();
-            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-            for wd in &words {
-                let wt = norm(&wd.Text().map(|s| s.to_string()).unwrap_or_default());
-                if wt.is_empty() || !(t.contains(&wt) || wt.contains(&t)) {
+            let boxes = words
+                .iter()
+                .filter_map(|wd| {
+                    let r = wd.BoundingRect().ok()?;
+                    let wt = norm(&wd.Text().map(|s| s.to_string()).unwrap_or_default());
+                    Some((wt, (r.X as f64, r.Y as f64, (r.X + r.Width) as f64, (r.Y + r.Height) as f64)))
+                })
+                .collect();
+            lines.push((text, boxes));
+        }
+        let mut hit: Option<(f64, f64, String)> = None;
+        'outer: for cand in candidates(target) {
+            let t = norm(&cand);
+            for (text, boxes) in &lines {
+                if !norm(text).contains(&t) {
                     continue;
                 }
-                if let Ok(r) = wd.BoundingRect() {
-                    x0 = x0.min(r.X as f64);
-                    y0 = y0.min(r.Y as f64);
-                    x1 = x1.max((r.X + r.Width) as f64);
-                    y1 = y1.max((r.Y + r.Height) as f64);
+                let span = |only: bool| {
+                    boxes
+                        .iter()
+                        .filter(|(wt, _)| !only || (!wt.is_empty() && (t.contains(wt.as_str()) || wt.contains(&t))))
+                        .fold(None, |acc: Option<(f64, f64, f64, f64)>, (_, r)| {
+                            Some(match acc {
+                                None => *r,
+                                Some(a) => (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3)),
+                            })
+                        })
+                };
+                if let Some((x0, y0, x1, y1)) = span(true).or_else(|| span(false)) {
+                    hit = Some(((x0 + x1) / 2.0 / scale + mx, (y0 + y1) / 2.0 / scale + my, text.clone()));
+                    break 'outer;
                 }
-            }
-            if x0 == f64::MAX {
-                // 단어 단위로 못 맞추면 줄 전체
-                for wd in &words {
-                    if let Ok(r) = wd.BoundingRect() {
-                        x0 = x0.min(r.X as f64);
-                        y0 = y0.min(r.Y as f64);
-                        x1 = x1.max((r.X + r.Width) as f64);
-                        y1 = y1.max((r.Y + r.Height) as f64);
-                    }
-                }
-            }
-            if x0 != f64::MAX {
-                hit = Some(((x0 + x1) / 2.0 / scale + mx, (y0 + y1) / 2.0 / scale + my, text));
             }
         }
         Ok(match hit {
@@ -225,12 +228,36 @@ mod imp {
     }
 }
 
+/// 찾을 이름 후보: 전체 문장 먼저, 그다음 두 글자 이상 단어를 긴 순서로 (최대 3개)
+#[cfg_attr(not(windows), allow(dead_code))]
+fn candidates(target: &str) -> Vec<String> {
+    let full = target.trim().to_string();
+    let mut out = vec![full.clone()];
+    let mut words: Vec<&str> = full.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+    if words.len() > 1 {
+        words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+        out.extend(words.into_iter().take(2).map(String::from));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn candidates_full_then_words() {
+        assert_eq!(super::candidates("플러그인"), vec!["플러그인"]);
+        assert_eq!(super::candidates("Pull requests"), vec!["Pull requests", "requests", "Pull"]);
+    }
+}
+
 /// UI Automation 먼저, 없으면 OCR
 pub fn locate(target: &str, save_dir: Option<&Path>) -> Result<Located, String> {
     #[cfg(windows)]
     {
-        if let Some(hit) = imp::by_uia(target) {
-            return Ok(hit);
+        for cand in candidates(target) {
+            if let Some(hit) = imp::by_uia(&cand) {
+                return Ok(hit);
+            }
         }
         imp::by_ocr(target, save_dir)
     }
