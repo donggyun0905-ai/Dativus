@@ -54,6 +54,8 @@ pub struct Cand {
     pub name: String,
     pub x: f64,
     pub y: f64,
+    /// 접근성 요소의 상자 [왼, 위, 오른, 아래] (뜻으로 고른 뒤 글자 위치로 보정할 때)
+    pub rect: Option<[f64; 4]>,
 }
 
 #[cfg(windows)]
@@ -128,10 +130,11 @@ mod imp {
         }
         let (_, e, name) = best?;
         let r = e.get_bounding_rectangle().ok()?;
+        let (x, y) = refine([r.get_left() as f64, r.get_top() as f64, r.get_right() as f64, r.get_bottom() as f64], &name);
         Some(Located {
             found: true,
-            x: (r.get_left() + r.get_right()) as f64 / 2.0,
-            y: (r.get_top() + r.get_bottom()) as f64 / 2.0,
+            x,
+            y,
             label: name.chars().take(40).collect(),
             via: "uia".into(),
             screen_text: String::new(),
@@ -180,6 +183,7 @@ mod imp {
                 name,
                 x: (r.get_left() + r.get_right()) as f64 / 2.0,
                 y: (r.get_top() + r.get_bottom()) as f64 / 2.0,
+                rect: Some([r.get_left() as f64, r.get_top() as f64, r.get_right() as f64, r.get_bottom() as f64]),
             });
             if out.len() >= 300 {
                 break;
@@ -188,31 +192,14 @@ mod imp {
         out
     }
 
-    /// 주 모니터 한 장을 Windows OCR로 읽어 target이 있는 줄을 찾는다
-    pub fn by_ocr(target: &str, save_dir: Option<&Path>) -> Result<Located, String> {
+    type Boxed = (String, (f64, f64, f64, f64));
+    type Lines = Vec<(String, Vec<Boxed>)>;
+
+    /// Windows OCR로 줄과 단어 상자를 읽는다. 상자 좌표는 줄인 이미지 기준이라 scale도 돌려준다.
+    fn recognize(img: image::RgbaImage) -> Result<(Lines, f64), String> {
         use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
         use windows::Media::Ocr::OcrEngine;
         use windows::Storage::Streams::DataWriter;
-
-        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
-        let m = monitors
-            .into_iter()
-            .find(|m| m.is_primary().unwrap_or(false))
-            .ok_or("주 모니터를 찾지 못했어요")?;
-        let (mx, my) = (m.x().map_err(|e| e.to_string())? as f64, m.y().map_err(|e| e.to_string())? as f64);
-        let img = m.capture_image().map_err(|e| e.to_string())?;
-
-        // 사용자가 고른 정책: 이미지는 PC에 7일만
-        let image_path = save_dir.and_then(|dir| {
-            std::fs::create_dir_all(dir).ok()?;
-            prune_old(dir);
-            let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-            let path = dir.join(format!("screen-{ts}.jpg"));
-            let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
-            rgb.save_with_format(&path, image::ImageFormat::Jpeg).ok()?;
-            Some(path)
-        });
-
         // OCR 엔진 최대 크기에 맞춰 줄이기
         let max = OcrEngine::MaxImageDimension().unwrap_or(2600) as u32;
         let (w0, h0) = (img.width(), img.height());
@@ -239,16 +226,9 @@ mod imp {
         let result = engine.RecognizeAsync(&bmp).map_err(|e| e.to_string())?.get().map_err(|e| e.to_string())?;
         drop(bmp);
 
-        // 줄과 단어 상자를 먼저 모은 뒤, 후보 이름을 순서대로 맞춰 본다
-        type Boxed = (String, (f64, f64, f64, f64));
-        let mut screen_text = String::new();
         let mut lines: Vec<(String, Vec<Boxed>)> = Vec::new();
         for line in result.Lines().map_err(|e| e.to_string())? {
             let text = line.Text().map(|s| s.to_string()).unwrap_or_default();
-            if screen_text.len() < 4000 {
-                screen_text.push_str(&text);
-                screen_text.push('\n');
-            }
             let words: Vec<_> = line.Words().map(|v| v.into_iter().collect()).unwrap_or_default();
             let boxes = words
                 .iter()
@@ -260,6 +240,83 @@ mod imp {
                 .collect();
             lines.push((text, boxes));
         }
+        Ok((lines, scale))
+    }
+
+    /// 넓은 요소(메뉴 한 줄 전체 등)는 가운데가 글자에서 벗어난다. 그 상자만 OCR로 읽어 글자 위치를 찾는다.
+    pub fn refine(rect: [f64; 4], name: &str) -> (f64, f64) {
+        let [l, t, r, b] = rect;
+        let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+        let (w, h) = (r - l, b - t);
+        if w <= 0.0 || h <= 0.0 || w <= h * 2.5 {
+            return (cx, cy);
+        }
+        // OCR이 안 되면: 아이콘 자리(높이만큼) 다음, 글자 수로 어림한 글자 가운데
+        let guess = (l + (h + name.chars().count() as f64 * 8.0).min(w / 2.0), cy);
+        let Ok(monitors) = xcap::Monitor::all() else { return guess };
+        let Some(m) = monitors.into_iter().find(|m| m.is_primary().unwrap_or(false)) else { return guess };
+        let (mx, my) = (m.x().unwrap_or(0) as f64, m.y().unwrap_or(0) as f64);
+        let Ok(img) = m.capture_image() else { return guess };
+        let pad = 4.0;
+        let x0 = (l - mx - pad).max(0.0) as u32;
+        let y0 = (t - my - pad).max(0.0) as u32;
+        let x1 = ((r - mx + pad) as u32).min(img.width());
+        let y1 = ((b - my + pad) as u32).min(img.height());
+        if x1 <= x0 + 8 || y1 <= y0 + 8 {
+            return guess;
+        }
+        let crop = image::imageops::crop_imm(&img, x0, y0, x1 - x0, y1 - y0).to_image();
+        // 작은 글자는 2배로 키워 읽는 편이 잘 맞는다
+        let crop = image::imageops::resize(&crop, crop.width() * 2, crop.height() * 2, image::imageops::FilterType::CatmullRom);
+        let Ok((lines, s0)) = recognize(crop) else { return guess };
+        let scale = s0 * 2.0;
+        let want = norm(name);
+        let span = lines
+            .iter()
+            .flat_map(|(_, boxes)| boxes.iter())
+            .filter(|(wt, _)| !wt.is_empty() && (want.contains(wt.as_str()) || wt.contains(&want)))
+            .fold(None, |acc: Option<(f64, f64, f64, f64)>, (_, r)| {
+                Some(match acc {
+                    None => *r,
+                    Some(a) => (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3)),
+                })
+            });
+        match span {
+            Some((a, bq, c, d)) => (x0 as f64 + mx + (a + c) / 2.0 / scale, y0 as f64 + my + (bq + d) / 2.0 / scale),
+            None => guess,
+        }
+    }
+
+    /// 주 모니터 한 장을 Windows OCR로 읽어 target이 있는 줄을 찾는다
+    pub fn by_ocr(target: &str, save_dir: Option<&Path>) -> Result<Located, String> {
+
+        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+        let m = monitors
+            .into_iter()
+            .find(|m| m.is_primary().unwrap_or(false))
+            .ok_or("주 모니터를 찾지 못했어요")?;
+        let (mx, my) = (m.x().map_err(|e| e.to_string())? as f64, m.y().map_err(|e| e.to_string())? as f64);
+        let img = m.capture_image().map_err(|e| e.to_string())?;
+
+        // 사용자가 고른 정책: 이미지는 PC에 7일만
+        let image_path = save_dir.and_then(|dir| {
+            std::fs::create_dir_all(dir).ok()?;
+            prune_old(dir);
+            let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+            let path = dir.join(format!("screen-{ts}.jpg"));
+            let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+            rgb.save_with_format(&path, image::ImageFormat::Jpeg).ok()?;
+            Some(path)
+        });
+
+        let (lines, scale) = recognize(img)?;
+        let mut screen_text = String::new();
+        for (text, _) in &lines {
+            if screen_text.len() < 4000 {
+                screen_text.push_str(text);
+                screen_text.push('\n');
+            }
+        }
         let ocr_cands: Vec<Cand> = lines
             .iter()
             .filter_map(|(text, boxes)| {
@@ -270,7 +327,7 @@ mod imp {
                     })
                 })?;
                 let name: String = text.trim().chars().take(60).collect();
-                (!name.is_empty()).then(|| Cand { name, x: (x0 + x1) / 2.0 / scale + mx, y: (y0 + y1) / 2.0 / scale + my })
+                (!name.is_empty()).then(|| Cand { name, x: (x0 + x1) / 2.0 / scale + mx, y: (y0 + y1) / 2.0 / scale + my, rect: None })
             })
             .take(300)
             .collect();
@@ -304,6 +361,19 @@ mod imp {
             Some((x, y, text)) => Located { found: true, x, y, label: text.chars().take(40).collect(), via: "ocr".into(), screen_text, image_path, candidates: vec![] },
             None => Located { found: false, via: "ocr".into(), screen_text, image_path, candidates: ocr_cands, ..Default::default() },
         })
+    }
+}
+
+/// 뜻으로 고른 접근성 요소의 가리킬 점 (넓으면 글자 위치로 보정)
+pub fn refine_point(rect: [f64; 4], name: &str) -> (f64, f64) {
+    #[cfg(windows)]
+    {
+        imp::refine(rect, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0)
     }
 }
 

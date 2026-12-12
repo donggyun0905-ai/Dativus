@@ -125,7 +125,11 @@ export default function App() {
               kind: 'pick', body: { query: q, target, candidates: r.candidates.map((c) => c.name) },
             })
             const c = r.candidates[pk.index]
-            if (pk.index >= 0 && c) Object.assign(r, { found: true, x: c.x, y: c.y, label: c.name, via: `meaning:${pk.via}` })
+            if (pk.index >= 0 && c) {
+              // 넓은 메뉴 줄은 가운데가 글자에서 벗어나므로 그 상자 안 글자 위치로 보정
+              const [x, y] = c.rect ? await call('refine_point', { rect: c.rect, name: c.name }).catch(() => [c.x, c.y]) : [c.x, c.y]
+              Object.assign(r, { found: true, x, y, label: c.name, via: `meaning:${pk.via}` })
+            }
           } catch { /* 서버가 꺼져 있으면 못 찾음으로 */ }
         }
         if (r.found) {
