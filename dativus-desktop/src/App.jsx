@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createEngine } from './engine/engine.js'
+import { createEngine, dayKey } from './engine/engine.js'
+import { classify, createActivityTracker, summarize } from './engine/activity.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists,
+  onCloseRequested, quit, fileExists, activeWindow,
 } from './platform.js'
 import './App.css'
 
@@ -30,6 +31,7 @@ export default function App() {
     muted: store.get('muted') ?? false,
     yandere: store.get('yandere') ?? true,
   }))
+  const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
   const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
   useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
   const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
@@ -75,6 +77,13 @@ export default function App() {
     })
   }, [settings.muted])
 
+  // 반응이 아닌 짧은 안내 말풍선 (예: 오늘 활동 요약)
+  const showText = useCallback((text) => {
+    if (playing.current) return
+    setSay({ id: 'info', text, tone: 'default' })
+    setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), 5_000)
+  }, [])
+
   const emit = useCallback((ev) => react(engine.handle(ev)), [engine, react])
   const emitRef = useRef(emit)
   useEffect(() => { emitRef.current = emit }, [emit])
@@ -88,6 +97,10 @@ export default function App() {
         const idleSec = await idleSeconds()
         setAsleep(idleSec >= SLEEP_AFTER_SEC)
         emit({ type: 'idle_tick', idleSec })
+        // P3: 창 제목으로 활동 분류 (제목은 저장하지 않음)
+        const away = idleSec >= SLEEP_AFTER_SEC
+        const { category, streakSec } = activity.tick(away ? null : classify(await activeWindow()), { away })
+        if (category) emit({ type: 'activity', category, streakSec })
       } catch { emit({ type: 'error' }) }
     }, IDLE_POLL_MS)
 
@@ -262,6 +275,7 @@ export default function App() {
       {menu && (
         <div className="menu">
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
+          <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
           {isTauri && <button onClick={() => quit()}>종료</button>}

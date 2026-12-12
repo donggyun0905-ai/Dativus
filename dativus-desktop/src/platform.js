@@ -53,6 +53,13 @@ export async function idleSeconds() {
   return await t.core.invoke('idle_seconds')
 }
 
+// 맨 앞 창의 앱 이름/제목 (P3). 브라우저 모드에서는 null.
+export async function activeWindow() {
+  const t = await api()
+  if (!t) return null
+  return await t.core.invoke('active_window')
+}
+
 // 닫기 요청을 가로채서 인사할 시간을 번다. handler가 끝나면 창을 닫는다.
 export async function onCloseRequested(handler) {
   const t = await api()
