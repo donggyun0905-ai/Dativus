@@ -1,0 +1,8 @@
+# 로컬 개발용 빠른 빌드: 이미 받아 둔 dativus-fastapi 이미지(torch 등 포함) 위에
+# 새 코드와 빠진 패키지만 얹는다. 처음이라 그 이미지가 없으면 docker-compose.yml로 한 번 정식 빌드하세요.
+ARG BASE_IMAGE=dativus-fastapi:latest
+FROM ${BASE_IMAGE}
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt pytest
+COPY . .

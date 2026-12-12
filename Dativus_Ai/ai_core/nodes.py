@@ -533,7 +533,13 @@ def supervisor_node(state):
 
     # --- 1단계: 시맨틱 점수를 힌트로 LLM에게 전달 → LLM이 항상 최종 결정 ---
     scores = _semantic_score(query)
-    print(f"[Semantic] 유사도: { {k: round(v,2) for k,v in scores.items()} }")
+    # P2: 사용자 만족도가 높았던 부서에 작은 가산점 (-0.05 ~ +0.05). 의도가 분명하면 LLM 판단이 이긴다
+    try:
+        from ai_core.feedback import STATS as _fb
+        scores = {k: v + _fb.bonus(k) for k, v in scores.items()}
+    except Exception:
+        pass
+    print(f"[Semantic] 유사도(+만족도): { {k: round(v,2) for k,v in scores.items()} }")
 
     prompt = f"""당신은 Dativus 시스템의 라우팅 관리자입니다.
 사용자 질문을 보고 가장 적합한 부서를 단 1개만 출력하세요.

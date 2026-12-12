@@ -81,16 +81,20 @@ fn dativus_token() -> Result<String, String> {
 #[derive(Serialize)]
 pub struct ChatReply {
     answer: String,
+    /// 답한 부서 (다음 말로 만족도를 매길 때 돌려보낸다)
+    agent: String,
+    /// Dati가 할 반응 (트리거 id) — P2
+    reaction: Option<String>,
 }
 
 #[tauri::command]
-pub async fn dativus_chat(query: String) -> Result<ChatReply, String> {
+pub async fn dativus_chat(query: String, prev_query: Option<String>, prev_agent: Option<String>) -> Result<ChatReply, String> {
     let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
     let token = dativus_token()?;
     let res = reqwest::Client::new()
         .post(format!("{base}/api/v1/chat"))
         .bearer_auth(token)
-        .json(&serde_json::json!({ "query": query, "session_id": "dati-desktop" }))
+        .json(&serde_json::json!({ "query": query, "session_id": "dati-desktop", "prev_query": prev_query, "prev_agent": prev_agent }))
         .timeout(std::time::Duration::from_secs(120))
         .send()
         .await
@@ -100,7 +104,12 @@ pub async fn dativus_chat(query: String) -> Result<ChatReply, String> {
     if !status.is_success() {
         return Err(format!("AI 서버 오류 {status}: {}", body.get("error").and_then(|v| v.as_str()).unwrap_or("")));
     }
-    Ok(ChatReply { answer: body.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string() })
+    let text = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    Ok(ChatReply {
+        answer: text("answer"),
+        agent: text("agent"),
+        reaction: body.get("reaction").and_then(|v| v.as_str()).map(String::from),
+    })
 }
 
 /// 화면에서 본 것을 기억으로 보낸다 (글자만). 실패해도 화면 동작에는 영향 없음.
@@ -127,6 +136,7 @@ pub async fn dativus_observe(kind: String, query: String, result: String, screen
 pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<serde_json::Value, String> {
     let path = match kind.as_str() {
         "intent" => "/api/v1/screen/intent",
+        "feedback" => "/api/v1/feedback",
         "pick" => "/api/v1/screen/pick",
         _ => return Err("알 수 없는 요청".into()),
     };

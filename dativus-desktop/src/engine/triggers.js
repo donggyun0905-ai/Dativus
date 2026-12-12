@@ -64,6 +64,8 @@ export const TRIGGERS = {
   suggest_better: { tone: 'default', phase: 2, cooldownSec: 30, voice: 'Dativus_Dati_더 좋은 방안을 추천해줄때.mp3', text: '이렇게 해보면 어때?' },
   task_done: { tone: 'default', phase: 2, cooldownSec: 30, voice: 'Dativus_Dati_작업이 끝났을 때.mp3', text: '다 끝났어!' },
   user_tired: { tone: 'sad', phase: 2, cooldownSec: 600, voice: 'Dativus_Dati(슬픈)_사용자가 오늘 너무 힘들다 했을 때.mp3', text: '오늘 많이 힘들었구나.' },
+  // 음성 없음: 다음 말로 보아 직전 답이 빗나갔을 때 (말풍선만)
+  answer_missed: { tone: 'sad', phase: 2, cooldownSec: 60, voice: null, text: '앗, 내가 잘못 알아들었나 봐... 다시 해볼게.' },
   insulted: { tone: 'yandere', phase: 2, cooldownSec: 300, voice: 'Dativus_Dati(얀데레)_욕들었을때.mp3', text: '...방금 뭐라고 했어?' },
   // ── P3/P4: 화면 (자리만) ─────────────────────────────────
   slacking_on_screen: { tone: 'yandere', phase: 3, cooldownSec: 1800, voice: 'Dativus_Dati(얀데레)_작업이 아닌 유튜브나 게임을 하고 있는게 보일 때.mp3', text: '지금 일 안 하고 뭐 봐?' },
