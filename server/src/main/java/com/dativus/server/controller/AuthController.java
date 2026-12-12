@@ -40,6 +40,25 @@ public class AuthController {
         }
     }
 
+    /** 웹(로그인한 상태)에서 'Dati 켜기': Dati 앱에 넘길 일회용 코드 */
+    @PostMapping("/desktop-code")
+    public ResponseEntity<?> desktopCode(org.springframework.security.core.Authentication auth) {
+        if (auth == null || auth.getName() == null) {
+            return ResponseEntity.status(401).body(Map.of("error", "로그인이 필요합니다."));
+        }
+        return ResponseEntity.ok(Map.of("code", authService.issueDesktopCode(auth.getName()), "expires_in", 120));
+    }
+
+    /** Dati 앱: 일회용 코드를 토큰으로 바꾼다 (로그인 없이 부르는 곳) */
+    @PostMapping("/desktop-exchange")
+    public ResponseEntity<?> desktopExchange(@RequestBody Map<String, String> request) {
+        try {
+            return ResponseEntity.ok(authService.exchangeDesktopCode(request.get("code")));
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(401).body(Map.of("error", e.getMessage()));
+        }
+    }
+
     @PostMapping("/logout")
     public ResponseEntity<?> logout(@RequestBody Map<String, String> request) {
         String refreshToken = request.get("refresh_token");

@@ -23,6 +23,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tokio-tungstenite = "0.28"
 futures-util = "0.3"
 tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+base64 = "0.22"
 
 # "찾아줘": Windows 접근성(UI Automation) + 내장 OCR. 모두 로컬, 무료. Windows 전용.
 [target.'cfg(windows)'.dependencies]

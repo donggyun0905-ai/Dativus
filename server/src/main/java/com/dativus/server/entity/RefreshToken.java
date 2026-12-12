@@ -30,6 +30,9 @@ public class RefreshToken {
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
+    /** 어느 기기의 토큰인지: null/"web" = 웹, "desktop" = Dati 앱. 기기마다 하나씩 유지한다 */
+    private String device;
+
     public boolean isExpired() {
         return LocalDateTime.now().isAfter(expiresAt);
     }

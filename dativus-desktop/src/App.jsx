@@ -7,7 +7,7 @@ import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, physicalToLogical,
+  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical,
 } from './platform.js'
 import './App.css'
 
@@ -212,6 +212,11 @@ export default function App() {
   useEffect(() => {
     const emit = (ev) => emitRef.current(ev)
     emit({ type: 'app_start' })
+    // 웹의 'Dati 켜기'로 로그인되면 알려 준다
+    let offLogin = null
+    listenAll('dati-login', (r) => {
+      showText(r.ok ? `${r.username || ''} 로그인됐어! 이제 같이 하자.` : `로그인 실패... ${r.error}`)
+    }).then((u) => { offLogin = u })
     const idleTimer = setInterval(async () => {
       try {
         const idleSec = await idleSeconds()
@@ -255,6 +260,7 @@ export default function App() {
 
     return () => {
       clearInterval(idleTimer); clearInterval(healthTimer)
+      offLogin?.()
       window.removeEventListener('error', onErr)
       window.removeEventListener('unhandledrejection', onErr)
     }
