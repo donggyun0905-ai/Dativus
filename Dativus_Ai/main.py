@@ -147,10 +147,14 @@ async def chat_with_ai(
     print(f"   ➔ 소요 시간: {latency}초 | 소모 토큰 추정: {estimated_tokens} Tokens")
     print(f"==================================================================")
 
+    clarify = bool(result.get("need_clarification"))
     return {
         "status": "success",
         "query": body.query,
-        "answer": final_answer,
+        # 되묻기로 끝나면 최종 답이 없으므로 되묻는 질문을 답으로 돌려준다
+        "answer": final_answer or (result.get("clarify_question", "") if clarify else ""),
+        "need_clarification": clarify,
+        "clarify_options": result.get("clarify_options", []) if clarify else [],
         "latency": latency,
         "tokens": estimated_tokens
     }

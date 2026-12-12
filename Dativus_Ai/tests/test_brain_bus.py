@@ -190,5 +190,31 @@ class TestSleepConsolidation(unittest.TestCase):
         save.assert_called_once()
 
 
+class TestConsolidationQuality(unittest.TestCase):
+
+    def test_prompt_restricts_to_user_lines_and_shows_existing(self):
+        from database import graph_store as gs
+        llm = MagicMock()
+        llm.invoke.return_value.content = '{"facts": []}'
+        with patch.object(gs, "load_semantic_facts", return_value="[user_preference] 사용자는 짧은 답변을 선호한다"):
+            gs.consolidate_to_semantic("ws-q", "사용자: 안녕", llm, throttle=False)
+        prompt = llm.invoke.call_args.args[0]
+        self.assertIn("'사용자:'로 시작하는 줄", prompt)
+        self.assertIn("사용자 이름은", prompt)
+        self.assertIn("사용자는 짧은 답변을 선호한다", prompt)
+
+    def test_same_meaning_fact_is_not_saved_twice(self):
+        from database import graph_store as gs
+        llm = MagicMock()
+        llm.invoke.return_value.content = (
+            '{"facts": [{"fact_type": "user_preference", "content": "사용자는 짧은 답변을 선호한다."},'
+            ' {"fact_type": "user_identity", "content": "사용자 이름은 동균이다"}]}')
+        with patch.object(gs, "load_semantic_facts", return_value="[user_preference] 사용자는 짧은 답변을 선호합니다"), \
+             patch.object(gs, "save_semantic_fact") as save:
+            n = gs.consolidate_to_semantic("ws-d", "사용자: 내 이름은 동균이야", llm, throttle=False)
+        self.assertEqual(n, 1)
+        self.assertEqual(save.call_args.args[1], "user_identity")
+
+
 if __name__ == "__main__":
     unittest.main()
