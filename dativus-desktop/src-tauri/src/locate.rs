@@ -65,6 +65,11 @@ mod imp {
         s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase()
     }
 
+    /// 버튼·메뉴 이름처럼 짧은 글자인지. 긴 문장(채팅 글, 본문)에 단어가 섞인 건 건너뛴다.
+    fn label_like(name: &str, target: &str) -> bool {
+        norm(name).chars().count() <= norm(target).chars().count() + LABEL_SLACK
+    }
+
     /// 이름이 target을 포함하는 화면 위 요소 중 가장 그럴듯한 것
     pub fn by_uia(target: &str) -> Option<Located> {
         let auto = UIAutomation::new().ok()?;
@@ -99,7 +104,7 @@ mod imp {
                 .timeout(0)
                 .filter_fn(Box::new(move |e: &UIElement| {
                     let n = norm(&e.get_name().unwrap_or_default());
-                    Ok(!n.is_empty() && n.contains(&t2) && !e.is_offscreen().unwrap_or(true))
+                    Ok(!n.is_empty() && n.contains(&t2) && n.chars().count() <= t2.chars().count() + LABEL_SLACK && !e.is_offscreen().unwrap_or(true))
                 }))
                 .find_all()
                 .unwrap_or_default();
@@ -272,10 +277,12 @@ mod imp {
         let mut hit: Option<(f64, f64, String)> = None;
         'outer: for cand in candidates(target) {
             let t = norm(&cand);
-            for (text, boxes) in &lines {
-                if !norm(text).contains(&t) {
-                    continue;
-                }
+            // 이 이름을 품은 줄 중 버튼 글자처럼 짧은 것, 그중 가장 짧은 줄
+            let best = lines
+                .iter()
+                .filter(|(text, _)| norm(text).contains(&t) && label_like(text, &cand))
+                .min_by_key(|(text, _)| norm(text).chars().count());
+            if let Some((text, boxes)) = best {
                 let span = |only: bool| {
                     boxes
                         .iter()
@@ -299,6 +306,10 @@ mod imp {
         })
     }
 }
+
+/// 이름이 찾는 말보다 이만큼(글자 수) 넘게 길면 버튼이 아니라 문장으로 본다
+#[cfg_attr(not(windows), allow(dead_code))]
+const LABEL_SLACK: usize = 12;
 
 /// 찾을 이름 후보: 전체 문장 먼저, 그다음 두 글자 이상 단어를 긴 순서로 (최대 3개)
 #[cfg_attr(not(windows), allow(dead_code))]

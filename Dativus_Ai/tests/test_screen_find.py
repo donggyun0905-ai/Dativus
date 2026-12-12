@@ -56,3 +56,9 @@ def test_pick_asks_llm_when_unclear():
 def test_pick_llm_none():
     r = sf.pick("그거", "그거", ["새 채팅", "설정"], fake_encode, FakeLLM("-1"))
     assert r["index"] == -1
+
+
+def test_pick_skips_sentence_that_quotes_the_words():
+    names = ["확장 기능 어디야 라고 물어보면 이렇게 답해요 길고 긴 문장", "새 채팅", "Plugins"]
+    r = sf.pick("확장 기능 어디야", "확장 기능", names, fake_encode)
+    assert r["index"] == 2

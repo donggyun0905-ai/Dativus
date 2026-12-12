@@ -27,6 +27,7 @@ _FIND_HINT = re.compile(r"(찾아|어디|어딨|위치|표시해|where is|find t
 _UI_TYPES = re.compile(r"(버튼|버턴|아이콘|메뉴|탭|링크|입력창|입력칸|검색창|창|칸)$")
 
 _cache: dict = {}
+LABEL_SLACK = 12   # 찾는 말보다 이만큼 넘게 긴 글자는 버튼이 아니라 문장으로 본다
 
 
 def _examples(encode):
@@ -66,7 +67,8 @@ def pick(query: str, target: str, candidates: list, encode, llm=None,
         return {"index": -1, "via": "none", "score": 0.0}
     t = _norm(_core(target))
     if t:
-        hits = [i for i, n in enumerate(names) if t in _norm(n)]
+        # 긴 문장(채팅 글 등)에 단어가 섞인 건 버튼이 아니므로 제외
+        hits = [i for i, n in enumerate(names) if t in _norm(n) and len(_norm(n)) <= len(t) + LABEL_SLACK]
         if hits:
             best = min(hits, key=lambda i: len(_norm(names[i])))
             return {"index": best, "via": "text", "score": 1.0}
@@ -75,6 +77,11 @@ def pick(query: str, target: str, candidates: list, encode, llm=None,
     v = np.asarray(encode([probe]))[0]
     m = np.asarray(encode(names))
     sims = m @ v
+    # 찾는 말을 그대로 품은 긴 문장은 '말한 내용'일 뿐 가리킬 대상이 아니다
+    if t:
+        for i, n in enumerate(names):
+            if t in _norm(n):
+                sims[i] = -1.0
     order = list(np.argsort(-sims))
     top = float(sims[order[0]])
     second = float(sims[order[1]]) if len(order) > 1 else -1.0
