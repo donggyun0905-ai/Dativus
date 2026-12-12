@@ -858,3 +858,39 @@ async def observe_screen(body: ObserveRequest, token_payload: dict = Depends(ver
         daemon=True,
     ).start()
     return {"status": "queued"}
+
+
+# ── Dati 데스크톱: '찾아줘' 말뜻 판단과 화면 요소 고르기 (전부 로컬) ─────────
+from ai_core.nodes import model as _embed_model
+from ai_core import screen_find as _screen_find
+
+
+def _encode(texts):
+    return _embed_model.encode(list(texts), normalize_embeddings=True)
+
+
+class ScreenIntentRequest(BaseModel):
+    query: str
+
+
+class ScreenPickRequest(BaseModel):
+    query: str
+    target: str = ""
+    candidates: list[str] = []
+
+
+@app.post("/api/v1/screen/intent")
+async def screen_intent(body: ScreenIntentRequest, token_payload: dict = Depends(verify_token)):
+    """시맨틱 라우터와 같은 bge-m3로 '화면에서 찾아 달라는 말'인지 판단."""
+    return await asyncio.to_thread(_screen_find.classify_intent, body.query, _encode)
+
+
+@app.post("/api/v1/screen/pick")
+async def screen_pick(body: ScreenPickRequest, token_payload: dict = Depends(verify_token)):
+    """화면 요소 이름 목록 중 사용자가 말한 것을 고른다. 글자 → bge-m3 → 애매하면 로컬 qwen.
+    화면 글자는 외부 API(Groq)로 보내지 않는다."""
+    r = await asyncio.to_thread(
+        _screen_find.pick, body.query, body.target, body.candidates, _encode, _local_llm
+    )
+    print(f"🔎 [ScreenFind] '{body.target[:30]}' 후보 {len(body.candidates)}개 → {r}")
+    return r

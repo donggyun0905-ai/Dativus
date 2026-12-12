@@ -56,6 +56,7 @@ pub fn run() {
             active_window,
             helper::dativus_chat,
             helper::dativus_observe,
+            helper::dativus_screen,
             locate_on_screen
         ])
         .run(tauri::generate_context!())

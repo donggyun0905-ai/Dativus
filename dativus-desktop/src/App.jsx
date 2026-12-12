@@ -108,12 +108,26 @@ export default function App() {
     if (!q || thinking) return
     setChatText(''); setThinking(true)
     try {
-      if (FIND_RE.test(q)) {
+      // 찾기 요청인지: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
+      let isFind = FIND_RE.test(q)
+      try { isFind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).find } catch { /* 규칙 사용 */ }
+      if (isFind) {
         showText('화면에서 찾아볼게...', 0)
         setChatOpen(false)
         await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
         const target = extractTarget(q)
         const r = await call('locate_on_screen', { target })
+        // 글자로 못 찾으면 화면 요소 이름 목록에서 뜻으로 고르기 (bge-m3 → 애매하면 로컬 qwen)
+        if (!r.found && r.candidates?.length) {
+          showText('뜻으로 다시 찾는 중...', 0)
+          try {
+            const pk = await call('dativus_screen', {
+              kind: 'pick', body: { query: q, target, candidates: r.candidates.map((c) => c.name) },
+            })
+            const c = r.candidates[pk.index]
+            if (pk.index >= 0 && c) Object.assign(r, { found: true, x: c.x, y: c.y, label: c.name, via: `meaning:${pk.via}` })
+          } catch { /* 서버가 꺼져 있으면 못 찾음으로 */ }
+        }
         if (r.found) {
           const p = await physicalToLogical(r.x, r.y)
           emitAll('pen-goto', { x: p.x, y: p.y, label: r.label })
@@ -124,7 +138,7 @@ export default function App() {
         // 기억으로 보내기: 글자만 (이미지는 PC에 7일만 남고 보내지 않음). 실패해도 무시.
         call('dativus_observe', {
           kind: 'screen_find', query: q,
-          result: r.found ? `화면에서 '${r.label}'을(를) 찾음 (${r.via === 'uia' ? '앱 정보' : '화면 글자'})` : `화면에서 '${target}'을(를) 못 찾음`,
+          result: r.found ? `화면에서 '${r.label}'을(를) 찾음 (${r.via === 'uia' ? '앱 정보' : r.via === 'ocr' ? '화면 글자' : '뜻으로 고름'})` : `화면에서 '${target}'을(를) 못 찾음`,
           screenText: (r.screen_text || '').slice(0, 1500),
         }).catch(() => {})
       } else {

@@ -1,0 +1,106 @@
+"""Dati '찾아줘': 말뜻 판단(시맨틱)과 화면 요소 고르기.
+
+모두 로컬에서만 돈다. 임베딩은 시맨틱 라우터와 같은 bge-m3, 애매할 때만 Ollama qwen.
+화면 글자는 Groq 같은 외부 API로 보내지 않는다 (개인 정보가 섞이므로).
+
+encode(list[str]) -> np.ndarray (정규화된 벡터), llm.invoke(prompt) -> .content 를 받아서
+테스트에서는 가짜를 넣을 수 있게 했다.
+"""
+import re
+import numpy as np
+
+FIND_EXAMPLES = [
+    "저장 버튼 찾아줘", "설정 어디 있어?", "로그인 버튼 어딨어", "플러그인 메뉴 좀 찾아줘",
+    "다운로드 폴더 위치 알려줘", "검색창 어디야", "새로 만들기 눌러야 하는데 어디 있지",
+    "닫기 버튼 표시해줘", "이 화면에서 업로드 하는 곳 찾아줘", "환경설정 여는 데 어디야",
+    "확장 프로그램 들어가는 곳 알려줘", "보내기 버튼 어디 있는지 알려줘",
+    "where is the settings button", "find the save button",
+]
+CHAT_EXAMPLES = [
+    "안녕", "오늘 기분 어때?", "파이썬으로 정렬 코드 짜줘", "이 에러 왜 나는 거야?",
+    "점심 뭐 먹을까", "딥러닝이 뭐야?", "내 이름 기억해?", "오늘 뭐 했는지 정리해줘",
+    "방금 내가 뭐 물어봤지?", "이 문장 영어로 번역해줘", "고마워", "피곤하다",
+    "좋은 노래 추천해줘", "설정 파일 구조를 설명해줘", "로그인 기능은 어떻게 구현해?",
+]
+
+_FIND_HINT = re.compile(r"(찾아|어디|어딨|위치|표시해|where is|find the)", re.I)
+_UI_TYPES = re.compile(r"(버튼|버턴|아이콘|메뉴|탭|링크|입력창|입력칸|검색창|창|칸)$")
+
+_cache: dict = {}
+
+
+def _examples(encode):
+    if "find" not in _cache:
+        _cache["find"] = np.asarray(encode(FIND_EXAMPLES))
+        _cache["chat"] = np.asarray(encode(CHAT_EXAMPLES))
+    return _cache["find"], _cache["chat"]
+
+
+def classify_intent(query: str, encode) -> dict:
+    """찾기 요청인지. 예시 문장과의 최대 유사도를 비교하고, 찾기 단어가 있으면 조금 밀어준다."""
+    q = (query or "").strip()
+    if not q:
+        return {"find": False, "find_score": 0.0, "chat_score": 0.0}
+    fv, cv = _examples(encode)
+    v = np.asarray(encode([q]))[0]
+    fs, cs = float(np.max(fv @ v)), float(np.max(cv @ v))
+    bonus = 0.05 if _FIND_HINT.search(q) else 0.0
+    return {"find": fs + bonus > cs and fs + bonus >= 0.5, "find_score": round(fs, 3), "chat_score": round(cs, 3)}
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", "", s or "").lower()
+
+
+def _core(target: str) -> str:
+    words = [w for w in (target or "").split() if not _UI_TYPES.fullmatch(w)]
+    return " ".join(words) or (target or "")
+
+
+def pick(query: str, target: str, candidates: list, encode, llm=None,
+         min_score: float = 0.6, min_margin: float = 0.04) -> dict:
+    """화면 요소 이름 목록에서 사용자가 말한 것을 고른다.
+    1) 글자 포함  2) bge-m3 유사도  3) 애매하면 로컬 LLM. 못 고르면 index -1."""
+    names = [str(c or "").strip()[:120] for c in candidates][:400]
+    if not names:
+        return {"index": -1, "via": "none", "score": 0.0}
+    t = _norm(_core(target))
+    if t:
+        hits = [i for i, n in enumerate(names) if t in _norm(n)]
+        if hits:
+            best = min(hits, key=lambda i: len(_norm(names[i])))
+            return {"index": best, "via": "text", "score": 1.0}
+
+    probe = _core(target) or query
+    v = np.asarray(encode([probe]))[0]
+    m = np.asarray(encode(names))
+    sims = m @ v
+    order = list(np.argsort(-sims))
+    top = float(sims[order[0]])
+    second = float(sims[order[1]]) if len(order) > 1 else -1.0
+    if top >= min_score and top - second >= min_margin:
+        return {"index": int(order[0]), "via": "embed", "score": round(top, 3)}
+    if llm is None:
+        return {"index": -1, "via": "embed", "score": round(top, 3)}
+
+    shortlist = order[:20]
+    listing = "\n".join(f"{k}. {names[i]}" for k, i in enumerate(shortlist))
+    prompt = (
+        "사용자가 화면에서 무언가를 찾아 달라고 했다.\n"
+        f"사용자 말: {query}\n\n"
+        "아래는 지금 화면에 있는 버튼·메뉴·글자 목록이다.\n"
+        f"{listing}\n\n"
+        "사용자가 말한 것에 해당하는 번호 하나만 숫자로 답해라. 없으면 -1."
+    )
+    try:
+        out = llm.invoke(prompt)
+        text = getattr(out, "content", str(out))
+        mnum = re.search(r"-?\d+", text)
+        k = int(mnum.group()) if mnum else -1
+    except Exception as e:  # Ollama가 꺼져 있어도 찾기 자체는 실패로 끝낸다
+        print(f"[ScreenFind] 로컬 LLM 실패: {e}")
+        k = -1
+    if 0 <= k < len(shortlist):
+        i = int(shortlist[k])
+        return {"index": i, "via": "llm", "score": round(float(sims[i]), 3)}
+    return {"index": -1, "via": "llm", "score": round(top, 3)}

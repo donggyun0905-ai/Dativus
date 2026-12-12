@@ -45,6 +45,15 @@ pub struct Located {
     pub screen_text: String,
     /// PC에 남긴 캡처 파일 (OCR을 쓴 경우만)
     pub image_path: Option<PathBuf>,
+    /// 못 찾았을 때: 화면에 있는 요소 이름과 위치 (의미로 다시 고르기용, 이미지 아님)
+    pub candidates: Vec<Cand>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Cand {
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
 }
 
 #[cfg(windows)]
@@ -122,7 +131,56 @@ mod imp {
             via: "uia".into(),
             screen_text: String::new(),
             image_path: None,
+            candidates: vec![],
         })
+    }
+
+    /// 지금 쓰던 창의 이름 있는 요소들 (버튼, 메뉴, 글자...) — 최대 300개
+    pub fn uia_names() -> Vec<Cand> {
+        let Ok(auto) = UIAutomation::new() else { return vec![] };
+        let Ok(root) = auto.get_root_element() else { return vec![] };
+        let me = std::process::id();
+        let want = LAST_TARGET_PID.load(Ordering::Relaxed);
+        let tops = auto.create_matcher().from(root).depth(2).timeout(0).find_all().unwrap_or_default();
+        let mut windows: Vec<UIElement> = tops
+            .into_iter()
+            .filter(|w| w.get_process_id().map(|p| p != me).unwrap_or(false))
+            .filter(|w| !w.is_offscreen().unwrap_or(true))
+            .collect();
+        windows.sort_by_key(|w| if w.get_process_id().unwrap_or(0) == want { 0 } else { 1 });
+        let Some(w) = windows.into_iter().next() else { return vec![] };
+        let found = auto
+            .create_matcher()
+            .from(w)
+            .depth(30)
+            .timeout(0)
+            .filter_fn(Box::new(|e: &UIElement| {
+                let n = e.get_name().unwrap_or_default();
+                let len = n.trim().chars().count();
+                Ok(len > 0 && len <= 60 && !e.is_offscreen().unwrap_or(true))
+            }))
+            .find_all()
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for e in found {
+            let Ok(r) = e.get_bounding_rectangle() else { continue };
+            if r.get_right() <= r.get_left() || r.get_bottom() <= r.get_top() {
+                continue;
+            }
+            let name = e.get_name().unwrap_or_default().trim().to_string();
+            if out.iter().any(|c: &Cand| c.name == name) {
+                continue;
+            }
+            out.push(Cand {
+                name,
+                x: (r.get_left() + r.get_right()) as f64 / 2.0,
+                y: (r.get_top() + r.get_bottom()) as f64 / 2.0,
+            });
+            if out.len() >= 300 {
+                break;
+            }
+        }
+        out
     }
 
     /// 주 모니터 한 장을 Windows OCR로 읽어 target이 있는 줄을 찾는다
@@ -197,6 +255,20 @@ mod imp {
                 .collect();
             lines.push((text, boxes));
         }
+        let ocr_cands: Vec<Cand> = lines
+            .iter()
+            .filter_map(|(text, boxes)| {
+                let (x0, y0, x1, y1) = boxes.iter().fold(None, |acc: Option<(f64, f64, f64, f64)>, (_, r)| {
+                    Some(match acc {
+                        None => *r,
+                        Some(a) => (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3)),
+                    })
+                })?;
+                let name: String = text.trim().chars().take(60).collect();
+                (!name.is_empty()).then(|| Cand { name, x: (x0 + x1) / 2.0 / scale + mx, y: (y0 + y1) / 2.0 / scale + my })
+            })
+            .take(300)
+            .collect();
         let mut hit: Option<(f64, f64, String)> = None;
         'outer: for cand in candidates(target) {
             let t = norm(&cand);
@@ -222,8 +294,8 @@ mod imp {
             }
         }
         Ok(match hit {
-            Some((x, y, text)) => Located { found: true, x, y, label: text.chars().take(40).collect(), via: "ocr".into(), screen_text, image_path },
-            None => Located { found: false, via: "ocr".into(), screen_text, image_path, ..Default::default() },
+            Some((x, y, text)) => Located { found: true, x, y, label: text.chars().take(40).collect(), via: "ocr".into(), screen_text, image_path, candidates: vec![] },
+            None => Located { found: false, via: "ocr".into(), screen_text, image_path, candidates: ocr_cands, ..Default::default() },
         })
     }
 }
@@ -259,7 +331,21 @@ pub fn locate(target: &str, save_dir: Option<&Path>) -> Result<Located, String> 
                 return Ok(hit);
             }
         }
-        imp::by_ocr(target, save_dir)
+        let mut r = imp::by_ocr(target, save_dir)?;
+        if !r.found {
+            // 의미로 다시 고를 수 있게 앱 요소 이름을 앞에, OCR 줄을 뒤에
+            let mut all = imp::uia_names();
+            for c in r.candidates.drain(..) {
+                if all.len() >= 400 {
+                    break;
+                }
+                if !all.iter().any(|a| a.name == c.name) {
+                    all.push(c);
+                }
+            }
+            r.candidates = all;
+        }
+        Ok(r)
     }
     #[cfg(not(windows))]
     {

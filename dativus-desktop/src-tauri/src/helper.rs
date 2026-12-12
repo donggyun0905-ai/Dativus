@@ -122,6 +122,30 @@ pub async fn dativus_observe(kind: String, query: String, result: String, screen
     Ok(())
 }
 
+/// '찾아줘' 말뜻 판단(/screen/intent)과 화면 요소 고르기(/screen/pick). 둘 다 Dativus 안에서 로컬로만 처리.
+#[tauri::command]
+pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let path = match kind.as_str() {
+        "intent" => "/api/v1/screen/intent",
+        "pick" => "/api/v1/screen/pick",
+        _ => return Err("알 수 없는 요청".into()),
+    };
+    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+    let token = dativus_token()?;
+    let res = reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .bearer_auth(token)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(if kind == "pick" { 40 } else { 8 }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Dativus {}", res.status()));
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
