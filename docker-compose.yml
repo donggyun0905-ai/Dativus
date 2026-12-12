@@ -61,6 +61,8 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS512}
       GROQ_API_KEY: ${GROQ_API_KEY}
+      GROQ_FAST_MODEL: ${GROQ_FAST_MODEL:-openai/gpt-oss-20b}
+      GROQ_MAIN_MODEL: ${GROQ_MAIN_MODEL:-openai/gpt-oss-120b}
       DB_HOST: db
       DB_PORT: 5432
       DB_PASSWORD: ${DB_PASSWORD}

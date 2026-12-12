@@ -629,7 +629,7 @@ class OptimizeRequest(BaseModel):
 async def optimize_system_prompt(request: OptimizeRequest):
     print("🧠 [Auto-Optimizer] 오답 노트 분석 및 프롬프트 자가 진화 시작...")
 
-    optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.1-8b-instant")
+    optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
 
     log_text = ""
     for i, log in enumerate(request.logs):

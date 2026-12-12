@@ -81,12 +81,16 @@ _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 local_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=1500, base_url=_ollama_url)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
 clarify_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+# Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
+# 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
+GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
+GROQ_MAIN_MODEL = os.getenv("GROQ_MAIN_MODEL", "openai/gpt-oss-120b")
 # 라우팅 · Critic · 대시보드 — 속도 우선
-external_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.1-8b-instant", max_tokens=1500)
-# 전문 분석 — 품질 우선 (70B)
-expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.3-70b-versatile", max_tokens=2000)
-# 코딩/수학 · 재작성 — 정밀도 우선 (70B)
-coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name="llama-3.3-70b-versatile", max_tokens=3000)
+external_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_FAST_MODEL, max_tokens=1500)
+# 전문 분석 — 품질 우선
+expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=2000)
+# 코딩/수학 · 재작성 — 정밀도 우선
+coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=3000)
 
 
 # ==========================================
