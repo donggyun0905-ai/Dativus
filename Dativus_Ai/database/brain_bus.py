@@ -8,7 +8,9 @@ Kafka 토픽 하나를 약속(계약)으로 삼아 연결한다.
 메시지 형식은 Brain_Data의 `databrain.wire`와 같다 (ADR-0005):
 
     key   = workspace_id
-    value = workspace_id \t event_id \t ingest_ms \t {본문 JSON}
+    value = workspace_id \t event_id \t event_ms \t ingest_ms \t {본문 JSON}
+
+event_ms는 대화 턴이 저장된 시각(에피소드 ts), ingest_ms는 Kafka로 보낸 시각이다.
 
 PyFlink KafkaSource는 키·헤더를 못 읽으므로, 거르는 단계가 머리말만 읽고
 판단할 수 있도록 값 앞에 머리말을 둔다. 본문 스키마는 `EPISODE_SCHEMA_VERSION`으로 관리한다.
@@ -45,13 +47,13 @@ def topic() -> str:
     return os.getenv("BRAIN_EPISODE_TOPIC", DEFAULT_TOPIC).strip() or DEFAULT_TOPIC
 
 
-def encode(key_id: str, event_id: str, ingest_ms: int, payload: dict[str, Any]) -> bytes:
-    """databrain.wire.encode와 같은 형식. 탭 문자는 머리말에 들어갈 수 없다."""
+def encode(key_id: str, event_id: str, event_ms: int, ingest_ms: int, payload: dict[str, Any]) -> bytes:
+    """databrain.wire.encode와 같은 형식 (머리말 5칸). 탭 문자는 머리말에 들어갈 수 없다."""
     k, e = str(key_id), str(event_id)
     if SEP in k or SEP in e:
         raise ValueError("key_id/event_id에 탭 문자가 들어갈 수 없음")
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return SEP.join((k, e, str(int(ingest_ms)), body)).encode("utf-8")
+    return SEP.join((k, e, str(int(event_ms)), str(int(ingest_ms)), body)).encode("utf-8")
 
 
 def build_episode_message(
@@ -75,7 +77,9 @@ def build_episode_message(
         "user": episode.get("user", ""),
         "ai": episode.get("ai", ""),
     }
-    return workspace_id.encode("utf-8"), encode(workspace_id, event_id, ingest_ms, payload)
+    ts = episode.get("ts")
+    event_ms = int(float(ts) * 1000) if ts else ingest_ms
+    return workspace_id.encode("utf-8"), encode(workspace_id, event_id, event_ms, ingest_ms, payload)
 
 
 def _get_producer():

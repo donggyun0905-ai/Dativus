@@ -20,8 +20,8 @@ class TestWireFormat(unittest.TestCase):
                                            event_id="e-1", ingest_ms=1234)
         self.assertEqual(key, b"ws-1")
         # databrain.wire.peek과 같은 방식으로 머리말만 읽기
-        k, e, ts, body = value.decode("utf-8").split(SEP, 3)
-        self.assertEqual((k, e, ts), ("ws-1", "e-1", "1234"))
+        k, e, ev, ts, body = value.decode("utf-8").split(SEP, 4)
+        self.assertEqual((k, e, ev, ts), ("ws-1", "e-1", "1500", "1234"))
         payload = json.loads(body)
         self.assertEqual(payload["v"], 1)
         self.assertEqual(payload["user"], "안녕")
@@ -32,7 +32,7 @@ class TestWireFormat(unittest.TestCase):
     def test_tab_in_key_rejected(self):
         from database.brain_bus import encode
         with self.assertRaises(ValueError):
-            encode("ws\t1", "e", 0, {})
+            encode("ws\t1", "e", 0, 0, {})
 
 
 class TestPublish(unittest.TestCase):

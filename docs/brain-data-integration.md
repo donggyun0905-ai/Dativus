@@ -17,11 +17,13 @@ git subtree로 이 레포의 `brain/` 폴더에 합쳐 모노레포로 만든다
 ## 토픽 `dativus.episodes`
 
 - 키: `workspace_id` (Brain_Data ADR-0004의 user_id 키와 같은 역할: 워크스페이스별 순서 유지)
-- 값: Brain_Data `databrain.wire` 머리말 형식 (ADR-0005)
+- 값: Brain_Data `databrain.wire` 머리말 형식 (ADR-0005, 머리말 5칸)
 
 ```
-workspace_id \t event_id \t ingest_ms \t {본문 JSON}
+workspace_id \t event_id \t event_ms \t ingest_ms \t {본문 JSON}
 ```
+
+`event_ms`는 턴이 저장된 시각, `ingest_ms`는 Kafka로 보낸 시각이다. 결정문은 Brain_Data ADR-0024.
 
 본문 JSON (v1):
 
