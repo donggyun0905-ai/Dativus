@@ -89,3 +89,35 @@ def recall(workspace_id: str, query: str | None = None, model=None,
     else:
         semantic = load_semantic_facts(workspace_id, limit=semantic_limit)
     return episodic, semantic
+
+
+# ──────────────────────────────────────────────
+# 수면 재생 (Brain_Data가 밤마다 부름)
+# ──────────────────────────────────────────────
+SLEEP_CHUNK = 20          # LLM 한 번에 넘길 턴 수 (기존 inline 통합과 같은 크기)
+SLEEP_MAX_EPISODES = 200  # 한 워크스페이스에서 하룻밤에 다룰 최대 턴 수 (추측값, 비용 보고 조정)
+
+
+def format_sleep_episodes(episodes: list) -> str:
+    """Brain_Data가 고른 턴들을 통합 프롬프트용 텍스트로 만든다. core 턴에는 [핵심] 표시."""
+    lines = ["[에피소딕 메모리 — 오늘 대화 중 기억할 만한 턴]"]
+    for ep in episodes:
+        mark = "[핵심] " if ep.get("kind") == "core" else ""
+        lines.append(f"{mark}사용자: {(ep.get('user') or '').strip()[:400]}")
+        lines.append(f"Dati: {(ep.get('ai') or '').strip()[:400]}")
+    return "\n".join(lines)
+
+
+def consolidate_sleep(workspace_id: str, episodes: list, llm, *, chunk: int = SLEEP_CHUNK) -> dict:
+    """밤 수면 재생: 고른 턴들을 묶음 단위로 장기 기억(SemanticFact)에 통합한다.
+    낮의 5분 스로틀은 쓰지 않는다. {"chunks": 묶음 수, "facts": 저장한 사실 수}를 돌려준다."""
+    if not workspace_id or not episodes:
+        return {"chunks": 0, "facts": 0}
+    episodes = sorted(episodes, key=lambda e: e.get("ts_ms") or 0)[-SLEEP_MAX_EPISODES:]
+    chunks = facts = 0
+    for i in range(0, len(episodes), chunk):
+        part = episodes[i:i + chunk]
+        facts += consolidate_to_semantic(workspace_id, format_sleep_episodes(part), llm,
+                                         throttle=False, max_facts=5)
+        chunks += 1
+    return {"chunks": chunks, "facts": facts}

@@ -757,3 +757,44 @@ async def get_traces(n: int = 50, token_payload: dict = Depends(verify_token)):
     """최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
     records = await asyncio.to_thread(_tracer.load_recent_traces, n)
     return {"count": len(records), "traces": records}
+
+# --------------------------------------------------------------------------
+# Brain_Data 수면 재생 → 장기 기억 통합 (docs/brain-data-integration.md)
+# 사용자 JWT가 아니라 서비스 간 공유 비밀(BRAIN_SERVICE_TOKEN)로 인증한다.
+# BRAIN_SERVICE_TOKEN이 비어 있으면 이 API는 꺼져 있다.
+# --------------------------------------------------------------------------
+import hmac as _hmac
+from database.memory import consolidate_sleep as _consolidate_sleep
+
+
+class SleepEpisode(BaseModel):
+    event_id: Optional[str] = None
+    ts_ms: Optional[int] = None
+    kind: Optional[str] = "casual"
+    score: Optional[float] = 0.0
+    user: str
+    ai: Optional[str] = ""
+
+
+class SleepConsolidateRequest(BaseModel):
+    workspace_id: str
+    episodes: list[SleepEpisode]
+
+
+def _verify_brain_token(request: Request):
+    expected = os.getenv("BRAIN_SERVICE_TOKEN", "")
+    given = request.headers.get("X-Brain-Token", "")
+    if not expected:
+        raise HTTPException(status_code=403, detail="수면 재생 API가 꺼져 있습니다 (BRAIN_SERVICE_TOKEN 미설정).")
+    if not _hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Brain 서비스 토큰이 올바르지 않습니다.")
+
+
+@app.post("/api/v1/memory/consolidate")
+async def sleep_consolidate(req: SleepConsolidateRequest, request: Request):
+    """Brain_Data가 밤마다 고른 단기 기억을 장기 기억(Neo4j SemanticFact)으로 통합."""
+    _verify_brain_token(request)
+    episodes = [e.model_dump() for e in req.episodes]
+    result = await asyncio.to_thread(_consolidate_sleep, req.workspace_id, episodes, _local_llm)
+    print(f"🌙 [SleepReplay] ws={req.workspace_id[:8]}… 턴 {len(episodes)}개 → 묶음 {result['chunks']}, 사실 {result['facts']}개")
+    return {"status": "success", "received": len(episodes), **result}

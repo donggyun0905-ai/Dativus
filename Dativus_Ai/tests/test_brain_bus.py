@@ -130,5 +130,40 @@ class TestMemoryInterface(unittest.TestCase):
         self.assertEqual(mem.recall(""), ("", ""))
 
 
+class TestSleepConsolidation(unittest.TestCase):
+
+    def test_format_marks_core(self):
+        from database.memory import format_sleep_episodes
+        text = format_sleep_episodes([{"kind": "core", "user": "나는 비건이야", "ai": "기억할게요"},
+                                      {"kind": "casual", "user": "날씨?", "ai": "맑아요"}])
+        self.assertIn("[핵심] 사용자: 나는 비건이야", text)
+        self.assertIn("\n사용자: 날씨?", text)
+
+    def test_chunks_and_skips_throttle(self):
+        import database.memory as mem
+        eps = [{"ts_ms": i, "kind": "casual", "user": f"q{i}", "ai": f"a{i}"} for i in range(45)]
+        with patch.object(mem, "consolidate_to_semantic", return_value=2) as cons:
+            result = mem.consolidate_sleep("ws", eps, MagicMock(), chunk=20)
+        self.assertEqual(result, {"chunks": 3, "facts": 6})
+        for call in cons.call_args_list:
+            self.assertFalse(call.kwargs["throttle"])
+
+    def test_empty_is_noop(self):
+        import database.memory as mem
+        self.assertEqual(mem.consolidate_sleep("ws", [], MagicMock()), {"chunks": 0, "facts": 0})
+
+    def test_unthrottled_ignores_recent_run(self):
+        import time
+        from database.graph_store import consolidate_to_semantic, _last_consolidate
+        ws = "ws-sleep-throttle"
+        _last_consolidate[ws] = time.time()            # 방금 낮 통합이 돈 상태
+        llm = MagicMock()
+        llm.invoke.return_value.content = '{"facts": [{"fact_type": "user_preference", "content": "비건"}]}'
+        with patch("database.graph_store.save_semantic_fact") as save:
+            n = consolidate_to_semantic(ws, "텍스트", llm, throttle=False)
+        self.assertEqual(n, 1)
+        save.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

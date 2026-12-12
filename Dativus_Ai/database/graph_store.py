@@ -619,19 +619,22 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
     return "\n".join(f"[{rows[i]['ft']}] {rows[i]['content']}" for i in top_indices)
 
 
-def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm) -> int:
+def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm,
+                            *, throttle: bool = True, max_facts: int = 3) -> int:
     """에피소딕 메모리 패턴을 추출 → SemanticFact로 승격.
-    5분 스로틀 적용 (반복 호출 비용 절감).
+    5분 스로틀 적용 (반복 호출 비용 절감). 밤 수면 재생은 throttle=False로 부른다.
     """
     if not workspace_id or not episodic_text:
         return 0
-    now = time.time()
-    if now - _last_consolidate.get(workspace_id, 0) < _SEMANTIC_CONSOLIDATE_INTERVAL:
-        return 0
-    _last_consolidate[workspace_id] = now
+    if throttle:
+        now = time.time()
+        if now - _last_consolidate.get(workspace_id, 0) < _SEMANTIC_CONSOLIDATE_INTERVAL:
+            return 0
+        _last_consolidate[workspace_id] = now
 
     prompt = (
-        "다음 대화 에피소드에서 이 워크스페이스에 대해 장기적으로 기억할 중요 사실을 최대 3개 추출하세요.\n"
+        f"다음 대화 에피소드에서 이 워크스페이스에 대해 장기적으로 기억할 중요 사실을 최대 {max_facts}개 추출하세요.\n"
+        "[핵심] 표시가 붙은 턴은 사용자가 직접 밝힌 선호·결정·정정이므로 우선 반영하세요.\n"
         "각 사실은 다음 중 하나로 분류하세요:\n"
         "  user_preference(사용자 선호/습관), domain_expertise(전문 분야/기술스택),\n"
         "  recurring_topic(반복되는 주제), key_decision(핵심 결정/방향)\n\n"
@@ -649,7 +652,7 @@ def consolidate_to_semantic(workspace_id: str, episodic_text: str, llm) -> int:
         data = _json.loads(m.group(0))
         facts = data.get("facts", [])
         count = 0
-        for f in facts[:3]:
+        for f in facts[:max_facts]:
             ft = f.get("fact_type", "domain_expertise")
             content = f.get("content", "").strip()
             if content:

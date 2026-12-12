@@ -42,12 +42,31 @@ workspace_id \t event_id \t ingest_ms \t {본문 JSON}
 | `BRAIN_EPISODE_TOPIC` | `dativus.episodes` | 토픽 이름 |
 | `MEMORY_CONSOLIDATION` | `inline` | `sleep`이면 20턴마다 하던 장기 기억 통합을 건너뛴다 (밤 배치가 맡음) |
 
+| `BRAIN_SERVICE_TOKEN` | 비어 있음 | 수면 재생 API 공유 비밀. 비우면 API가 꺼진다 |
+
 발행이 실패해도 대화 응답은 막지 않는다. 로그만 남긴다.
+
+## 수면 재생 API `POST /api/v1/memory/consolidate`
+
+Brain_Data의 밤 배치(`databrain.memory.sleep_main`)가 워크스페이스마다 한 번 부른다.
+
+- 인증: 헤더 `X-Brain-Token: <BRAIN_SERVICE_TOKEN>` (사용자 JWT 아님)
+- 요청:
+
+```json
+{"workspace_id": "ws-1",
+ "episodes": [{"event_id": "e1", "ts_ms": 1700000000000, "kind": "core", "score": 0.7,
+               "user": "앞으로는 짧게 답해줘", "ai": "알겠습니다"}]}
+```
+
+- 처리: 20턴씩 묶어 장기 기억(SemanticFact)으로 통합. 낮의 5분 스로틀은 쓰지 않음, 묶음당 사실 최대 5개.
+  `[핵심]` 표시(core)를 우선 반영. 워크스페이스당 하룻밤 최대 200턴 (추측값)
+- 응답: `{"status": "success", "received": 턴 수, "chunks": 묶음 수, "facts": 저장한 사실 수}`
 
 ## 다음 단계
 
 1. (완료) 기억 저장·통합 호출을 `database/memory.py` 하나로 모음
 2. (완료) 대화 턴을 `dativus.episodes`로 발행 (기본 꺼짐)
-3. Brain_Data: `dativus.episodes` 토픽 생성, 기억할 가치 판단, ClickHouse 저장
-4. Brain_Data 수면 재생 → Dativus 장기 기억 통합 API 호출, `MEMORY_CONSOLIDATION=sleep` 전환
+3. (완료) Brain_Data: `dativus.episodes` 토픽 생성, 기억할 가치 판단, ClickHouse 저장
+4. (완료) Brain_Data 수면 재생 → Dativus 장기 기억 통합 API. 돌려 보고 나면 `MEMORY_CONSOLIDATION=sleep` 전환
 5. 2027년 3월 이후 git subtree로 모노레포
