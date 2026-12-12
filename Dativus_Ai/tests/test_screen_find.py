@@ -3,18 +3,18 @@ import numpy as np
 from ai_core import screen_find as sf
 
 # 동의어를 같은 축에 두는 가짜 임베딩
-_AXES = {"플러그인": 0, "plugin": 0, "확장": 0, "설정": 1, "환경설정": 1, "settings": 1,
+_AXES = {"띄워": 9, "열어": 9, "유튜브": 10, "youtube": 10, "탭": 9, "플러그인": 0, "plugin": 0, "확장": 0, "설정": 1, "환경설정": 1, "settings": 1,
          "저장": 2, "save": 2, "검색": 3, "찾아": 4, "어디": 4, "버튼": 4, "안녕": 5, "코드": 6}
 
 
 def fake_encode(texts):
     out = []
     for t in texts:
-        v = np.zeros(40)
+        v = np.zeros(48)
         for k, i in _AXES.items():
             if k in t.lower():
                 v[i] += 1
-        v[8 + sum(map(ord, t)) % 32] += 0.5   # 문장마다 다른 잡음 축
+        v[16 + sum(map(ord, t)) % 32] += 0.5   # 문장마다 다른 잡음 축
         out.append(v / np.linalg.norm(v))
     return np.array(out)
 
@@ -35,6 +35,8 @@ def setup_function(_):
 def test_intent():
     assert sf.classify_intent("플러그인 버튼 찾아줘", fake_encode)["find"]
     assert not sf.classify_intent("안녕", fake_encode)["find"]
+    assert sf.classify_intent("유튜브 틀어져 있는 웹 띄워줘", fake_encode)["kind"] == "open"
+    assert sf.classify_intent("안녕", fake_encode)["kind"] == "chat"
 
 
 def test_pick_text_strips_ui_words():

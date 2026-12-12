@@ -27,6 +27,7 @@ from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
 from database.memory import record_exchange as _record_exchange
+from ai_core import feedback as _feedback
 _graph_ensure()
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -62,6 +63,9 @@ class ChatRequest(BaseModel):
     target_agent_name: Optional[str] = None    # 커스텀 에이전트 이름 (수동 선택)
     target_agent_prompt: Optional[str] = None  # 커스텀 에이전트 성격/역할 (수동 선택)
     target_agent_type: Optional[str] = None    # 커스텀 에이전트 엔진 (LOCAL / EXTERNAL_API)
+    # P2: 직전 턴 (Dati 데스크톱이 보냄). 이번 말로 직전 답의 만족도를 추정한다.
+    prev_query: Optional[str] = None
+    prev_agent: Optional[str] = None
     custom_agents_list: Optional[list] = []    # 자동 매칭용 전체 커스텀 에이전트 목록
     existing_dashboard: Optional[dict] = None
     # Phase 1 개인화: 드롭다운 3개 + 자유 입력 메모
@@ -129,6 +133,14 @@ async def chat_with_ai(
     workspace_id = token_payload.get("workspace_id")
     start_time = time.time()
 
+    # P2: 이번 말로 직전 답이 괜찮았는지 추정 → 에이전트 점수
+    followup = "neutral"
+    if body.prev_query:
+        followup = _feedback.judge_followup(body.prev_query, body.query, _feedback_encode)
+        _feedback.STATS.add(body.prev_agent or "", followup)
+        if followup != "neutral":
+            print(f"👍 [Feedback] 직전 답({body.prev_agent}) → {followup}")
+
     inputs = {
         "query": body.query,
         "workspace_id": workspace_id,
@@ -156,7 +168,11 @@ async def chat_with_ai(
         "need_clarification": clarify,
         "clarify_options": result.get("clarify_options", []) if clarify else [],
         "latency": latency,
-        "tokens": estimated_tokens
+        "tokens": estimated_tokens,
+        # P2: 데스크톱 Dati용
+        "agent": result.get("target_agent_name", ""),
+        "followup": followup,
+        "reaction": None if clarify else _feedback.pick_reaction(body.query, final_answer, result.get("target_agent_name", ""), followup),
     }
 
 
@@ -894,3 +910,26 @@ async def screen_pick(body: ScreenPickRequest, token_payload: dict = Depends(ver
     )
     print(f"🔎 [ScreenFind] '{body.target[:30]}' 후보 {len(body.candidates)}개 → {r}")
     return r
+
+
+
+# ── P2: 답변 만족도 ─────────────────────────────────────────────
+def _feedback_encode(texts):
+    from ai_core.nodes import model as _m
+    return _m.encode(list(texts), normalize_embeddings=True)
+
+
+class FeedbackRequest(BaseModel):
+    agent: str
+    signal: str          # positive | negative
+    source: str = ""     # 예: "returned_to_work" (답 뒤 작업 창으로 돌아가 오래 작업)
+
+
+@app.post("/api/v1/feedback")
+async def answer_feedback(body: FeedbackRequest, token_payload: dict = Depends(verify_token)):
+    """대화 밖에서 본 만족 신호 (Dati: 답 직후 작업으로 돌아가 오래 머묾 등)."""
+    if body.signal not in ("positive", "negative"):
+        raise HTTPException(status_code=400, detail="signal은 positive 또는 negative")
+    _feedback.STATS.add(body.agent, body.signal)
+    print(f"👍 [Feedback] {body.agent} ← {body.signal} ({body.source})")
+    return {"status": "ok", "rate": round(_feedback.STATS.rate(body.agent), 3)}

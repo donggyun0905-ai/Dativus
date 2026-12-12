@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine, dayKey } from './engine/engine.js'
 import { classify, createActivityTracker, summarize } from './engine/activity.js'
-import { FIND_RE, extractTarget } from './engine/find.js'
+import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
@@ -61,10 +61,12 @@ export default function App() {
 
     return new Promise((resolve) => {
       const done = () => {
-        if (playing.current?.id === id) { playing.current = null; setSay(null) }
+        if (playing.current?.id === id) playing.current = null
+        setSay((cur) => (cur?.id === id ? null : cur))   // 그 사이 뜬 답변 말풍선은 지우지 않는다
         resolve()
       }
       setSay({ id, text: t.text, tone: t.tone })
+      if (!t.voice) { playing.current = { id, audio: null }; setTimeout(done, 4_000); return }
       const audio = new Audio('voices/' + encodeURIComponent(t.voice))
       playing.current = { id, audio }
       let fallback = setTimeout(done, 4_000)       // 음성 파일이 없으면 말풍선만 4초
@@ -103,15 +105,39 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false)
   const [chatText, setChatText] = useState('')
   const [thinking, setThinking] = useState(false)
+  const lastTurn = useRef(null)    // P2: { query, agent, at, rewarded } — 다음 말·행동으로 만족도를 매김
+
+  // "유튜브 틀어져 있는 웹 띄워줘": 창·탭 이름 목록에서 뜻으로 골라 앞으로 가져온다 (화면 캡처 없음)
+  const openWindow = async (q) => {
+    showText('창을 찾아볼게...', 0)
+    setChatOpen(false)
+    let items = await call('list_windows')
+    if (PLAYING_RE.test(q) && items.some((it) => it.playing)) items = items.filter((it) => it.playing)
+    // 탭이 있는 창은 창 제목보다 탭 이름으로 고르게 탭을 앞에
+    items.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tab' ? -1 : 1))
+    const target = extractOpenTarget(q)
+    const pk = await call('dativus_screen', {
+      kind: 'pick', body: { query: q, target, candidates: items.map((it) => it.name.replace(/\s*-\s*(오디오 재생 중|Audio playing)\s*$/i, '')) },
+    })
+    const it = items[pk.index]
+    if (pk.index < 0 || !it) { showText(`'${target || q}' 창은 못 찾았어...`); return }
+    const [l, t, r, b] = await call('activate_window', { item: it })
+    const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
+    emitAll('pen-goto', { x: p.x, y: p.y, label: it.name.slice(0, 30) })
+    showText(`띄웠어! ${it.name.slice(0, 40)}`)
+  }
+
   const ask = async (q) => {
     q = q.trim()
     if (!q || thinking) return
     setChatText(''); setThinking(true)
     try {
-      // 찾기 요청인지: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
-      let isFind = FIND_RE.test(q)
-      try { isFind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).find } catch { /* 규칙 사용 */ }
-      if (isFind) {
+      // 찾기/띄우기/대화: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
+      let kind = OPEN_RE.test(q) ? 'open' : FIND_RE.test(q) ? 'find' : 'chat'
+      try { kind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).kind || kind } catch { /* 규칙 사용 */ }
+      if (kind === 'open') {
+        await openWindow(q)
+      } else if (kind === 'find') {
         showText('화면에서 찾아볼게...', 0)
         setChatOpen(false)
         await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
@@ -147,7 +173,10 @@ export default function App() {
         }).catch(() => {})
       } else {
         showText('생각 중...', 0)
-        const r = await call('dativus_chat', { query: q })
+        const prev = lastTurn.current
+        const r = await call('dativus_chat', { query: q, prevQuery: prev?.query ?? null, prevAgent: prev?.agent ?? null })
+        lastTurn.current = { query: q, agent: r.agent, at: Date.now(), rewarded: false }
+        react(engine.handle({ type: 'answer', reaction: r.reaction }))   // P2: 답 결과에 따른 반응
         showText(r.answer || '음... 대답이 비어 있어.')
       }
     } catch (e) {
@@ -174,6 +203,12 @@ export default function App() {
         const away = idleSec >= SLEEP_AFTER_SEC
         const { category, streakSec } = activity.tick(away ? null : classify(await activeWindow()), { away })
         if (category) emit({ type: 'activity', category, streakSec })
+        // P2: 답을 받은 뒤 더 묻지 않고 작업 창에서 10분 넘게 일하면 '아마 만족'
+        const lt = lastTurn.current
+        if (lt && !lt.rewarded && lt.agent && category === 'work' && streakSec >= 600 && Date.now() - lt.at < 30 * 60_000) {
+          lt.rewarded = true
+          call('dativus_screen', { kind: 'feedback', body: { agent: lt.agent, signal: 'positive', source: 'returned_to_work' } }).catch(() => {})
+        }
       } catch { emit({ type: 'error' }) }
     }, IDLE_POLL_MS)
 

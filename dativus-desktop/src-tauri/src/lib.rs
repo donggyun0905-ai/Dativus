@@ -1,5 +1,6 @@
 mod helper;
 mod locate;
+mod winctl;
 
 use serde::Serialize;
 use user_idle::UserIdle;
@@ -55,6 +56,16 @@ async fn refine_point(rect: [f64; 4], name: String) -> Result<(f64, f64), String
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn list_windows() -> Result<Vec<winctl::WinItem>, String> {
+    tauri::async_runtime::spawn_blocking(winctl::list_windows).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn activate_window(item: winctl::WinItem) -> Result<[f64; 4], String> {
+    tauri::async_runtime::spawn_blocking(move || winctl::activate(&item)).await.map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -65,7 +76,9 @@ pub fn run() {
             helper::dativus_observe,
             helper::dativus_screen,
             locate_on_screen,
-            refine_point
+            refine_point,
+            list_windows,
+            activate_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dati");

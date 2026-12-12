@@ -7,6 +7,7 @@
 //   { type: 'pat' }                  // 머리 쓰다듬기 한 번
 //   { type: 'close_request' }
 //   { type: 'error' }
+//   { type: 'answer', reaction }               // P2: 서버가 고른 답변 반응 (트리거 id)
 //   { type: 'activity', category, streakSec }  // P3: 창 제목으로 분류한 활동이 몇 초째인지
 // 출력: 반응 id (TRIGGERS의 키) 또는 null
 
@@ -142,6 +143,7 @@ export function createEngine({ now = Date.now, rng = Math.random, store, setting
         return null
       case 'close_request': return fire('day_end')
       case 'error': return fire('internal_error')
+      case 'answer': return ev.reaction && TRIGGERS[ev.reaction] ? fire(ev.reaction) : null
       case 'activity':
         if ((ev.category === 'video' || ev.category === 'game') && ev.streakSec >= s.slackMin * 60) return fire('slacking_on_screen')
         return null

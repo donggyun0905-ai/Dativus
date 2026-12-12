@@ -1,0 +1,32 @@
+# 로컬 PC 개발용 덧씌우기 (Brain_Data와 연결, 빠른 재빌드).
+# 사용:  docker compose -p dativus -f docker-compose.yml -f docker-compose.local.yml up -d --build --no-deps fastapi
+# - fastapi는 Dativus_Ai/Dockerfile.local로 기존 이미지 위에 코드만 얹어 빌드한다 (pytest 포함)
+# - Brain_Data 쪽 Kafka 네트워크(brain_data_default)에 같이 붙는다. Brain_Data를 먼저 띄워야 한다
+# - db/neo4j는 e2e 전용 볼륨을 쓴다 (원래 볼륨 dativus_postgres_data / dativus_neo4j_data는 그대로 남아 있음)
+# - /app/data(대화 기록, 답변 만족도 점수)는 볼륨에 남겨 재빌드해도 지워지지 않게 한다
+services:
+  neo4j:
+    volumes: [ "neo4j_e2e:/data" ]
+    environment:
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+  db:
+    volumes: [ "pg_e2e:/var/lib/postgresql/data" ]
+  fastapi:
+    image: dativus-fastapi:e2e
+    build:
+      context: ./Dativus_Ai
+      dockerfile: Dockerfile.local
+    volumes:
+      - fastapi_data:/app/data
+    networks: [ default, brain ]
+
+networks:
+  brain:
+    external: true
+    name: brain_data_default
+
+volumes:
+  neo4j_e2e:
+  pg_e2e:
+  fastapi_data:

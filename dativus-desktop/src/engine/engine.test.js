@@ -120,11 +120,19 @@ test('에러 반응은 쿨다운 동안 반복하지 않음', () => {
   assert.equal(eng.handle({ type: 'error' }), 'internal_error')
 })
 
-test('모든 반응에 음성 파일과 대사가 있다', () => {
+test('모든 반응에 대사가 있고, 받은 음성 20개가 모두 쓰인다', () => {
   for (const [id, t] of Object.entries(TRIGGERS)) {
-    assert.ok(t.voice.endsWith('.mp3'), id)
+    assert.ok(t.voice === null || t.voice.endsWith('.mp3'), id)
     assert.ok(t.text, id)
     assert.ok(['default', 'sad', 'yandere'].includes(t.tone), id)
   }
-  assert.equal(Object.keys(TRIGGERS).length, 20)
+  assert.equal(Object.values(TRIGGERS).filter((t) => t.voice).length, 20)
+})
+
+test('P2: 답변 반응은 서버가 고른 트리거를 쿨다운 안에서 한 번', () => {
+  const { eng } = setup()
+  assert.equal(eng.handle({ type: 'answer', reaction: 'task_done' }), 'task_done')
+  assert.equal(eng.handle({ type: 'answer', reaction: 'task_done' }), null)
+  assert.equal(eng.handle({ type: 'answer', reaction: 'nope' }), null)
+  assert.equal(eng.handle({ type: 'answer', reaction: null }), null)
 })
