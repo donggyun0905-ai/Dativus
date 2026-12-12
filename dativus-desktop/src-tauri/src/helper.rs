@@ -1,0 +1,162 @@
+//! 깃펜 도우미: Dativus 대화.
+//! 키와 비밀값은 웹뷰로 넘기지 않고 여기(Rust)에서만 읽는다.
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 환경변수 우선, 없으면 현재 폴더부터 위로 올라가며 찾은 첫 .env 파일.
+pub fn env_value(key: &str) -> Option<String> {
+    if let Ok(v) = std::env::var(key) {
+        if !v.trim().is_empty() {
+            return Some(v);
+        }
+    }
+    dotenv_map().remove(key)
+}
+
+fn dotenv_map() -> HashMap<String, String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.extend(cwd.ancestors().take(5).map(|p| p.to_path_buf()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        dirs.extend(exe.ancestors().skip(1).take(6).map(|p| p.to_path_buf()));
+    }
+    for d in dirs {
+        let f = d.join(".env");
+        if let Ok(text) = std::fs::read_to_string(&f) {
+            return text
+                .lines()
+                .filter_map(|l| {
+                    let l = l.trim();
+                    if l.starts_with('#') {
+                        return None;
+                    }
+                    let (k, v) = l.split_once('=')?;
+                    Some((k.trim().to_string(), v.trim().trim_matches(|c| c == '"' || c == '\'').to_string()))
+                })
+                .collect();
+        }
+    }
+    HashMap::new()
+}
+
+// ── Dativus 대화 ──────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct Claims {
+    user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<String>,
+    exp: u64,
+}
+
+/// FastAPI가 받는 토큰. DATI_TOKEN이 있으면 그대로, 없으면 .env의
+/// JWT_SECRET_KEY / JWT_ALGORITHM / DATI_USER_ID 로 10분짜리를 이 PC에서 만든다.
+fn dativus_token() -> Result<String, String> {
+    if let Some(t) = env_value("DATI_TOKEN") {
+        return Ok(t);
+    }
+    let secret = env_value("JWT_SECRET_KEY").ok_or("JWT_SECRET_KEY가 .env에 없어요")?;
+    let user_id = env_value("DATI_USER_ID").ok_or("DATI_USER_ID가 .env에 없어요 (Dativus 로그인 사용자 id)")?;
+    let alg = match env_value("JWT_ALGORITHM").as_deref().unwrap_or("HS512") {
+        "HS256" => jsonwebtoken::Algorithm::HS256,
+        "HS384" => jsonwebtoken::Algorithm::HS384,
+        _ => jsonwebtoken::Algorithm::HS512,
+    };
+    let exp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 600;
+    // 기억은 workspace 단위로 쌓인다. 따로 안 정하면 데스크톱 전용 공간.
+    let workspace_id = Some(env_value("DATI_WORKSPACE_ID").unwrap_or_else(|| "dati-desktop".into()));
+    let claims = Claims { user_id, workspace_id, exp };
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(alg),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct ChatReply {
+    answer: String,
+}
+
+#[tauri::command]
+pub async fn dativus_chat(query: String) -> Result<ChatReply, String> {
+    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+    let token = dativus_token()?;
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/v1/chat"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "query": query, "session_id": "dati-desktop" }))
+        .timeout(std::time::Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("AI 서버에 연결할 수 없어요: {e}"))?;
+    let status = res.status();
+    let body: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("AI 서버 오류 {status}: {}", body.get("error").and_then(|v| v.as_str()).unwrap_or("")));
+    }
+    Ok(ChatReply { answer: body.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string() })
+}
+
+/// 화면에서 본 것을 기억으로 보낸다 (글자만). 실패해도 화면 동작에는 영향 없음.
+#[tauri::command]
+pub async fn dativus_observe(kind: String, query: String, result: String, screen_text: String) -> Result<(), String> {
+    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+    let token = dativus_token()?;
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/v1/memory/observe"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "kind": kind, "query": query, "result": result, "screen_text": screen_text }))
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("기억 저장 실패 {}", res.status()));
+    }
+    Ok(())
+}
+
+/// '찾아줘' 말뜻 판단(/screen/intent)과 화면 요소 고르기(/screen/pick). 둘 다 Dativus 안에서 로컬로만 처리.
+#[tauri::command]
+pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let path = match kind.as_str() {
+        "intent" => "/api/v1/screen/intent",
+        "pick" => "/api/v1/screen/pick",
+        _ => return Err("알 수 없는 요청".into()),
+    };
+    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+    let token = dativus_token()?;
+    let res = reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .bearer_auth(token)
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(if kind == "pick" { 40 } else { 8 }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Dativus {}", res.status()));
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mints_token_from_env() {
+        std::env::set_var("JWT_SECRET_KEY", "test-secret-that-is-long-enough-for-hs512-xxxxxxxxxxxxxxxxxxxxxxxx");
+        std::env::set_var("JWT_ALGORITHM", "HS512");
+        std::env::set_var("DATI_USER_ID", "42");
+        let t = dativus_token().unwrap();
+        assert_eq!(t.split('.').count(), 3);
+        println!("TOKEN={t}");
+    }
+}

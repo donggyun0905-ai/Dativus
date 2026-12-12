@@ -4,3 +4,7 @@ src-tauri/target/
 src-tauri/gen/
 # 음성 파일은 라이선스 확인 전까지 커밋하지 않음 (README 참고)
 public/voices/*.mp3
+# 캐릭터 그림은 공개 레포에 올리지 않음 (프로젝트 폴더 zip으로 전달)
+public/character/default/
+public/character/sad/
+public/character/yandere/

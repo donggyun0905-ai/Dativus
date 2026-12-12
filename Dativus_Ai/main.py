@@ -829,3 +829,68 @@ async def sleep_consolidate(req: SleepConsolidateRequest, request: Request):
     result = await asyncio.to_thread(_consolidate_sleep, req.workspace_id, episodes, _local_llm)
     print(f"🌙 [SleepReplay] ws={req.workspace_id[:8]}… 턴 {len(episodes)}개 → 묶음 {result['chunks']}, 사실 {result['facts']}개")
     return {"status": "success", "received": len(episodes), **result}
+
+
+# ── Dati 데스크톱: 화면에서 본 것을 기억으로 ───────────────────────────────
+class ObserveRequest(BaseModel):
+    kind: str                     # 예: "screen_find"
+    query: str                    # 사용자가 한 말 ("저장 버튼 찾아줘")
+    result: str                   # 무엇을 찾았는지/못 찾았는지
+    screen_text: Optional[str] = ""   # 화면에서 OCR로 읽은 글자 (이미지는 오지 않음)
+
+
+@app.post("/api/v1/memory/observe")
+async def observe_screen(body: ObserveRequest, token_payload: dict = Depends(verify_token)):
+    """Dati가 화면에서 본 것을 단기 기억에 적고 Brain_Data로 보낸다.
+    화면 글자는 잡음이 많아서 그 자리에서 사실을 뽑지 않고(consolidate=False),
+    밤의 sleep replay가 고르게 둔다."""
+    workspace_id = token_payload.get("workspace_id")
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="토큰에 workspace_id가 없습니다.")
+    text = body.result.strip()
+    if body.screen_text:
+        text += "\n[화면 글자]\n" + body.screen_text.strip()[:1500]
+    import threading as _th
+    _th.Thread(
+        target=_record_exchange,
+        args=(workspace_id, f"[{body.kind}] {body.query.strip()[:200]}", text, None),
+        kwargs={"user_id": token_payload.get("user_id") or "", "agent": "dati_screen", "consolidate": False},
+        daemon=True,
+    ).start()
+    return {"status": "queued"}
+
+
+# ── Dati 데스크톱: '찾아줘' 말뜻 판단과 화면 요소 고르기 (전부 로컬) ─────────
+from ai_core.nodes import model as _embed_model
+from ai_core import screen_find as _screen_find
+
+
+def _encode(texts):
+    return _embed_model.encode(list(texts), normalize_embeddings=True)
+
+
+class ScreenIntentRequest(BaseModel):
+    query: str
+
+
+class ScreenPickRequest(BaseModel):
+    query: str
+    target: str = ""
+    candidates: list[str] = []
+
+
+@app.post("/api/v1/screen/intent")
+async def screen_intent(body: ScreenIntentRequest, token_payload: dict = Depends(verify_token)):
+    """시맨틱 라우터와 같은 bge-m3로 '화면에서 찾아 달라는 말'인지 판단."""
+    return await asyncio.to_thread(_screen_find.classify_intent, body.query, _encode)
+
+
+@app.post("/api/v1/screen/pick")
+async def screen_pick(body: ScreenPickRequest, token_payload: dict = Depends(verify_token)):
+    """화면 요소 이름 목록 중 사용자가 말한 것을 고른다. 글자 → bge-m3 → 애매하면 로컬 qwen.
+    화면 글자는 외부 API(Groq)로 보내지 않는다."""
+    r = await asyncio.to_thread(
+        _screen_find.pick, body.query, body.target, body.candidates, _encode, _local_llm
+    )
+    print(f"🔎 [ScreenFind] '{body.target[:30]}' 후보 {len(body.candidates)}개 → {r}")
+    return r

@@ -7,6 +7,7 @@
 //   { type: 'pat' }                  // 머리 쓰다듬기 한 번
 //   { type: 'close_request' }
 //   { type: 'error' }
+//   { type: 'activity', category, streakSec }  // P3: 창 제목으로 분류한 활동이 몇 초째인지
 // 출력: 반응 id (TRIGGERS의 키) 또는 null
 
 import { TRIGGERS } from './triggers.js'
@@ -24,6 +25,7 @@ export const DEFAULTS = {
   dayStartHour: 5,        // 하루의 경계 (새벽 5시 전은 전날로 친다)
   yandere: true,          // 얀데레 대사 끄기 스위치
   yandereAbsentPerDay: 1, // 부재 얀데레 대사는 하루 몇 번까지
+  slackMin: 10,           // 영상/게임을 이만큼 연속으로 보면 한마디
 }
 
 const MIN = 60_000
@@ -140,6 +142,9 @@ export function createEngine({ now = Date.now, rng = Math.random, store, setting
         return null
       case 'close_request': return fire('day_end')
       case 'error': return fire('internal_error')
+      case 'activity':
+        if ((ev.category === 'video' || ev.category === 'game') && ev.streakSec >= s.slackMin * 60) return fire('slacking_on_screen')
+        return null
       default: return null
     }
   }

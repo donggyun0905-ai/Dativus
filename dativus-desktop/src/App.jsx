@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createEngine } from './engine/engine.js'
+import { createEngine, dayKey } from './engine/engine.js'
+import { classify, createActivityTracker, summarize } from './engine/activity.js'
+import { FIND_RE, extractTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
-import { resolveSprites, PLACEHOLDER } from './character/sprites.js'
+import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
+import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists,
+  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, physicalToLogical,
 } from './platform.js'
 import './App.css'
 
-const WIN_W = 220
-const WIN_H = 260
+const WIN_W = 260
+const WIN_H = 420
+const CHAR_W = 180
+const CHAR_H = 320
+const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 정지
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
+// 깃펜 창(120x120)이 Dati 오른쪽 어깨 옆에 오도록 하는 오프셋
+const PEN_OFFSET = { x: 144, y: 115 }
+
+const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
 // localStorage 래퍼 (엔진 영속 상태 + 설정)
@@ -25,16 +35,21 @@ export default function App() {
     muted: store.get('muted') ?? false,
     yandere: store.get('yandere') ?? true,
   }))
+  const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
   const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
   useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
-  const [sprites, setSprites] = useState(null)
+  const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
+  const [asleep, setAsleep] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const canvasRef = useRef(null)
   const [pose, setPose] = useState('default')     // default | held | petted
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
   const playing = useRef(null)                    // { id, audio }
+  const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
 
-  useEffect(() => { resolveSprites(fileExists).then(setSprites) }, [])
+  useEffect(() => { resolveCharacter(fileExists).then(setChars) }, [])
 
   // ── 반응 재생 ────────────────────────────────────────────
   const react = useCallback((id) => {
@@ -59,9 +74,88 @@ export default function App() {
         fallback = setTimeout(done, audio.duration * 1000 + 1_500)
       })
       audio.addEventListener('ended', () => { clearTimeout(fallback); setTimeout(done, 800) })
-      audio.play().catch(() => {})                 // 파일 없음 / 자동재생 차단 → 말풍선만
+      audio.play().catch((err) => {
+        // 자동재생 차단이면 다음 클릭 때 재생, 파일이 없으면 말풍선만
+        if (err?.name === 'NotAllowedError') blockedAudio.current = audio
+      })
     })
   }, [settings.muted])
+
+  // 반응이 아닌 짧은 안내 말풍선 (예: 오늘 활동 요약)
+  const infoTimer = useRef(0)
+  const showText = useCallback((text, ms) => {
+    clearTimeout(infoTimer.current)
+    setSay({ id: 'info', text, tone: 'default' })
+    const dur = ms ?? Math.min(30_000, Math.max(5_000, text.length * 120))
+    if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
+  }, [])
+
+  // ── 깃펜 창에 위치/인격 알리기 ──────────────────────────
+  const moveDati = useCallback((x, y) => {
+    setWindowPos(x, y)
+    emitAll('dati-home', { x: x + PEN_OFFSET.x, y: y + PEN_OFFSET.y })
+  }, [])
+  useEffect(() => {
+    getWindowPos().then((p) => emitAll('dati-home', { x: p.x + PEN_OFFSET.x, y: p.y + PEN_OFFSET.y }))
+  }, [])
+
+  // ── 채팅 칸: 캐릭터를 클릭하면 열림 ─────────────────────
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatText, setChatText] = useState('')
+  const [thinking, setThinking] = useState(false)
+  const ask = async (q) => {
+    q = q.trim()
+    if (!q || thinking) return
+    setChatText(''); setThinking(true)
+    try {
+      // 찾기 요청인지: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
+      let isFind = FIND_RE.test(q)
+      try { isFind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).find } catch { /* 규칙 사용 */ }
+      if (isFind) {
+        showText('화면에서 찾아볼게...', 0)
+        setChatOpen(false)
+        await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
+        const target = extractTarget(q)
+        const r = await call('locate_on_screen', { target })
+        // 글자로 못 찾으면 화면 요소 이름 목록에서 뜻으로 고르기 (bge-m3 → 애매하면 로컬 qwen)
+        if (!r.found && r.candidates?.length) {
+          showText('뜻으로 다시 찾는 중...', 0)
+          try {
+            const pk = await call('dativus_screen', {
+              kind: 'pick', body: { query: q, target, candidates: r.candidates.map((c) => c.name) },
+            })
+            const c = r.candidates[pk.index]
+            if (pk.index >= 0 && c) {
+              // 넓은 메뉴 줄은 가운데가 글자에서 벗어나므로 그 상자 안 글자 위치로 보정
+              const [x, y] = c.rect ? await call('refine_point', { rect: c.rect, name: c.name }).catch(() => [c.x, c.y]) : [c.x, c.y]
+              Object.assign(r, { found: true, x, y, label: c.name, via: `meaning:${pk.via}` })
+            }
+          } catch { /* 서버가 꺼져 있으면 못 찾음으로 */ }
+        }
+        if (r.found) {
+          const p = await physicalToLogical(r.x, r.y)
+          emitAll('pen-goto', { x: p.x, y: p.y, label: r.label })
+          showText(`여기! ${r.label}`)
+        } else {
+          showText(`화면에서 '${target}'은 못 찾았어...`)
+        }
+        // 기억으로 보내기: 글자만 (이미지는 PC에 7일만 남고 보내지 않음). 실패해도 무시.
+        call('dativus_observe', {
+          kind: 'screen_find', query: q,
+          result: r.found ? `화면에서 '${r.label}'을(를) 찾음 (${r.via === 'uia' ? '앱 정보' : r.via === 'ocr' ? '화면 글자' : '뜻으로 고름'})` : `화면에서 '${target}'을(를) 못 찾음`,
+          screenText: (r.screen_text || '').slice(0, 1500),
+        }).catch(() => {})
+      } else {
+        showText('생각 중...', 0)
+        const r = await call('dativus_chat', { query: q })
+        showText(r.answer || '음... 대답이 비어 있어.')
+      }
+    } catch (e) {
+      showText(String(e?.message ?? e))
+    } finally {
+      setThinking(false)
+    }
+  }
 
   const emit = useCallback((ev) => react(engine.handle(ev)), [engine, react])
   const emitRef = useRef(emit)
@@ -72,7 +166,15 @@ export default function App() {
     const emit = (ev) => emitRef.current(ev)
     emit({ type: 'app_start' })
     const idleTimer = setInterval(async () => {
-      try { emit({ type: 'idle_tick', idleSec: await idleSeconds() }) } catch { emit({ type: 'error' }) }
+      try {
+        const idleSec = await idleSeconds()
+        setAsleep(idleSec >= SLEEP_AFTER_SEC)
+        emit({ type: 'idle_tick', idleSec })
+        // P3: 창 제목으로 활동 분류 (제목은 저장하지 않음)
+        const away = idleSec >= SLEEP_AFTER_SEC
+        const { category, streakSec } = activity.tick(away ? null : classify(await activeWindow()), { away })
+        if (category) emit({ type: 'activity', category, streakSec })
+      } catch { emit({ type: 'error' }) }
     }, IDLE_POLL_MS)
 
     const onErr = () => emit({ type: 'error' })
@@ -112,6 +214,7 @@ export default function App() {
   const onPointerDown = async (e) => {
     if (e.button !== 0) return
     setMenu(false)
+    if (blockedAudio.current) { blockedAudio.current.play().catch(() => {}); blockedAudio.current = null }
     cancelAnimationFrame(flight.current)
     e.currentTarget.setPointerCapture(e.pointerId)
     const pos = await getWindowPos()
@@ -129,7 +232,9 @@ export default function App() {
       if (!d.moved) return
       d.samples.push({ x: e.screenX, y: e.screenY, t: performance.now() })
       if (d.samples.length > 8) d.samples.shift()
-      setWindowPos(e.screenX - d.offX, e.screenY - d.offY)
+      moveDati(e.screenX - d.offX, e.screenY - d.offY)
+      const n = d.samples.length
+      if (n > 1) canvasRef.current?.nudge((d.samples[n - 1].x - d.samples[n - 2].x) * 60)
       return
     }
     trackPat(e)
@@ -139,6 +244,7 @@ export default function App() {
     const d = drag.current
     drag.current = null
     setPose('default')
+    if (d && !d.moved) { setChatOpen((o) => !o); return }   // 클릭 = 채팅 칸 열기/닫기
     if (!d?.moved) return
     const now = performance.now()
     const recent = d.samples.filter((s) => now - s.t < 120)
@@ -167,7 +273,7 @@ export default function App() {
       if (x > maxX) { x = maxX; vx = -vx * 0.5 }
       if (y < minY) { y = minY; vy = -vy * 0.5 }
       if (y > maxY) { y = maxY; vy = -vy * 0.45; vx *= 0.8 }
-      setWindowPos(x, y)
+      moveDati(x, y)
       if (Math.abs(vx) + Math.abs(vy) > 40 || y < maxY - 1) flight.current = requestAnimationFrame(step)
     }
     flight.current = requestAnimationFrame(step)
@@ -177,7 +283,7 @@ export default function App() {
   const pat = useRef({ dir: 0, lastX: null, travel: 0, timer: null })
   const trackPat = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const onHead = e.clientY - rect.top < rect.height * 0.45
+    const onHead = e.clientY - rect.top < rect.height * 0.3   // 머리 = 위쪽 30%
     const p = pat.current
     if (!onHead) { p.lastX = null; return }
     if (p.lastX == null) { p.lastX = e.clientX; return }
@@ -206,26 +312,52 @@ export default function App() {
   const toggle = (k) => setSettings((s) => { const n = { ...s, [k]: !s[k] }; store.set(k, n[k]); return n })
 
   const tone = say?.tone ?? 'default'
-  const src = sprites
-    ? (pose !== 'default' ? sprites[pose] : sprites[tone] ?? sprites.default)
-    : PLACEHOLDER
+
+  // 인격이 바뀌는 순간 짧게 번쩍
+  const prevTone = useRef(tone)
+  useEffect(() => {
+    if (prevTone.current === tone) return
+    prevTone.current = tone
+    emitAll('pen-tone', tone)
+    setSwitching(true)
+    const t = setTimeout(() => setSwitching(false), 450)
+    return () => clearTimeout(t)
+  }, [tone])
+
+  const c = chars?.[tone]
+  let body
+  if (chars === undefined) body = null
+  else if (!c) body = <img src={PLACEHOLDER} alt="Dati" draggable={false} className="logo" />
+  else if (pose === 'held') body = <img src={c.held} alt="Dati" draggable={false} />
+  else if (pose === 'petted') body = <img src={c.petted} alt="Dati" draggable={false} />
+  else body = <DatiCanvas ref={canvasRef} key={tone} idle={c.idle} blink={c.blink} hair={c.hair}
+    paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className="stage" onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
+    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
+      {chatOpen && (
+        <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
+          <input autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
+            onChange={(e) => setChatText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setChatOpen(false) }} />
+        </form>
+      )}
       <div
-        className={`dati tone-${tone} pose-${pose}`}
+        className={`dati tone-${tone} pose-${pose} ${c ? 'has-art' : ''} ${switching ? 'switching' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={() => { pat.current.lastX = null }}
       >
-        <img src={src} alt="Dati" draggable={false} />
+        {body}
         {hearts.map((h) => <span key={h} className="heart">♥</span>)}
       </div>
       {menu && (
         <div className="menu">
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
+          <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
+          <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
