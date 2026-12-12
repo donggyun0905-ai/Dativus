@@ -1,0 +1,12 @@
+Character design sheet for "Dati", the mascot girl of an AI desktop app. Three attached references:
+- Image 1 (the user's original draft): use EXACTLY these outfits, hairstyles and accessories for each persona.
+- Image 2 (variant 3): use EXACTLY this art style and proportions (about 6 heads tall, polished modern gacha game character art, soft lighting, clean lines).
+- Image 3 (variant 7): the pet is the feather quill pen floating beside each girl.
+
+Plain white background, three full-body figures side by side labeled "Dati", "Sadness", "Yandere".
+- Dati: black twin tails, gray eyes, white sailor top with black collar and black tie, oversized dark gray cardigan, black pleated skirt, black knee socks, white sneakers. Calm gentle expression.
+- Sadness: light blue high ponytail with white maid headband, teary blue eyes, black and white maid dress exactly like the draft (puff sleeves, black choker, white frilly apron with big bow, short ruffled skirt), dark sheer thigh-high stockings, black mary-jane shoes. Hands clasped, sad.
+- Yandere: long wavy pink hair, pink eyes with heart-shaped pupils, light shadow over upper face, sweet unsettling smile, hand near cheek; outfit exactly like the draft: black-and-white camisole top, black drawstring shorts, barefoot.
+
+PET: an elegant floating feather quill pen beside each girl's shoulder. NO face, no eyes, no mouth on it. Same shape for all three; only its color changes: black feather with silver nib for Dati, pale blue for Sadness, pink with dark red tips for Yandere, with a subtle glow of that color.
+No feathers on the girls' hair or face. No text except the three labels.

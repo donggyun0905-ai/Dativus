@@ -1,0 +1,1 @@
+Turn this image into a binary segmentation mask with exactly the same size, framing and shapes: paint ALL of her hair (every strand, bangs, twin tails or ponytail, loose locks) solid pure white (#FFFFFF). Paint everything else solid pure black (#000000): face, skin, eyes, clothes, accessories, maid headband, and the background. No gray, no outlines, no shading.

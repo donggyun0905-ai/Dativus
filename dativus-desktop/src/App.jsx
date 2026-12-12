@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine } from './engine/engine.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
-import { resolveSprites, PLACEHOLDER } from './character/sprites.js'
+import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
+import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
   onCloseRequested, quit, fileExists,
 } from './platform.js'
 import './App.css'
 
-const WIN_W = 220
-const WIN_H = 260
+const WIN_W = 260
+const WIN_H = 420
+const CHAR_W = 180
+const CHAR_H = 320
+const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 정지
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
@@ -27,14 +31,17 @@ export default function App() {
   }))
   const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
   useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
-  const [sprites, setSprites] = useState(null)
+  const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
+  const [asleep, setAsleep] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const canvasRef = useRef(null)
   const [pose, setPose] = useState('default')     // default | held | petted
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
   const playing = useRef(null)                    // { id, audio }
 
-  useEffect(() => { resolveSprites(fileExists).then(setSprites) }, [])
+  useEffect(() => { resolveCharacter(fileExists).then(setChars) }, [])
 
   // ── 반응 재생 ────────────────────────────────────────────
   const react = useCallback((id) => {
@@ -72,7 +79,11 @@ export default function App() {
     const emit = (ev) => emitRef.current(ev)
     emit({ type: 'app_start' })
     const idleTimer = setInterval(async () => {
-      try { emit({ type: 'idle_tick', idleSec: await idleSeconds() }) } catch { emit({ type: 'error' }) }
+      try {
+        const idleSec = await idleSeconds()
+        setAsleep(idleSec >= SLEEP_AFTER_SEC)
+        emit({ type: 'idle_tick', idleSec })
+      } catch { emit({ type: 'error' }) }
     }, IDLE_POLL_MS)
 
     const onErr = () => emit({ type: 'error' })
@@ -130,6 +141,8 @@ export default function App() {
       d.samples.push({ x: e.screenX, y: e.screenY, t: performance.now() })
       if (d.samples.length > 8) d.samples.shift()
       setWindowPos(e.screenX - d.offX, e.screenY - d.offY)
+      const n = d.samples.length
+      if (n > 1) canvasRef.current?.nudge((d.samples[n - 1].x - d.samples[n - 2].x) * 60)
       return
     }
     trackPat(e)
@@ -177,7 +190,7 @@ export default function App() {
   const pat = useRef({ dir: 0, lastX: null, travel: 0, timer: null })
   const trackPat = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const onHead = e.clientY - rect.top < rect.height * 0.45
+    const onHead = e.clientY - rect.top < rect.height * 0.3   // 머리 = 위쪽 30%
     const p = pat.current
     if (!onHead) { p.lastX = null; return }
     if (p.lastX == null) { p.lastX = e.clientX; return }
@@ -206,21 +219,38 @@ export default function App() {
   const toggle = (k) => setSettings((s) => { const n = { ...s, [k]: !s[k] }; store.set(k, n[k]); return n })
 
   const tone = say?.tone ?? 'default'
-  const src = sprites
-    ? (pose !== 'default' ? sprites[pose] : sprites[tone] ?? sprites.default)
-    : PLACEHOLDER
+
+  // 인격이 바뀌는 순간 짧게 번쩍
+  const prevTone = useRef(tone)
+  useEffect(() => {
+    if (prevTone.current === tone) return
+    prevTone.current = tone
+    setSwitching(true)
+    const t = setTimeout(() => setSwitching(false), 450)
+    return () => clearTimeout(t)
+  }, [tone])
+
+  const c = chars?.[tone]
+  let body
+  if (chars === undefined) body = null
+  else if (!c) body = <img src={PLACEHOLDER} alt="Dati" draggable={false} className="logo" />
+  else if (pose === 'held') body = <img src={c.held} alt="Dati" draggable={false} />
+  else if (pose === 'petted') body = <img src={c.petted} alt="Dati" draggable={false} />
+  else body = <DatiCanvas ref={canvasRef} key={tone} idle={c.idle} blink={c.blink} hair={c.hair}
+    paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className="stage" onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
+    <div className={`stage ${asleep ? 'asleep' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
+      {c?.pet && <img className={`pet tone-${tone}`} src={c.pet} alt="" draggable={false} />}
       <div
-        className={`dati tone-${tone} pose-${pose}`}
+        className={`dati tone-${tone} pose-${pose} ${c ? 'has-art' : ''} ${switching ? 'switching' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={() => { pat.current.lastX = null }}
       >
-        <img src={src} alt="Dati" draggable={false} />
+        {body}
         {hearts.map((h) => <span key={h} className="heart">♥</span>)}
       </div>
       {menu && (
