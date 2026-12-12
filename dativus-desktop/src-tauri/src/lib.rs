@@ -1,3 +1,5 @@
+mod helper;
+
 use serde::Serialize;
 use user_idle::UserIdle;
 
@@ -36,7 +38,12 @@ fn active_window() -> Result<Option<ActiveWindow>, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![idle_seconds, active_window])
+        .invoke_handler(tauri::generate_handler![
+            idle_seconds,
+            active_window,
+            helper::dativus_chat,
+            helper::locate_on_screen
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Dati");
 }

@@ -1,8 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Dati 창이 쓰는 권한: 창 이동, 위치/모니터 조회, 닫기",
-  "windows": ["main"],
+  "description": "Dati 창과 깃펜 창이 쓰는 권한: 창 이동, 위치/모니터 조회, 클릭 통과, 창 사이 이벤트, 닫기",
+  "windows": [
+    "main",
+    "pen"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-position",
@@ -10,6 +13,8 @@
     "core:window:allow-scale-factor",
     "core:window:allow-current-monitor",
     "core:window:allow-close",
-    "core:window:allow-destroy"
+    "core:window:allow-destroy",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:event:default"
   ]
 }

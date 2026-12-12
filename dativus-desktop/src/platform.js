@@ -7,12 +7,13 @@ let tauri = null
 async function api() {
   if (!isTauri) return null
   if (!tauri) {
-    const [win, dpi, core] = await Promise.all([
+    const [win, dpi, core, event] = await Promise.all([
       import('@tauri-apps/api/window'),
       import('@tauri-apps/api/dpi'),
       import('@tauri-apps/api/core'),
+      import('@tauri-apps/api/event'),
     ])
-    tauri = { win, dpi, core, current: win.getCurrentWindow() }
+    tauri = { win, dpi, core, event, current: win.getCurrentWindow() }
   }
   return tauri
 }
@@ -81,4 +82,27 @@ export async function fileExists(path) {
     const r = await fetch(path, { method: 'HEAD' })
     return r.ok && !(r.headers.get('content-type') || '').includes('text/html')
   } catch { return false }
+}
+
+// Rust 명령 호출 (dativus_chat, locate_on_screen 등). 브라우저 모드에서는 안내 오류.
+export async function call(cmd, args) {
+  const t = await api()
+  if (!t) throw new Error('데스크톱 앱에서만 돼요')
+  return await t.core.invoke(cmd, args)
+}
+
+// 창 사이 이벤트 (Dati 창 ↔ 깃펜 창)
+export async function emitAll(name, payload) {
+  const t = await api()
+  if (t) await t.event.emit(name, payload)
+}
+export async function listenAll(name, handler) {
+  const t = await api()
+  if (!t) return () => {}
+  return await t.event.listen(name, (e) => handler(e.payload))
+}
+
+export async function setClickThrough(on) {
+  const t = await api()
+  if (t) await t.current.setIgnoreCursorEvents(on)
 }

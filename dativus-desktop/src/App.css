@@ -1,7 +1,7 @@
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
 body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 
-/* 창 260x420: 위 말풍선, 아래 캐릭터 180x320, 오른쪽 어깨 옆에 펫 */
+/* 창 260x420: 위 말풍선, 아래 캐릭터 180x320, 깃펜은 별도 창(Pen.jsx) */
 .stage { position: relative; width: 260px; height: 420px; }
 
 .dati {
@@ -25,20 +25,6 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
   100% { filter: none; transform: none; }
 }
 
-/* 깃털펜 펫: transform만 써서 GPU 합성으로 처리 */
-.pet {
-  position: absolute; left: 182px; top: 150px; width: 44px; height: auto;
-  pointer-events: none; transform-origin: 50% 90%;
-  animation: float 3.2s ease-in-out infinite;
-}
-.pet.tone-default { filter: drop-shadow(0 0 4px rgba(255,255,255,.8)); }
-.pet.tone-sad { filter: drop-shadow(0 0 6px #8cc4ff); animation-duration: 4.5s; }
-.pet.tone-yandere { filter: drop-shadow(0 0 6px #ff4f8b); animation-duration: 2.2s; }
-@keyframes float {
-  0%, 100% { transform: translateY(0) rotate(-8deg); }
-  50% { transform: translateY(-10px) rotate(6deg); }
-}
-
 /* 자리 비움: 모든 CSS 애니메이션 정지 (WebGL은 컴포넌트에서 정지) */
 .stage.asleep * { animation-play-state: paused !important; }
 
@@ -47,7 +33,19 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
   background: #fff; color: #222; border-radius: 14px; font-size: 13px; line-height: 1.35;
   box-shadow: 0 2px 8px rgba(0,0,0,.18); opacity: 0; transform: translateY(6px);
   transition: opacity .2s, transform .2s; pointer-events: none; text-align: center;
+  max-height: 84px; overflow-y: auto; white-space: pre-wrap; word-break: keep-all;
 }
+.bubble.show { pointer-events: auto; }
+.stage.chatting .bubble { top: 46px; max-height: 50px; }
+
+/* 캐릭터를 클릭하면 뜨는 입력 칸 */
+.chat { position: absolute; left: 8px; right: 8px; top: 8px; }
+.chat input {
+  width: 100%; box-sizing: border-box; padding: 8px 12px; border: 2px solid #333; border-radius: 14px;
+  font: 13px 'Malgun Gothic', sans-serif; outline: none; background: #fff;
+  box-shadow: 0 2px 8px rgba(0,0,0,.2);
+}
+.chat input:disabled { background: #eee; }
 .bubble.show { opacity: 1; transform: none; }
 .bubble.tone-sad { background: #eef5ff; }
 .bubble.tone-yandere { background: #fff0f5; color: #a3124a; }

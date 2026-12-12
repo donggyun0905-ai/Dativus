@@ -6,7 +6,7 @@ import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists, activeWindow,
+  onCloseRequested, quit, fileExists, activeWindow, call, emitAll,
 } from './platform.js'
 import './App.css'
 
@@ -17,6 +17,10 @@ const CHAR_H = 320
 const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 정지
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
+// 깃펜 창(120x120)이 Dati 오른쪽 어깨 옆에 오도록 하는 오프셋
+const PEN_OFFSET = { x: 144, y: 115 }
+const FIND_RE = /(찾아|어디|어딨|위치|표시해)/
+
 const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
@@ -78,11 +82,54 @@ export default function App() {
   }, [settings.muted])
 
   // 반응이 아닌 짧은 안내 말풍선 (예: 오늘 활동 요약)
-  const showText = useCallback((text) => {
-    if (playing.current) return
+  const infoTimer = useRef(0)
+  const showText = useCallback((text, ms) => {
+    clearTimeout(infoTimer.current)
     setSay({ id: 'info', text, tone: 'default' })
-    setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), 5_000)
+    const dur = ms ?? Math.min(30_000, Math.max(5_000, text.length * 120))
+    if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
   }, [])
+
+  // ── 깃펜 창에 위치/인격 알리기 ──────────────────────────
+  const moveDati = useCallback((x, y) => {
+    setWindowPos(x, y)
+    emitAll('dati-home', { x: x + PEN_OFFSET.x, y: y + PEN_OFFSET.y })
+  }, [])
+  useEffect(() => {
+    getWindowPos().then((p) => emitAll('dati-home', { x: p.x + PEN_OFFSET.x, y: p.y + PEN_OFFSET.y }))
+  }, [])
+
+  // ── 채팅 칸: 캐릭터를 클릭하면 열림 ─────────────────────
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatText, setChatText] = useState('')
+  const [thinking, setThinking] = useState(false)
+  const ask = async (q) => {
+    q = q.trim()
+    if (!q || thinking) return
+    setChatText(''); setThinking(true)
+    try {
+      if (FIND_RE.test(q)) {
+        showText('화면에서 찾아볼게...', 0)
+        setChatOpen(false)
+        await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
+        const r = await call('locate_on_screen', { query: q })
+        if (r.found) {
+          emitAll('pen-goto', { x: r.x, y: r.y, label: r.label })
+          showText(`여기! ${r.label}`)
+        } else {
+          showText('화면에서는 못 찾았어...')
+        }
+      } else {
+        showText('생각 중...', 0)
+        const r = await call('dativus_chat', { query: q })
+        showText(r.answer || '음... 대답이 비어 있어.')
+      }
+    } catch (e) {
+      showText(String(e?.message ?? e))
+    } finally {
+      setThinking(false)
+    }
+  }
 
   const emit = useCallback((ev) => react(engine.handle(ev)), [engine, react])
   const emitRef = useRef(emit)
@@ -159,7 +206,7 @@ export default function App() {
       if (!d.moved) return
       d.samples.push({ x: e.screenX, y: e.screenY, t: performance.now() })
       if (d.samples.length > 8) d.samples.shift()
-      setWindowPos(e.screenX - d.offX, e.screenY - d.offY)
+      moveDati(e.screenX - d.offX, e.screenY - d.offY)
       const n = d.samples.length
       if (n > 1) canvasRef.current?.nudge((d.samples[n - 1].x - d.samples[n - 2].x) * 60)
       return
@@ -171,6 +218,7 @@ export default function App() {
     const d = drag.current
     drag.current = null
     setPose('default')
+    if (d && !d.moved) { setChatOpen((o) => !o); return }   // 클릭 = 채팅 칸 열기/닫기
     if (!d?.moved) return
     const now = performance.now()
     const recent = d.samples.filter((s) => now - s.t < 120)
@@ -199,7 +247,7 @@ export default function App() {
       if (x > maxX) { x = maxX; vx = -vx * 0.5 }
       if (y < minY) { y = minY; vy = -vy * 0.5 }
       if (y > maxY) { y = maxY; vy = -vy * 0.45; vx *= 0.8 }
-      setWindowPos(x, y)
+      moveDati(x, y)
       if (Math.abs(vx) + Math.abs(vy) > 40 || y < maxY - 1) flight.current = requestAnimationFrame(step)
     }
     flight.current = requestAnimationFrame(step)
@@ -244,6 +292,7 @@ export default function App() {
   useEffect(() => {
     if (prevTone.current === tone) return
     prevTone.current = tone
+    emitAll('pen-tone', tone)
     setSwitching(true)
     const t = setTimeout(() => setSwitching(false), 450)
     return () => clearTimeout(t)
@@ -259,9 +308,15 @@ export default function App() {
     paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className={`stage ${asleep ? 'asleep' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
+    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
-      {c?.pet && <img className={`pet tone-${tone}`} src={c.pet} alt="" draggable={false} />}
+      {chatOpen && (
+        <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
+          <input autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
+            onChange={(e) => setChatText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setChatOpen(false) }} />
+        </form>
+      )}
       <div
         className={`dati tone-${tone} pose-${pose} ${c ? 'has-art' : ''} ${switching ? 'switching' : ''}`}
         onPointerDown={onPointerDown}

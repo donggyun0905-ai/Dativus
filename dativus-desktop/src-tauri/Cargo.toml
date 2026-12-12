@@ -17,3 +17,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 user-idle = "0.6"
 active-win-pos-rs = "0.11"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+base64 = "0.23"
+
+# 화면 캡처는 "찾아줘" 요청 때만 한 장. Windows 전용으로 빌드한다.
+[target.'cfg(windows)'.dependencies]
+xcap = "0.10"
