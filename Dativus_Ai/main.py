@@ -172,7 +172,9 @@ async def chat_with_ai(
         # P2: 데스크톱 Dati용
         "agent": result.get("target_agent_name", ""),
         "followup": followup,
-        "reaction": None if clarify else _feedback.pick_reaction(body.query, final_answer, result.get("target_agent_name", ""), followup),
+        # 되묻기여도 직전 답이 빗나갔다는 반응은 한다
+        "reaction": ("answer_missed" if followup == "negative" else None) if clarify
+                    else _feedback.pick_reaction(body.query, final_answer, result.get("target_agent_name", ""), followup),
     }
 
 
