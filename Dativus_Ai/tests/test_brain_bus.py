@@ -217,34 +217,42 @@ class TestConsolidationQuality(unittest.TestCase):
 
 
 class TestSemanticRelevance(unittest.TestCase):
+    """2026-12-12 PC 실측 유사도(bge-m3)로 고정한 테스트."""
+    ROWS = [{"ft": "user_identity", "content": "사용자 이름은 동균이다"},
+            {"ft": "user_identity", "content": "사용자는 고양이 두 마리를 키운다"},
+            {"ft": "user_identity", "content": "사용자는 매운 음식을 못 먹는다"},
+            {"ft": "user_preference", "content": "사용자는 세 줄 이내 답변을 원한다"}]
 
-    def _run(self, min_score):
+    def _run(self, sims, **kw):
         import numpy as np
         from database import graph_store as gs
-        rows = [{"ft": "user_identity", "content": "사용자 이름은 동균이다"},
-                {"ft": "user_identity", "content": "사용자는 고양이 두 마리를 키운다"},
-                {"ft": "user_preference", "content": "사용자는 매운 음식을 못 먹는다"},
-                {"ft": "user_preference", "content": "사용자는 세 줄 이내 답변을 원한다"}]
         session = MagicMock()
-        session.run.return_value.data.return_value = rows
+        session.run.return_value.data.return_value = self.ROWS
         driver = MagicMock()
         driver.session.return_value.__enter__.return_value = session
         model = MagicMock()
-        # 질문 벡터 [1,0], 사실 벡터는 첫 칸이 유사도
+        # 질문 벡터 e0, 사실 벡터 = (유사도, 나머지) → 내적이 곧 유사도
         model.encode.side_effect = lambda x, **k: (np.array([1.0, 0.0]) if isinstance(x, str)
-                                                   else np.array([[0.1, 0.9], [0.2, 0.9], [0.8, 0.6], [0.3, 0.9]]))
+                                                   else np.array([[v, 0.5] for v in sims]))
         with patch.object(gs, "_get_driver", return_value=driver):
-            return gs.load_semantic_facts_for_query("ws", "오늘 뭐 먹지", model, limit=6, min_score=min_score)
+            return gs.load_semantic_facts_for_query("ws", "q", model, limit=6, **kw)
 
-    def test_low_relevance_preferences_dropped_but_identity_kept(self):
-        out = self._run(0.45)
-        self.assertIn("매운 음식", out)
+    def test_small_talk_drops_unrelated_facts_keeps_name(self):
+        out = self._run([0.57, 0.52, 0.42, 0.46], min_margin=0.07)      # "날씨 좋다"
         self.assertIn("이름은 동균", out)
-        self.assertNotIn("세 줄", out)
-        self.assertNotIn("고양이", out)        # 이름이 아닌 identity 사실은 관련 있을 때만
+        self.assertNotIn("고양이", out)
+        out = self._run([0.50, 0.48, 0.40, 0.41], min_margin=0.07)      # "오늘 하루 수고했어"
+        self.assertNotIn("고양이", out)
+
+    def test_related_fact_kept(self):
+        out = self._run([0.33, 0.40, 0.49, 0.41], min_margin=0.07)      # "저녁 뭐 먹을까?"
+        self.assertIn("매운 음식", out)
+        self.assertNotIn("고양이", out)
+        out = self._run([0.40, 0.66, 0.37, 0.37], min_margin=0.07)      # "내가 키우는 동물이 뭐였지?"
+        self.assertIn("고양이", out)
 
     def test_without_threshold_all_returned(self):
-        self.assertIn("세 줄", self._run(None))
+        self.assertIn("세 줄", self._run([0.1, 0.1, 0.1, 0.1]))
 
 
 if __name__ == "__main__":

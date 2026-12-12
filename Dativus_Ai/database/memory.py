@@ -110,14 +110,14 @@ def record_exchange(
 
 def recall(workspace_id: str, query: str | None = None, model=None,
            *, episodic_limit: int = 5, semantic_limit: int = 6,
-           min_score: float | None = None) -> tuple[str, str]:
+           min_score: float | None = None, min_margin: float | None = None) -> tuple[str, str]:
     """(에피소딕 문맥, 시맨틱 문맥)을 돌려준다. query와 model이 있으면 질문 관련 사실을 고른다."""
     if not workspace_id:
         return "", ""
     episodic = format_episodic_context(workspace_id, limit=episodic_limit)
     if query and model is not None:
         semantic = load_semantic_facts_for_query(workspace_id, query, model, limit=semantic_limit,
-                                                 min_score=min_score)
+                                                 min_score=min_score, min_margin=min_margin)
     else:
         semantic = load_semantic_facts(workspace_id, limit=semantic_limit)
     return episodic, semantic

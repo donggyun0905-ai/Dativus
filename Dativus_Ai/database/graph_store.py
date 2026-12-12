@@ -593,10 +593,14 @@ def load_semantic_facts(workspace_id: str, limit: int = 10) -> str:
 
 
 def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: int = 8,
-                                  min_score: float | None = None) -> str:
+                                  min_score: float | None = None, min_margin: float | None = None) -> str:
     """현재 쿼리와 임베딩 유사도 기준으로 관련도 높은 시맨틱 사실 반환.
     팩트가 limit 이하면 정렬 없이 전체 반환, 초과하면 상위 limit개만.
-    min_score를 주면 유사도가 그보다 낮은 사실은 뺀다. 단 사용자 이름(user_identity 중 '이름')은 항상 넣는다.
+    min_score를 주면 유사도가 그보다 낮은 사실은 뺀다.
+    min_margin을 주면 '이 질문에서 사실들 평균 유사도보다 min_margin 이상 높은' 사실만 남긴다.
+    bge-m3는 관계없는 짧은 한국어 문장끼리도 0.38~0.50이 나와 고정 기준으로는 나뉘지 않는다
+    (2026-12-12 PC 실측: 잡담의 무관한 사실 +0.03~0.05, 관련 사실 +0.08~0.28). 사실이 3개 미만이면 평균이
+    의미가 없어 이 조건은 쓰지 않는다. 사용자 이름(user_identity 중 '이름')은 항상 넣는다.
     """
     if not workspace_id or not query:
         return ""
@@ -608,7 +612,7 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
         rows = result.data()
     if not rows:
         return ""
-    if len(rows) <= limit and min_score is None:
+    if len(rows) <= limit and min_score is None and min_margin is None:
         return "\n".join(f"[{row['ft']}] {row['content']}" for row in rows)
     # 임베딩 유사도로 상위 limit개 선택
     import numpy as np
@@ -616,9 +620,19 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
     contents = [row["content"] for row in rows]
     fact_embs = model.encode(contents, normalize_embeddings=True, batch_size=64)
     scores = np.array(fact_embs) @ np.array(query_emb)   # shape (N,)
-    top_indices = [i for i in np.argsort(scores)[::-1][:limit]
-                   if min_score is None or scores[i] >= min_score
-                   or (rows[i]["ft"] == "user_identity" and "이름" in rows[i]["content"])]
+    mean = float(scores.mean())
+    use_margin = min_margin is not None and len(rows) >= 3
+
+    def _keep(i: int) -> bool:
+        if rows[i]["ft"] == "user_identity" and "이름" in rows[i]["content"]:
+            return True
+        if min_score is not None and scores[i] < min_score:
+            return False
+        if use_margin and scores[i] - mean < min_margin:
+            return False
+        return True
+
+    top_indices = [i for i in np.argsort(scores)[::-1][:limit] if _keep(i)]
     print(f"🧠 [SemanticMemory] 관련도 필터: {len(rows)}개 → {len(top_indices)}개 선택")
     return "\n".join(f"[{rows[i]['ft']}] {rows[i]['content']}" for i in top_indices)
 

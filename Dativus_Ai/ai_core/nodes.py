@@ -591,10 +591,11 @@ def conversation_memory_node(state: AgentState):
     # 동기 저장 → 저장 완료 후 로딩해야 이번 턴에 반영됨
     # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다 (되묻기·동기 API 포함)
     # 시맨틱 사실은 질문과 관련 있는 것부터 (사실이 적으면 전부)
-    # 관련 없는 기억이 가벼운 대화에 섞이지 않게 유사도 기준을 둔다 (0.45는 추측값, bge-m3 코사인).
+    # 관련 없는 기억이 가벼운 대화에 섞이지 않게: 이 질문에서 사실들 평균보다 0.07 이상 유사한 것만.
+    # 고정 기준(0.45)은 잡담도 통과시켰다 (2026-12-12 PC 실측). 0.07은 사실 4개짜리 한 곳에서 본 추측값.
     # 사용자 이름은 기준과 상관없이 넣는다
     episodic_ctx, semantic_ctx = recall(workspace_id, state.get("query", ""), model, semantic_limit=6,
-                                        min_score=float(os.getenv("SEMANTIC_MIN_SCORE", "0.45")))
+                                        min_margin=float(os.getenv("SEMANTIC_MIN_MARGIN", "0.07")))
 
     turn_info = f"{len(history_list)}턴 대화 맥락" if history_list else "이전 대화 없음"
     mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
