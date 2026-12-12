@@ -40,6 +40,7 @@ from database.memory_store import (
     format_episodic_context,
     CONSOLIDATE_THRESHOLD as _EP_CONSOLIDATE_THRESHOLD,
 )
+from database.memory import record_turn, recall, maybe_consolidate
 from langchain_ollama import ChatOllama
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
@@ -584,19 +585,10 @@ def conversation_memory_node(state: AgentState):
 
     # 이전 턴 에피소딕 저장 + 시맨틱 통합 (백그라운드)
     # 동기 저장 → 저장 완료 후 로딩해야 이번 턴에 반영됨
-    if workspace_id and history_list:
-        save_episode_from_history(workspace_id, history_list)
-        ep_count = count_episodes(workspace_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(workspace_id, limit=20)
-            threading.Thread(
-                target=consolidate_to_semantic,
-                args=(workspace_id, ep_text, local_llm),
-                daemon=True,
-            ).start()
+    record_turn(workspace_id, history_list, local_llm,
+                user_id=state.get("user_id", ""), agent="general_agent")
 
-    episodic_ctx = format_episodic_context(workspace_id, limit=5) if workspace_id else ""
-    semantic_ctx = load_semantic_facts(workspace_id, limit=6) if workspace_id else ""
+    episodic_ctx, semantic_ctx = recall(workspace_id, semantic_limit=6)
 
     turn_info = f"{len(history_list)}턴 대화 맥락" if history_list else "이전 대화 없음"
     mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
@@ -611,17 +603,9 @@ def code_search_node(state: AgentState):
     workspace_id = state.get("workspace_id")
     history_list = state.get("history", [])
 
-    # 동기 저장
-    if workspace_id and history_list:
-        save_episode_from_history(workspace_id, history_list)
-        ep_count = count_episodes(workspace_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(workspace_id, limit=20)
-            threading.Thread(
-                target=consolidate_to_semantic,
-                args=(workspace_id, ep_text, local_llm),
-                daemon=True,
-            ).start()
+    # 동기 저장 (+ 기준 도달 시 백그라운드 시맨틱 통합)
+    record_turn(workspace_id, history_list, local_llm,
+                user_id=state.get("user_id", ""), agent="coding_math_agent")
 
     print(f"📚 [레퍼런스 검색] 코드 예시·기술 문서 검색 중...")
 
@@ -692,11 +676,7 @@ def query_rewriter_node(state: AgentState):
 
 def _save_episode_and_maybe_consolidate(ws_id: str, history_list: list):
     """에피소딕 저장 + threshold 도달 시 시맨틱 통합. 모든 에이전트 경로에서 공유."""
-    save_episode_from_history(ws_id, history_list)
-    ep_count = count_episodes(ws_id)
-    if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-        ep_text = format_episodic_context(ws_id, limit=20)
-        consolidate_to_semantic(ws_id, ep_text, local_llm)
+    record_turn(ws_id, history_list, local_llm)
 
 
 def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: list = None):
@@ -705,10 +685,7 @@ def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: li
 
     # ── Phase 2 Item 8: 시맨틱 통합만 (에피소드는 이미 동기 저장됨) ────────
     if ws_id and history_list:
-        ep_count = count_episodes(ws_id)
-        if ep_count > 0 and ep_count % _EP_CONSOLIDATE_THRESHOLD == 0:
-            ep_text = format_episodic_context(ws_id, limit=20)
-            consolidate_to_semantic(ws_id, ep_text, local_llm)
+        maybe_consolidate(ws_id, local_llm, background=False)
 
     # ── 기존 GraphRAG 트리플 추출 + 저장 ────────────────────────────────
     new_triples = _extract_triples(history_str, query)
@@ -776,15 +753,12 @@ def selective_search_node(state: AgentState):
 
     # 동기 저장 → 저장 완료 후 로딩 (이번 턴에 반영)
     history_list_top = state.get("history", [])
-    if workspace_id and history_list_top:
-        save_episode_from_history(workspace_id, history_list_top)
+    # 시맨틱 통합은 graph 레인의 _save_graph_async가 백그라운드에서 맡는다
+    record_turn(workspace_id, history_list_top, consolidate=False,
+                user_id=state.get("user_id", ""), agent="expert_agent")
 
     # ── Fix 2: 에피소딕/시맨틱 메모리는 레인과 무관하게 항상 로딩 ─────────────
-    episodic_ctx = format_episodic_context(workspace_id, limit=5) if workspace_id else ""
-    semantic_ctx = (
-        load_semantic_facts_for_query(workspace_id, main_query, model, limit=8)
-        if workspace_id else ""
-    )
+    episodic_ctx, semantic_ctx = recall(workspace_id, main_query, model, semantic_limit=8)
     if episodic_ctx or semantic_ctx:
         mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
         print(f"🧠 [Memory] 메모리 계층 로딩 완료 ({mem_info})")

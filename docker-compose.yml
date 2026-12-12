@@ -72,6 +72,10 @@ services:
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
       OLLAMA_BASE_URL: http://host.docker.internal:11434
+      # Brain_Data 연결 (비워 두면 꺼짐). docs/brain-data-integration.md 참고
+      BRAIN_KAFKA_BOOTSTRAP: ${BRAIN_KAFKA_BOOTSTRAP:-}
+      BRAIN_EPISODE_TOPIC: ${BRAIN_EPISODE_TOPIC:-dativus.episodes}
+      MEMORY_CONSOLIDATION: ${MEMORY_CONSOLIDATION:-inline}
       HF_HUB_OFFLINE: "0"
       TRANSFORMERS_OFFLINE: "0"
     volumes:

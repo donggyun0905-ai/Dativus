@@ -36,6 +36,7 @@ def save_episode(workspace_id: str, user_msg: str, ai_msg: str):
     }
     with open(_ep_path(workspace_id), "a", encoding="utf-8") as f:
         f.write(json.dumps(ep, ensure_ascii=False) + "\n")
+    return ep
 
 
 def load_recent_episodes(workspace_id: str, limit: int = 10) -> list:
@@ -87,9 +88,10 @@ def format_episodic_context(workspace_id: str, limit: int = 5) -> str:
 def save_episode_from_history(workspace_id: str, history_list: list):
     """히스토리 리스트에서 가장 최근 user/AI 쌍을 에피소딕 스토어에 저장.
     nodes.py와 테스트 양쪽에서 재사용할 수 있도록 memory_store에 위치.
+    저장한 에피소드(dict)를 돌려주고, 저장하지 않았으면 None을 돌려준다.
     """
     if not workspace_id or not history_list:
-        return
+        return None
     user_msg = ai_msg = None
     for msg in reversed(history_list):
         role = msg.get("role", "")
@@ -101,5 +103,7 @@ def save_episode_from_history(workspace_id: str, history_list: list):
         if user_msg and ai_msg:
             break
     if user_msg and ai_msg:
-        save_episode(workspace_id, user_msg, ai_msg)
+        ep = save_episode(workspace_id, user_msg, ai_msg)
         prune_episodes(workspace_id)
+        return ep
+    return None
