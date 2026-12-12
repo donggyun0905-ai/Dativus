@@ -16,6 +16,7 @@ const CHAR_H = 320
 const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 정지
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
+const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
 // localStorage 래퍼 (엔진 영속 상태 + 설정)
@@ -40,6 +41,7 @@ export default function App() {
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
   const playing = useRef(null)                    // { id, audio }
+  const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
 
   useEffect(() => { resolveCharacter(fileExists).then(setChars) }, [])
 
@@ -66,7 +68,10 @@ export default function App() {
         fallback = setTimeout(done, audio.duration * 1000 + 1_500)
       })
       audio.addEventListener('ended', () => { clearTimeout(fallback); setTimeout(done, 800) })
-      audio.play().catch(() => {})                 // 파일 없음 / 자동재생 차단 → 말풍선만
+      audio.play().catch((err) => {
+        // 자동재생 차단이면 다음 클릭 때 재생, 파일이 없으면 말풍선만
+        if (err?.name === 'NotAllowedError') blockedAudio.current = audio
+      })
     })
   }, [settings.muted])
 
@@ -123,6 +128,7 @@ export default function App() {
   const onPointerDown = async (e) => {
     if (e.button !== 0) return
     setMenu(false)
+    if (blockedAudio.current) { blockedAudio.current.play().catch(() => {}); blockedAudio.current = null }
     cancelAnimationFrame(flight.current)
     e.currentTarget.setPointerCapture(e.pointerId)
     const pos = await getWindowPos()
@@ -256,6 +262,7 @@ export default function App() {
       {menu && (
         <div className="menu">
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
+          <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
