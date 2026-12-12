@@ -20,8 +20,9 @@ active-win-pos-rs = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
-base64 = "0.23"
 
-# 화면 캡처는 "찾아줘" 요청 때만 한 장. Windows 전용으로 빌드한다.
+# "찾아줘": Windows 접근성(UI Automation) + 내장 OCR. 모두 로컬, 무료. Windows 전용.
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
+uiautomation = "0.26"
+windows = { version = "0.61", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization"] }

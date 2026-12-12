@@ -106,3 +106,11 @@ export async function setClickThrough(on) {
   const t = await api()
   if (t) await t.current.setIgnoreCursorEvents(on)
 }
+
+// 물리 픽셀 좌표 → 논리 픽셀 (창 위치에 쓰는 단위). 주 모니터 배율 기준.
+export async function physicalToLogical(x, y) {
+  const t = await api()
+  if (!t) return { x, y }
+  const sf = (await t.win.primaryMonitor())?.scaleFactor ?? (await t.current.scaleFactor())
+  return { x: x / sf, y: y / sf }
+}

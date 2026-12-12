@@ -829,3 +829,32 @@ async def sleep_consolidate(req: SleepConsolidateRequest, request: Request):
     result = await asyncio.to_thread(_consolidate_sleep, req.workspace_id, episodes, _local_llm)
     print(f"🌙 [SleepReplay] ws={req.workspace_id[:8]}… 턴 {len(episodes)}개 → 묶음 {result['chunks']}, 사실 {result['facts']}개")
     return {"status": "success", "received": len(episodes), **result}
+
+
+# ── Dati 데스크톱: 화면에서 본 것을 기억으로 ───────────────────────────────
+class ObserveRequest(BaseModel):
+    kind: str                     # 예: "screen_find"
+    query: str                    # 사용자가 한 말 ("저장 버튼 찾아줘")
+    result: str                   # 무엇을 찾았는지/못 찾았는지
+    screen_text: Optional[str] = ""   # 화면에서 OCR로 읽은 글자 (이미지는 오지 않음)
+
+
+@app.post("/api/v1/memory/observe")
+async def observe_screen(body: ObserveRequest, token_payload: dict = Depends(verify_token)):
+    """Dati가 화면에서 본 것을 단기 기억에 적고 Brain_Data로 보낸다.
+    화면 글자는 잡음이 많아서 그 자리에서 사실을 뽑지 않고(consolidate=False),
+    밤의 sleep replay가 고르게 둔다."""
+    workspace_id = token_payload.get("workspace_id")
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="토큰에 workspace_id가 없습니다.")
+    text = body.result.strip()
+    if body.screen_text:
+        text += "\n[화면 글자]\n" + body.screen_text.strip()[:1500]
+    import threading as _th
+    _th.Thread(
+        target=_record_exchange,
+        args=(workspace_id, f"[{body.kind}] {body.query.strip()[:200]}", text, None),
+        kwargs={"user_id": token_payload.get("user_id") or "", "agent": "dati_screen", "consolidate": False},
+        daemon=True,
+    ).start()
+    return {"status": "queued"}

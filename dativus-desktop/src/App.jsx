@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine, dayKey } from './engine/engine.js'
 import { classify, createActivityTracker, summarize } from './engine/activity.js'
+import { FIND_RE, extractTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists, activeWindow, call, emitAll,
+  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, physicalToLogical,
 } from './platform.js'
 import './App.css'
 
@@ -19,7 +20,6 @@ const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
 // 깃펜 창(120x120)이 Dati 오른쪽 어깨 옆에 오도록 하는 오프셋
 const PEN_OFFSET = { x: 144, y: 115 }
-const FIND_RE = /(찾아|어디|어딨|위치|표시해)/
 
 const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
@@ -112,13 +112,21 @@ export default function App() {
         showText('화면에서 찾아볼게...', 0)
         setChatOpen(false)
         await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
-        const r = await call('locate_on_screen', { query: q })
+        const target = extractTarget(q)
+        const r = await call('locate_on_screen', { target })
         if (r.found) {
-          emitAll('pen-goto', { x: r.x, y: r.y, label: r.label })
+          const p = await physicalToLogical(r.x, r.y)
+          emitAll('pen-goto', { x: p.x, y: p.y, label: r.label })
           showText(`여기! ${r.label}`)
         } else {
-          showText('화면에서는 못 찾았어...')
+          showText(`화면에서 '${target}'은 못 찾았어...`)
         }
+        // 기억으로 보내기: 글자만 (이미지는 PC에 7일만 남고 보내지 않음). 실패해도 무시.
+        call('dativus_observe', {
+          kind: 'screen_find', query: q,
+          result: r.found ? `화면에서 '${r.label}'을(를) 찾음 (${r.via === 'uia' ? '앱 정보' : '화면 글자'})` : `화면에서 '${target}'을(를) 못 찾음`,
+          screenText: (r.screen_text || '').slice(0, 1500),
+        }).catch(() => {})
       } else {
         showText('생각 중...', 0)
         const r = await call('dativus_chat', { query: q })

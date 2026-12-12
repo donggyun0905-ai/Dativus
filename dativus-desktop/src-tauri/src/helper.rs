@@ -1,10 +1,7 @@
-//! 깃펜 도우미: Dativus 대화와 "화면에서 찾아줘".
-//!
-//! - 키와 비밀값은 웹뷰로 넘기지 않고 여기(Rust)에서만 읽는다.
-//! - 화면은 "찾아줘" 요청이 올 때만 한 장 찍어 메모리에서 Gemini로 보내고, 디스크에 저장하지 않는다.
+//! 깃펜 도우미: Dativus 대화.
+//! 키와 비밀값은 웹뷰로 넘기지 않고 여기(Rust)에서만 읽는다.
 
-use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -70,7 +67,9 @@ fn dativus_token() -> Result<String, String> {
         _ => jsonwebtoken::Algorithm::HS512,
     };
     let exp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 600;
-    let claims = Claims { user_id, workspace_id: env_value("DATI_WORKSPACE_ID"), exp };
+    // 기억은 workspace 단위로 쌓인다. 따로 안 정하면 데스크톱 전용 공간.
+    let workspace_id = Some(env_value("DATI_WORKSPACE_ID").unwrap_or_else(|| "dati-desktop".into()));
+    let claims = Claims { user_id, workspace_id, exp };
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(alg),
         &claims,
@@ -104,107 +103,23 @@ pub async fn dativus_chat(query: String) -> Result<ChatReply, String> {
     Ok(ChatReply { answer: body.get("answer").and_then(|v| v.as_str()).unwrap_or("").to_string() })
 }
 
-// ── 화면에서 찾기 ────────────────────────────────────────────
-
-#[derive(Serialize, Default)]
-pub struct Located {
-    found: bool,
-    /// 논리 픽셀 기준 화면 좌표 (펜 창 위치에 바로 쓸 수 있음)
-    x: f64,
-    y: f64,
-    label: String,
-}
-
-#[derive(Deserialize)]
-struct GeminiPoint {
-    found: bool,
-    #[serde(default)]
-    point: Vec<f64>, // [y, x] 0~1000
-    #[serde(default)]
-    label: String,
-}
-
-struct Shot {
-    jpeg: Vec<u8>,
-    // 모니터 왼쪽 위 (논리 픽셀), 크기 (논리 픽셀)
-    left: f64,
-    top: f64,
-    width: f64,
-    height: f64,
-}
-
-#[cfg(windows)]
-fn capture_primary() -> Result<Shot, String> {
-    let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
-    let m = monitors
-        .into_iter()
-        .find(|m| m.is_primary().unwrap_or(false))
-        .ok_or("주 모니터를 찾지 못했어요")?;
-    let sf = m.scale_factor().map_err(|e| e.to_string())? as f64;
-    let (x, y) = (m.x().map_err(|e| e.to_string())? as f64, m.y().map_err(|e| e.to_string())? as f64);
-    let img = m.capture_image().map_err(|e| e.to_string())?;
-    let (w, h) = (img.width() as f64, img.height() as f64);
-    let rgb = image::DynamicImage::ImageRgba8(img)
-        .resize(1600, 1600, image::imageops::FilterType::Triangle)
-        .to_rgb8();
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
-        .encode_image(&rgb)
-        .map_err(|e| e.to_string())?;
-    Ok(Shot { jpeg, left: x / sf, top: y / sf, width: w / sf, height: h / sf })
-}
-
-#[cfg(not(windows))]
-fn capture_primary() -> Result<Shot, String> {
-    Err("화면 찾기는 지금 Windows에서만 돼요".into())
-}
-
+/// 화면에서 본 것을 기억으로 보낸다 (글자만). 실패해도 화면 동작에는 영향 없음.
 #[tauri::command]
-pub async fn locate_on_screen(query: String) -> Result<Located, String> {
-    let key = env_value("GOOGLE_API_KEY").ok_or("GOOGLE_API_KEY가 .env에 없어요")?;
-    let model = env_value("DATI_VISION_MODEL").unwrap_or_else(|| "gemini-flash-latest".into());
-    let shot = tauri::async_runtime::spawn_blocking(capture_primary).await.map_err(|e| e.to_string())??;
-
-    let prompt = format!(
-        "This is a screenshot of the user's desktop. The user asks (in Korean): \"{query}\".\n\
-         Find the single on-screen element that best matches what they want (a button, link, text, icon, file, window, etc.).\n\
-         Reply ONLY with JSON: {{\"found\": true|false, \"point\": [y, x], \"label\": \"short Korean description of what you found\"}}\n\
-         where point is the CENTER of the element, normalized to 0-1000 (y first). If nothing matches, found=false."
-    );
-    let body = serde_json::json!({
-        "contents": [{ "parts": [
-            { "text": prompt },
-            { "inline_data": { "mime_type": "image/jpeg",
-                "data": base64::engine::general_purpose::STANDARD.encode(&shot.jpeg) } }
-        ]}],
-        "generationConfig": { "responseMimeType": "application/json", "temperature": 0 }
-    });
-    drop(shot.jpeg); // 화면 이미지는 보낸 뒤 바로 버린다 (아래 body만 남음)
-
+pub async fn dativus_observe(kind: String, query: String, result: String, screen_text: String) -> Result<(), String> {
+    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+    let token = dativus_token()?;
     let res = reqwest::Client::new()
-        .post(format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"))
-        .header("x-goog-api-key", key)
-        .json(&body)
-        .timeout(std::time::Duration::from_secs(60))
+        .post(format!("{base}/api/v1/memory/observe"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "kind": kind, "query": query, "result": result, "screen_text": screen_text }))
+        .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
-        .map_err(|e| format!("Gemini에 연결할 수 없어요: {e}"))?;
-    let status = res.status();
-    let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
-    if !status.is_success() {
-        return Err(format!("Gemini 오류 {status}: {}", v["error"]["message"].as_str().unwrap_or("")));
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("기억 저장 실패 {}", res.status()));
     }
-    let text = v["candidates"][0]["content"]["parts"][0]["text"].as_str().unwrap_or("{}");
-    let p: GeminiPoint = serde_json::from_str(text).map_err(|_| format!("응답을 이해하지 못했어요: {text}"))?;
-    if !p.found || p.point.len() < 2 {
-        return Ok(Located { found: false, label: p.label, ..Default::default() });
-    }
-    Ok(Located {
-        found: true,
-        x: shot.left + p.point[1] / 1000.0 * shot.width,
-        y: shot.top + p.point[0] / 1000.0 * shot.height,
-        label: p.label,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
