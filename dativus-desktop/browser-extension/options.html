@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>Dati 탭 도우미</title>
+<style>
+ body { font: 14px system-ui, sans-serif; margin: 16px; min-width: 300px; color: #222 }
+ h1 { font-size: 16px; margin: 0 0 8px }
+ label { display: block; margin: 12px 0 4px; font-weight: 600 }
+ input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 6px }
+ .muted { color: #666; font-size: 12px }
+ #status { margin-top: 10px }
+</style></head>
+<body>
+ <h1>Dati 탭 도우미</h1>
+ <div class="muted">Dati가 "그 탭 찾아줘" 할 때만 탭 제목·주소·본문 앞부분을 PC 안에서 읽어요. 저장하지 않고, 인터넷으로 보내지 않아요.</div>
+ <label for="profile">이 프로필 이름</label>
+ <input id="profile" placeholder="예: 개인, 회사, 두 번째 계정">
+ <div class="muted">"회사 계정 크롬에서 보던 거"처럼 말할 때 이 이름으로 구분해요.</div>
+ <label for="skip">본문을 읽지 않을 주소 (한 줄에 하나, 포함되면 제외)</label>
+ <textarea id="skip" rows="5"></textarea>
+ <div id="status" class="muted"></div>
+ <script src="options.js"></script>
+</body></html>

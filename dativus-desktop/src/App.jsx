@@ -22,6 +22,14 @@ const HEALTH_POLL_MS = 60_000
 const PEN_OFFSET = { x: 144, y: 115 }
 
 const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
+// 확장이 보낸 탭을 뜻으로 고르기 좋게 한 줄로: 제목 · 프로필 · 사이트 · 본문 앞부분
+function browserTabLabel(t) {
+  let host = ''
+  try { host = new URL(t.url).hostname.replace(/^www\./, '') } catch { /* 주소 없음 */ }
+  const who = [t.profile, t.browser].filter(Boolean).join(' ')
+  return [t.title, who && `(${who})`, host, (t.text || '').slice(0, 160)].filter(Boolean).join(' · ').slice(0, 400)
+}
+
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
 // localStorage 래퍼 (엔진 영속 상태 + 설정)
@@ -111,20 +119,30 @@ export default function App() {
   const openWindow = async (q) => {
     showText('창을 찾아볼게...', 0)
     setChatOpen(false)
-    let items = await call('list_windows')
+    // 브라우저 확장이 붙어 있으면 숨은 탭까지 제목·주소·본문 앞부분으로, 아니면 창·탭 이름만
+    const [btabs, wins] = await Promise.all([call('browser_tabs').catch(() => []), call('list_windows').catch(() => [])])
+    const BROWSER_TITLE = /(Google Chrome|Microsoft.{0,3}Edge|Mozilla Firefox)\s*$/
+    let items = [
+      ...btabs.map((t) => ({ ...t, kind: 'btab', playing: t.audible, name: browserTabLabel(t) })),
+      // 확장이 있으면 브라우저 창은 확장 쪽 탭으로 충분하니 다른 앱 창만 더한다
+      ...wins.filter((w) => !btabs.length || (w.kind === 'window' && !BROWSER_TITLE.test(w.window))),
+    ]
     if (PLAYING_RE.test(q) && items.some((it) => it.playing)) items = items.filter((it) => it.playing)
-    // 탭이 있는 창은 창 제목보다 탭 이름으로 고르게 탭을 앞에
-    items.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'tab' ? -1 : 1))
+    items.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'window' ? 1 : -1))
     const target = extractOpenTarget(q)
-    const pk = await call('dativus_screen', {
-      kind: 'pick', body: { query: q, target, candidates: items.map((it) => it.name) },
-    })
+    const pk = await call('dativus_screen', { kind: 'pick', body: { query: q, target, candidates: items.map((it) => it.name) } })
     const it = items[pk.index]
     if (pk.index < 0 || !it) { showText(`'${target || q}' 창은 못 찾았어...`); return }
-    const [l, t, r, b] = await call('activate_window', { item: it })
-    const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
-    emitAll('pen-goto', { x: p.x, y: p.y, label: it.name.slice(0, 30) })
-    showText(`띄웠어! ${it.name.slice(0, 40)}`)
+    const rect = it.kind === 'btab'
+      ? await call('browser_activate', { client: it.client, tabId: it.tabId, windowId: it.windowId })
+      : await call('activate_window', { item: it })
+    const title = it.kind === 'btab' ? it.title : it.name
+    if (rect) {
+      const [l, t, r, b] = rect
+      const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
+      emitAll('pen-goto', { x: p.x, y: p.y, label: title.slice(0, 30) })
+    }
+    showText(`띄웠어! ${title.slice(0, 40)}`)
   }
 
   const ask = async (q) => {

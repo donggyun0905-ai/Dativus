@@ -1,6 +1,7 @@
 mod helper;
 mod locate;
 mod winctl;
+mod tabsbridge;
 
 use serde::Serialize;
 use user_idle::UserIdle;
@@ -66,9 +67,30 @@ async fn activate_window(item: winctl::WinItem) -> Result<[f64; 4], String> {
     tauri::async_runtime::spawn_blocking(move || winctl::activate(&item)).await.map_err(|e| e.to_string())?
 }
 
+/// 브라우저 확장이 붙어 있으면 모든 프로필의 탭 (제목, 주소, 본문 앞부분). 없으면 빈 목록.
+#[tauri::command]
+async fn browser_tabs() -> Vec<tabsbridge::BrowserTab> {
+    if tabsbridge::connected() == 0 {
+        return vec![];
+    }
+    tabsbridge::list_tabs().await
+}
+
+/// 확장으로 그 탭을 고르고, Windows 쪽에서도 그 창을 맨 앞으로. 창 상자를 돌려준다.
+#[tauri::command]
+async fn browser_activate(client: u64, tab_id: i64, window_id: i64) -> Result<Option<[f64; 4]>, String> {
+    let title = tabsbridge::activate(client, tab_id, window_id).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await; // 창 제목이 새 탭으로 바뀔 시간
+    Ok(tauri::async_runtime::spawn_blocking(move || winctl::front_by_title(&title)).await.ok().flatten())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|_| {
+            tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             idle_seconds,
             active_window,
@@ -78,7 +100,9 @@ pub fn run() {
             locate_on_screen,
             refine_point,
             list_windows,
-            activate_window
+            activate_window,
+            browser_tabs,
+            browser_activate
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dati");
