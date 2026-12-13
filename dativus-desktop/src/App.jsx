@@ -147,16 +147,19 @@ export default function App() {
   // ── 자동 업데이트: 켤 때와 6시간마다 서버의 새 버전 확인 (src-tauri/src/updater.rs) ──
   const [update, setUpdate] = useState(null)   // { version, current, notes }
   const [updating, setUpdating] = useState(false)
+  const checkUpdateRef = useRef(null)   // 메뉴를 열 때도 확인 (1분에 한 번까지)
   useEffect(() => {
     if (!isTauri) return
     let told = ''
-    const check = () => call('check_update').then((u) => {
+    let last = 0
+    const check = () => { last = Date.now(); return call('check_update').then((u) => {
       setUpdate(u)
       if (u && told !== u.version) {
         told = u.version
         showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "업데이트"를 눌러 줘.`, 12_000)
       }
-    }).catch(() => {})   // 서버가 잠깐 안 돼도 다음에 다시 본다
+    }).catch(() => {}) }   // 서버가 잠깐 안 돼도 다음에 다시 본다
+    checkUpdateRef.current = () => { if (Date.now() - last > 60_000) check() }
     const first = setTimeout(check, 20_000)
     const every = setInterval(check, 6 * 60 * 60 * 1000)
     return () => { clearTimeout(first); clearInterval(every) }
@@ -538,6 +541,7 @@ export default function App() {
       e.preventDefault()
       setMenu((m) => !m)
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
+      checkUpdateRef.current?.()
     }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {server && (
