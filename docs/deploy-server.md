@@ -1,0 +1,299 @@
+# Dativus + Brain_Data 서버 배포 안내서
+
+이 문서는 서버에서 작업하는 사람이나 Claude Code 세션이 **처음부터 끝까지 그대로 따라 할 수 있게** 쓴 것이다.
+위에서부터 순서대로 하고, 각 단계의 "확인"이 통과한 뒤에 다음으로 넘어간다.
+
+## 0. 꼭 지킬 것
+
+- **비밀값(API 키, 비밀번호, 토큰)은 채팅·로그·커밋에 쓰지 않는다.** `.env` 파일에만 두고, 내용을 출력하지 않는다.
+  `GROQ_API_KEY`는 사람이 직접 `.env`에 붙여 넣는다 (세션이 값을 묻거나 받지 않는다).
+- 이 두 저장소는 공개 저장소다. 서버에서 **커밋·푸시하지 않는다.** 바꿀 게 생기면 기록만 해 두고 사람에게 알린다.
+- 제품 기능에 Gemini 등 유료 외부 API를 쓰지 않는다. 화면 글자·가져온 대화는 서버의 로컬 qwen(Ollama)만 쓴다.
+- 밖으로 여는 포트는 **22(SSH), 80, 443** 뿐이다. 나머지는 이 안내서의 덧씌우기 파일이 `127.0.0.1`에만 묶는다.
+  Docker가 연 포트는 ufw 방화벽을 **거치지 않으므로** 방화벽만 믿지 말고 덧씌우기 파일을 꼭 쓴다.
+- 다른 서비스나 다른 사용자의 컨테이너가 이미 있으면 건드리지 않는다. 포트가 겹치면 멈추고 사람에게 묻는다.
+
+## 1. 구성 한눈에 보기
+
+```
+인터넷 ──443/80──▶ caddy (HTTPS 자동) ──▶ frontend(nginx)
+                                            ├ /api, /ws   → spring:8080 ─ db(PostgreSQL)
+                                            ├ /ai/        → fastapi:8000 ─ neo4j, Chroma, bge-m3
+                                            ├ /download/  → Dati-setup.exe
+                                            └ 그 밖        → React 화면
+fastapi ──(서버 안)──▶ Ollama qwen2.5:14b (호스트에 설치)
+fastapi ──Kafka──▶ Brain_Data (kafka → flink/clickhouse)   ← 두 compose를 공유 네트워크로 연결
+밤 4시 cron: Brain_Data make memory-night → fastapi /api/v1/memory/consolidate, /api/v1/memory/day
+```
+
+- 저장소는 합치지 않는다. 두 compose 묶음을 Docker 네트워크 하나로 잇는다 (Brain_Data 쪽 네트워크 이름: `data-brain_default`).
+- 서버용 설정 파일은 Dativus 저장소 `deploy/`에 있다:
+  - `deploy/docker-compose.server.yml`: Dativus 덧씌우기 (Caddy, 포트 잠그기, Brain_Data 네트워크, Ollama 연결)
+  - `deploy/Caddyfile`: 도메인 → frontend
+  - `deploy/brain-data.server.yml`: Brain_Data 덧씌우기 (포트 잠그기)
+
+## 2. 서버 점검
+
+```bash
+cat /etc/os-release | head -2
+free -g                       # 전체 메모리
+nproc
+df -h ~                       # 여유 디스크 (최소 60GB 권장: 이미지 + bge-m3 + qwen 9GB + 데이터)
+nvidia-smi                    # GPU (없으면 "command not found")
+docker version --format '{{.Server.Version}}'
+docker compose version        # 2.24 이상이어야 덧씌우기 파일의 !override, !reset이 동작
+ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434)\b'   # 이미 쓰는 포트
+```
+
+판단:
+- **메모리**: Brain_Data core 약 9GB + Dativus 약 5~6GB(neo4j, postgres, spring, fastapi+bge-m3). 32GB 이상이면 그대로,
+  16~31GB면 Brain_Data를 `docker-compose.local.yml`(가벼운 설정)과 함께 띄운다 (4장).
+- **GPU**: qwen2.5:14b는 VRAM 약 9.5GB. GPU가 없으면 CPU로 돌아가지만 "찾아줘", 대화 가져오기의 사실 추출이 수십 초씩 느려진다.
+  이때는 사람에게 알리고 진행 여부를 묻는다.
+- 위 포트 중 이미 쓰이는 게 있으면 멈추고 사람에게 알린다 (특히 80/443).
+- 결과를 사람에게 한 번 짧게 보고한다: OS, 메모리, GPU, 디스크, 겹치는 포트.
+
+## 3. 도메인과 방화벽
+
+1. 사람에게 쓸 도메인을 묻는다 (예: `dativus.example.com`). 도메인의 **A 레코드가 이 서버 공인 IP**를 가리켜야 한다.
+   ```bash
+   curl -s https://api.ipify.org; echo        # 서버 공인 IP
+   getent hosts <도메인>                       # 같은 IP가 나와야 한다
+   ```
+   다르면 사람에게 DNS 설정을 부탁하고 기다린다 (Caddy가 인증서를 못 받는다).
+2. 클라우드 보안 그룹(AWS/Oracle 등)을 쓰면 80, 443 인바운드를 사람에게 열어 달라고 한다.
+3. ufw (Ollama 같은 Docker 밖 서비스용):
+   ```bash
+   sudo ufw allow OpenSSH
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp   # 컨테이너 → Ollama만 허용
+   sudo ufw status            # 이미 켜져 있으면 규칙만 추가. 꺼져 있으면 사람에게 묻고 `sudo ufw enable`
+   ```
+   SSH 규칙을 넣기 전에 ufw를 켜지 않는다 (접속이 끊긴다).
+4. 시간대: 밤 작업과 "오늘/어제" 계산이 서버 시간대를 따른다.
+   ```bash
+   sudo timedatectl set-timezone Asia/Seoul
+   ```
+
+## 4. 저장소 받기
+
+```bash
+mkdir -p ~/dativus-deploy && cd ~/dativus-deploy
+git clone https://github.com/donggyun0905-ai/Dativus.git
+# 이 안내서가 아직 main에 병합 전이면: (cd Dativus && git checkout docs/server-deploy)
+git clone https://github.com/donggyun0905-ai/Brain_Data.git
+```
+
+두 폴더가 나란히 있어야 한다 (`~/dativus-deploy/Dativus`, `~/dativus-deploy/Brain_Data`).
+
+## 5. 공유 비밀 만들기
+
+`BRAIN_SERVICE_TOKEN`은 두 저장소의 `.env`에 **같은 값**으로 들어간다. 화면에 찍지 말고 파일로 바로 넣는다.
+
+```bash
+cd ~/dativus-deploy
+umask 077
+echo "BRAIN_SERVICE_TOKEN=$(openssl rand -hex 32)" > /tmp/brain_token.env
+```
+
+## 6. Brain_Data 띄우기
+
+```bash
+cd ~/dativus-deploy/Brain_Data
+cp .env.example .env
+sed -i 's/^CAPACITY_EPS=.*/CAPACITY_EPS=640/' .env    # 모를 때는 낮게 (CLAUDE.md 처리 능력 측정 참고)
+cat /tmp/brain_token.env >> .env
+chmod 600 .env
+```
+
+메모리 32GB 이상:
+```bash
+docker compose -f docker-compose.yml -f ../Dativus/deploy/brain-data.server.yml --profile core up -d
+```
+메모리 16~31GB (가벼운 설정을 같이 겹친다):
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml -f ../Dativus/deploy/brain-data.server.yml \
+  --profile core up -d
+```
+
+확인:
+```bash
+docker compose ps                                     # kafka, jobmanager, taskmanager, clickhouse가 running/healthy
+docker network ls | grep data-brain                   # data-brain_default 가 있어야 한다
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list \
+  | grep -E '^(dativus\.episodes|dativus\.activity|memory\.episodes)$'
+curl -s -u databrain:databrain 'http://localhost:8123/?query=SHOW%20TABLES' | grep -E 'memory_episodes|activity_segments'
+```
+토픽 3개, 테이블 2개가 보여야 한다. ClickHouse 표가 없으면 볼륨이 예전 것이라 `infra/clickhouse/init.sql`이 안 돈 것이다.
+이때는 사람에게 묻고 진행한다 (볼륨을 지우면 그 안 데이터가 사라진다).
+
+대화 기억 실시간 작업(Flink) 제출:
+```bash
+docker compose exec -d jobmanager flink run -py /opt/databrain/src/databrain/flink_jobs/memory_job.py \
+  --pyFiles /opt/databrain/src live
+sleep 20
+curl -s http://localhost:8081/jobs/overview | grep -o '"name":"[^"]*","state":"[^"]*"'
+```
+`RUNNING` 작업이 하나 보여야 한다. 쇼핑 로그용 `main_job`/`vital_job`은 서비스에 필요 없으니 띄우지 않는다.
+
+## 7. Ollama + qwen2.5:14b
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\nEnvironment="OLLAMA_KEEP_ALIVE=5m"\n' \
+  | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+ollama pull qwen2.5:14b          # 약 9GB
+ollama run qwen2.5:14b "한 단어로 대답해: 하늘 색은?"   # 답이 나오면 통과
+```
+- 0.0.0.0으로 듣지만 3장의 ufw 규칙 때문에 밖에서는 못 들어온다. `curl -m 5 http://<공인IP>:11434` 가 **밖에서** 실패해야 한다.
+- 이미 Ollama가 설치돼 다른 용도로 쓰이고 있으면 설정을 바꾸기 전에 사람에게 묻는다.
+
+## 8. Dativus 설정 (.env)
+
+```bash
+cd ~/dativus-deploy/Dativus
+cp .env.example .env
+chmod 600 .env
+JWT=$(openssl rand -hex 48)       # 96자. Spring HS512는 64바이트 이상 필요
+python3 - "$JWT" <<'PY'
+import re, sys, secrets, pathlib
+jwt = sys.argv[1]
+p = pathlib.Path(".env"); s = p.read_text()
+vals = {
+  "DB_PASSWORD": secrets.token_hex(24),
+  "NEO4J_PASSWORD": secrets.token_hex(24),
+  "JWT_SECRET": jwt,
+  "JWT_SECRET_KEY": jwt,            # Spring과 FastAPI가 같은 키를 써야 로그인 토큰이 통한다
+  "JWT_ALGORITHM": "HS512",
+  "GROQ_FAST_MODEL": "openai/gpt-oss-20b",
+  "GROQ_MAIN_MODEL": "openai/gpt-oss-120b",
+  "BRAIN_KAFKA_BOOTSTRAP": "kafka:9092",
+  "BRAIN_EPISODE_TOPIC": "dativus.episodes",
+  "MEMORY_CONSOLIDATION": "sleep",
+}
+for k, v in vals.items():
+    s, n = re.subn(rf"^{k}=.*$", f"{k}={v}", s, flags=re.M)
+    if not n: s += f"\n{k}={v}"
+p.write_text(s)
+print("ok")
+PY
+unset JWT
+sed -i '/^BRAIN_SERVICE_TOKEN=/d' .env && cat /tmp/brain_token.env >> .env && rm /tmp/brain_token.env
+printf 'DOMAIN=<도메인>\nBRAIN_NETWORK=data-brain_default\n' >> .env     # <도메인>을 실제 값으로
+grep -c '^GROQ_API_KEY=$' .env     # 1이면 아직 비어 있음
+```
+
+`GROQ_API_KEY`: **사람에게** 서버에서 직접 `nano ~/dativus-deploy/Dativus/.env`로 열어 넣어 달라고 한다. 값을 채팅으로 받지 않는다.
+넣었는지는 `grep -c '^GROQ_API_KEY=.\+' .env` 가 1인지로만 확인한다.
+
+`CORS_ALLOWED_ORIGINS`는 덧씌우기 파일이 `https://<도메인>,http://localhost`로 채우므로 비워 둬도 된다.
+
+## 9. Dati 설치 파일 올리기
+
+설치 파일은 **사람의 Windows PC**에서 만든다 (Tauri 빌드). 도메인을 허용 목록에 넣어야 Dati가 그 서버로 로그인한다.
+
+사람에게 부탁할 것 (PC의 `Desktop\Dativus`에서, 최신 main을 받은 뒤):
+```powershell
+powershell -ExecutionPolicy Bypass -File dativus-desktop\tools\build-installer.ps1 -AllowedHosts "<도메인>"
+scp downloads\Dati-setup.exe <서버사용자>@<서버주소>:~/dativus-deploy/Dativus/downloads/
+```
+- `public\voices`, `public\character` 안 파일이 설치 파일에 같이 들어간다. 목소리(Fish Audio)는 라이선스를 확인하기 전까지
+  사람이 빼고 빌드할지 정한다.
+- 서버 확인: `ls -lh ~/dativus-deploy/Dativus/downloads/Dati-setup.exe` (약 6MB)
+- 설치 파일이 없어도 웹은 돌아간다. 웹의 "Dati 켜기"에서 설치 안내 창이 "준비 중"으로 뜰 뿐이다.
+
+## 10. Dativus 띄우기
+
+```bash
+cd ~/dativus-deploy/Dativus
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml config -q && echo 설정OK
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
+```
+첫 빌드는 10~20분 걸린다. fastapi는 처음 켤 때 bge-m3(약 2GB)를 받으므로 몇 분 더 걸린다.
+
+확인 (순서대로):
+```bash
+docker compose -p dativus ps                                   # db, neo4j healthy / 나머지 running
+docker compose -p dativus logs --tail=50 fastapi | grep -iE 'error|uvicorn running'
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/          # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://<도메인>/                 # 200 (HTTPS 인증서 OK)
+curl -s -o /dev/null -w '%{http_code}\n' https://<도메인>/ai/              # 200 (FastAPI)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<도메인>/api/v1/auth/login \
+  -H 'Content-Type: application/json' -d '{}'                           # 400 또는 401 (Spring이 받음)
+curl -sI https://<도메인>/download/Dati-setup.exe | head -1              # 200 (9장을 했다면)
+docker compose -p dativus exec fastapi python -c "import socket; socket.create_connection(('kafka',9092),3); print('kafka OK')"
+docker compose -p dativus exec fastapi python -c "import urllib.request as u; print(u.urlopen('http://host.docker.internal:11434/api/tags',timeout=5).status)"   # 200
+```
+- `https://<도메인>/`가 실패하면 `docker compose -p dativus logs caddy`를 본다. 보통 DNS가 아직 안 바뀌었거나 80번이 막힌 경우다.
+- Spring 시작 로그의 `channel_mode` ddl 경고는 원래 있던 것이라 무시해도 된다.
+
+## 11. 밤 작업 (cron)
+
+밤 작업은 서버 호스트에서 Python으로 돈다 (표준 라이브러리만 쓰지만 Python 3.12로 맞춘다).
+
+```bash
+cd ~/dativus-deploy/Brain_Data
+python3.12 -m venv .venv || python3 -m venv .venv
+.venv/bin/python -m pip install -q -e .
+cat > ~/dativus-deploy/night.sh <<'SH'
+#!/usr/bin/env bash
+# 매일 밤: 걸러진 대화 되살리기 → 장기 기억 통합 → 하루 활동 요약 (Brain_Data make memory-night)
+set -euo pipefail
+cd ~/dativus-deploy/Brain_Data
+set -a; . ./.env; set +a
+export PATH="$PWD/.venv/bin:$PATH"
+make memory-night
+SH
+chmod 700 ~/dativus-deploy/night.sh
+~/dativus-deploy/night.sh            # 한 번 손으로 돌려 본다
+```
+마지막 줄에 `[activity-night] 요약 N개, 보냄 N, 실패 0` 이 나오면 통과 (처음엔 활동이 없어 0개일 수 있다).
+`make`가 없으면 `sudo apt-get install -y make`.
+
+cron 등록 (매일 04:00 KST):
+```bash
+( crontab -l 2>/dev/null; echo '0 4 * * * $HOME/dativus-deploy/night.sh >> $HOME/dativus-deploy/night.log 2>&1' ) | crontab -
+crontab -l
+```
+
+## 12. 사람과 같이 하는 최종 확인
+
+사람에게 차례로 부탁하고 결과를 받는다:
+1. 브라우저로 `https://<도메인>` → 회원가입, 로그인, 채팅 한 번
+2. 9장의 새 설치 파일로 Dati를 설치하고 웹의 "Dati 켜기" → Dati가 로그인되는지
+   (PC에 개발용 Dati가 켜져 있으면 끄고 한다. 마지막에 켠 Dati가 dativus:// 링크를 가져간다)
+3. Dati에 "오늘 뭐 했지?" 물어보기
+
+서버 쪽 확인:
+```bash
+curl -s -u databrain:databrain 'http://localhost:8123/?query=SELECT%20count()%20FROM%20activity_segments'
+curl -s -u databrain:databrain 'http://localhost:8123/?query=SELECT%20count()%20FROM%20memory_episodes'
+```
+Dati를 몇 분 쓰고 대화를 몇 번 하면 둘 다 0보다 커져야 한다.
+
+## 13. 업데이트
+
+```bash
+cd ~/dativus-deploy/Dativus && git pull
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
+cd ~/dativus-deploy/Brain_Data && git pull
+docker compose -f docker-compose.yml -f ../Dativus/deploy/brain-data.server.yml --profile core up -d   # 16~31GB면 local.yml도 겹친다
+```
+Brain_Data를 다시 띄운 뒤에는 6장의 Flink `memory_job live` 제출을 다시 확인한다.
+
+## 14. 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| `!override` / `!reset` 오류 | docker compose 2.24 미만. 최신 compose 플러그인 설치 |
+| `network data-brain_default not found` | Brain_Data를 먼저 띄웠는지, `docker network ls` 이름이 다르면 `.env`의 `BRAIN_NETWORK`를 그 이름으로 |
+| 로그인은 되는데 AI 답이 401 | `.env`의 `JWT_SECRET`과 `JWT_SECRET_KEY`가 같은지 (값을 출력하지 말고 비교만) |
+| Dati "허용되지 않은 서버" | 설치 파일을 `-AllowedHosts <도메인>`으로 다시 빌드 |
+| 밤 작업 401 | 두 `.env`의 `BRAIN_SERVICE_TOKEN`이 같은지, fastapi를 `.env` 바꾼 뒤 다시 만들었는지 |
+| "찾아줘"가 아주 느림 | GPU 없이 qwen이 CPU로 도는 중. `nvidia-smi`, `ollama ps` |
+| 메모리 부족으로 컨테이너가 죽음 | `docker stats`. Brain_Data를 local.yml과 함께 다시 띄우기 |
+
+막히면 같은 명령을 계속 다시 돌리지 말고, 무엇을 했고 어떤 출력이 나왔는지(비밀값 빼고) 사람에게 보고한다.
