@@ -119,6 +119,23 @@ mod imp {
         Ok(out)
     }
 
+    pub fn front_by_title(title: &str) -> Option<[f64; 4]> {
+        let t = title.trim();
+        if t.is_empty() {
+            return None;
+        }
+        let auto = UIAutomation::new().ok()?;
+        let w = top_windows(&auto).into_iter().find(|w| w.get_name().unwrap_or_default().contains(t))?;
+        if let Ok(wp) = w.get_pattern::<UIWindowPattern>() {
+            if wp.get_window_visual_state().map(|s| s == WindowVisualState::Minimized).unwrap_or(false) {
+                let _ = wp.set_window_visual_state(WindowVisualState::Normal);
+            }
+        }
+        let _ = w.set_focus();
+        let r = w.get_bounding_rectangle().ok()?;
+        Some([r.get_left() as f64, r.get_top() as f64, r.get_right() as f64, r.get_bottom() as f64])
+    }
+
     /// 고른 항목을 앞으로: 탭이면 그 탭을 선택하고, 창을 복원해 맨 앞으로. 창 상자 [왼,위,오른,아래]를 돌려준다.
     pub fn activate(item: &WinItem) -> Result<[f64; 4], String> {
         let auto = UIAutomation::new().map_err(|e| e.to_string())?;
@@ -150,6 +167,19 @@ mod imp {
         let _ = w.set_focus();
         let r = w.get_bounding_rectangle().map_err(|e| e.to_string())?;
         Ok([r.get_left() as f64, r.get_top() as f64, r.get_right() as f64, r.get_bottom() as f64])
+    }
+}
+
+/// 제목에 이 글자가 들어간 창을 복원해 맨 앞으로 (브라우저 확장이 탭을 고른 뒤 창을 확실히 올릴 때)
+pub fn front_by_title(title: &str) -> Option<[f64; 4]> {
+    #[cfg(windows)]
+    {
+        imp::front_by_title(title)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        None
     }
 }
 
