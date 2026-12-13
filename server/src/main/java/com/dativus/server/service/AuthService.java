@@ -63,6 +63,19 @@ public class AuthService {
         return desktopCodes.status(code, UUID.fromString(userId)).name().toLowerCase();
     }
 
+    /**
+     * 웹: 이 계정에 Dati가 연결돼 있는지.
+     * Dati의 refresh token은 access token(1시간)이 끝날 때마다 새로 바뀌므로 만든 시각 ≈ 마지막으로 쓴 때(최대 1시간 오차)
+     */
+    public java.util.Map<String, Object> desktopStatus(String userId) {
+        return refreshTokenRepository.findFirstByUserIdAndDeviceOrderByCreatedAtDesc(UUID.fromString(userId), DESKTOP)
+                .filter(t -> !t.isExpired())
+                .<java.util.Map<String, Object>>map(t -> java.util.Map.of(
+                        "connected", true,
+                        "lastSeenMinutes", Math.max(0, java.time.Duration.between(t.getCreatedAt(), java.time.LocalDateTime.now()).toMinutes())))
+                .orElse(java.util.Map.of("connected", false));
+    }
+
     @Transactional
     public LoginResponse exchangeDesktopCode(String code) {
         UUID userId = desktopCodes.consume(code)
