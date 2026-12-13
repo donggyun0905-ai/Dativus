@@ -59,11 +59,11 @@ public class AuthService {
     }
 
     /** Dati 앱이 일회용 코드를 토큰으로 바꾼다. 웹 로그인은 그대로 둔다 (기기별 refresh token) */
-    @Transactional
     public String desktopCodeStatus(String code, String userId) {
         return desktopCodes.status(code, UUID.fromString(userId)).name().toLowerCase();
     }
 
+    @Transactional
     public LoginResponse exchangeDesktopCode(String code) {
         UUID userId = desktopCodes.consume(code)
                 .orElseThrow(() -> new RuntimeException("코드가 없거나 만료되었습니다. 웹에서 'Dati 켜기'를 다시 눌러 주세요."));
