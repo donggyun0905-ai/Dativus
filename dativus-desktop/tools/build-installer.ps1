@@ -38,6 +38,8 @@ if ($signed) {
   if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "" }
   $env:DATI_UPDATER_PUBKEY = (Get-Content "$KeyPath.pub" -Raw).Trim()
   $config.bundle = @{ createUpdaterArtifacts = $true }
+  # 업데이트 플러그인은 설정(plugins.updater)이 없으면 켤 때 멈춘다. 서명 빌드에서만 넣는다 (개발용 빌드는 플러그인 자체를 안 켬)
+  $config.plugins = @{ updater = @{ pubkey = $env:DATI_UPDATER_PUBKEY; endpoints = @("https://$server/download/latest.json") } }
   Write-Host "자동 업데이트: 켬 (https://$server/download/latest.json)"
 } else {
   Remove-Item Env:DATI_UPDATER_PUBKEY -ErrorAction SilentlyContinue
