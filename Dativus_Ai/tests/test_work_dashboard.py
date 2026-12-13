@@ -36,16 +36,16 @@ def test_숫자는_기록에서_센다():
     d, text = wd.build_dashboard(segs, "오늘")
     charts = {c["id"]: c for c in d["charts"]}
     score = {x["name"]: x["value"] for x in charts["work_score"]["data"]}
-    assert score["총 작업 시간"] == "2시간 0분" or score["총 작업 시간"] == "2시간"
-    assert score["창 전환"] == "4번"
+    assert score["작업 시간"] == "1시간 40분"          # github 40분 + code 60분
+    assert score["쉬는 시간 (영상·게임·메신저)"] == "20분"   # youtube
     places = {x["name"]: x["value"] for x in charts["work_places"]["data"]}
     assert places == {"code": 60, "github.com": 40, "youtube.com": 20}
     kinds = {x["name"]: x["value"] for x in charts["work_kinds"]["data"]}
-    assert kinds == {"작업": 83, "영상": 17}
+    assert kinds == {"개발": 83, "영상": 17}
     hours = [x["name"] for x in charts["work_hours"]["data"]]
-    assert hours == ["9시", "10시", "11시"]
+    assert hours == ["9시", "10시"]                     # 11시 youtube는 쉬는 시간이라 뺀다
     assert charts["work_titles"]["data"][0]["value"] == "1시간"
-    assert "총 2시간" in text
+    assert "작업은 1시간 40분" in text
 
 
 def test_기록이_없으면_안내만():
@@ -58,3 +58,27 @@ def test_꺼져_있으면_안내(monkeypatch):
     monkeypatch.delenv("BRAIN_CLICKHOUSE_URL", raising=False)
     d, text = wd.make("u", "오늘 작업 대시보드")
     assert d == {} and "연결" in text
+
+
+def test_종류_나누기():
+    k = wd.kind_of
+    assert k(seg("Endfield.exe", "", 60, cat="other")) == "게임"
+    assert k(seg("KakaoTalk", "", 60, cat="other")) == "메신저"
+    assert k(seg("msedge", "", 60, host="claude.ai", cat="ai_chat")) == "AI 대화"
+    assert k(seg("chrome", "", 60, host="www.google.com", cat="other")) == "검색"
+    assert k(seg("chrome", "", 60, host="docs.python.org", cat="other")) == "문서"
+    assert k(seg("chrome", "", 60, host="github.com", cat="work")) == "개발"
+    assert k(seg("chrome", "", 60, host="m.youtube.com", cat="video")) == "영상"
+    assert k(seg("chrome", "", 60, host="shop.example.com", cat="other")) == "기타"
+    assert k(seg("unknown-ide", "", 60, cat="work")) == "기타 작업"
+
+
+def test_게임은_작업_시간에_안_들어간다():
+    segs = [seg("Endfield", "2026-12-13 20:00:00", 1800, cat="other"),
+            seg("msedge", "2026-12-13 21:00:00", 660, host="claude.ai", cat="ai_chat")]
+    d, _ = wd.build_dashboard(segs, "어제")
+    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
+    assert score["작업 시간"] == "11분"
+    assert score["쉬는 시간 (영상·게임·메신저)"] == "30분"
+    assert score["가장 긴 집중"].startswith("11분")   # 게임은 집중으로 안 친다
+    assert score["가장 오래 쓴 곳"] == "Endfield"

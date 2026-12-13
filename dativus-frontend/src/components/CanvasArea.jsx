@@ -28,14 +28,28 @@ function ChartWrapper({ accentColor, title, children }) {
   );
 }
 
+// 비율 글자를 도넛 고리 안쪽에 쓴다 (바깥에 쓰면 카드 위로 잘렸다). 5% 미만 조각은 생략
+const RAD = Math.PI / 180;
+function renderPieLabel({ cx, cy, midAngle, innerRadius, outerRadius, percent }) {
+  if (percent < 0.05) return null;
+  const r = innerRadius + (outerRadius - innerRadius) / 2;
+  const x = cx + r * Math.cos(-midAngle * RAD);
+  const y = cy + r * Math.sin(-midAngle * RAD);
+  return (
+    <text x={x} y={y} fill="#fff" fontSize={11} fontWeight={700} textAnchor="middle" dominantBaseline="central">
+      {`${(percent * 100).toFixed(0)}%`}
+    </text>
+  );
+}
+
 function PieChartCard({ chart }) {
   const data = chart.data.map((d, i) => ({ ...d, color: d.color || PALETTE[i % PALETTE.length] }));
   return (
     <ChartWrapper accentColor={data[0]?.color} title={chart.title}>
       <ResponsiveContainer width="100%" height={240}>
         <PieChart>
-          <Pie data={data} cx="50%" cy="42%" innerRadius={46} outerRadius={76} dataKey="value"
-            label={({ percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}>
+          <Pie data={data} cx="50%" cy="45%" innerRadius={46} outerRadius={80} dataKey="value"
+            label={renderPieLabel} labelLine={false}>
             {data.map((e, i) => <Cell key={i} fill={e.color} />)}
           </Pie>
           <Tooltip formatter={(v, name) => [v, name]} />

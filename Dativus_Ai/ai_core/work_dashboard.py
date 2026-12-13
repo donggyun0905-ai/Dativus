@@ -19,8 +19,72 @@ OWN_APPS = {"dati", "dativus-desktop"}
 MIN_SECONDS = 15          # Dati 기준과 같다: 이보다 짧은 구간은 잠깐 지나간 창
 TOP_N = 8
 COLORS = ["#6366f1", "#8b5cf6", "#ec4899", "#f59e0b", "#10b981", "#06b6d4", "#ef4444", "#84cc16"]
-# brain_bus.ACTIVITY_CATEGORIES 와 같은 이름
-CATEGORY_KO = {"work": "작업", "ai_chat": "AI 대화", "video": "영상", "game": "게임", "other": "기타", "": "기타"}
+
+# ── 종류 나누기 ─────────────────────────────────────────────
+# Dati가 보낸 category(work/ai_chat/video/game/other)는 굵어서, 서버에서 앱·사이트·제목으로 한 번 더 나눈다.
+# 작업 = 개발·문서·검색·AI 대화(+Dati가 작업으로 본 기타 앱), 쉬는 시간 = 영상·게임·메신저 (2026-12-14 사용자 피드백)
+KIND_DEV, KIND_DOC, KIND_SEARCH, KIND_AI = "개발", "문서", "검색", "AI 대화"
+KIND_VIDEO, KIND_GAME, KIND_CHAT, KIND_WORK, KIND_OTHER = "영상", "게임", "메신저", "기타 작업", "기타"
+WORK_KINDS = {KIND_DEV, KIND_DOC, KIND_SEARCH, KIND_AI, KIND_WORK}
+BREAK_KINDS = {KIND_VIDEO, KIND_GAME, KIND_CHAT}
+KIND_COLORS = {KIND_DEV: "#6366f1", KIND_DOC: "#06b6d4", KIND_SEARCH: "#84cc16", KIND_AI: "#8b5cf6", KIND_WORK: "#10b981",
+               KIND_VIDEO: "#ef4444", KIND_GAME: "#f59e0b", KIND_CHAT: "#ec4899", KIND_OTHER: "#9ca3af"}
+
+DEV_APPS = {"code", "cursor", "idea64", "idea", "pycharm64", "pycharm", "webstorm64", "devenv", "windowsterminal", "powershell",
+            "pwsh", "cmd", "datagrip64", "docker desktop", "postman", "github desktop", "sublime_text", "notepad++", "wsl"}
+DOC_APPS = {"notion", "obsidian", "winword", "excel", "powerpnt", "hwp", "acrord32", "acrobat", "onenote"}
+AI_APPS = {"chatgpt", "claude", "gemini"}
+CHAT_APPS = {"kakaotalk", "discord", "telegram", "slack", "line", "whatsapp", "teams", "ms-teams"}
+GAME_APPS = {"endfield", "arknights", "bluearchive", "nikke", "maplestory", "lostark", "leagueclient", "valorant", "overwatch",
+             "genshinimpact", "starrail", "zenlesszonezero", "minecraft", "steam", "epicgameslauncher", "hoyoplay", "battle.net"}
+DEV_HOSTS = ("github.com", "gitlab.com", "stackoverflow.com", "localhost", "127.0.0.1", "vercel.com", "hub.docker.com",
+             "pypi.org", "npmjs.com", "developer.mozilla.org", "crates.io")
+DOC_HOSTS = ("notion.so", "docs.google.com", "velog.io", "tistory.com", "wikipedia.org", "medium.com", "readthedocs", "confluence")
+SEARCH_HOSTS = ("google.", "search.naver.com", "bing.com", "search.daum.net", "duckduckgo.com")
+AI_HOSTS = ("claude.ai", "chatgpt.com", "chat.openai.com", "gemini.google.com", "perplexity.ai", "wrtn.ai", "copilot.microsoft.com")
+VIDEO_HOSTS = ("youtube.com", "netflix.com", "twitch.tv", "chzzk.naver.com", "tving.com", "laftel.net", "sooplive.co.kr")
+CHAT_HOSTS = ("discord.com", "web.whatsapp.com", "web.telegram.org", "app.slack.com")
+
+
+def _app_key(app: str) -> str:
+    a = (app or "").strip().lower()
+    return a[:-4] if a.endswith(".exe") else a
+
+
+def _host_has(host: str, names: tuple[str, ...]) -> bool:
+    return any(n in host for n in names)
+
+
+def kind_of(seg: dict) -> str:
+    """구간 하나의 종류 (KIND_*). 사이트 → 앱 → Dati category 순서로 본다"""
+    app = _app_key(seg.get("app") or "")
+    host = (seg.get("host") or "").lower()
+    title = (seg.get("title") or "").lower()
+    cat = seg.get("category") or ""
+    if host:
+        if _host_has(host, AI_HOSTS):
+            return KIND_AI
+        if _host_has(host, VIDEO_HOSTS):
+            return KIND_VIDEO
+        if _host_has(host, CHAT_HOSTS):
+            return KIND_CHAT
+        if _host_has(host, DEV_HOSTS) or host.startswith("docs.") or "/docs" in host:
+            return KIND_DEV if _host_has(host, DEV_HOSTS) else KIND_DOC
+        if _host_has(host, DOC_HOSTS):
+            return KIND_DOC
+        if _host_has(host, SEARCH_HOSTS) or "검색" in title:
+            return KIND_SEARCH
+    if app in GAME_APPS:
+        return KIND_GAME
+    if app in CHAT_APPS:
+        return KIND_CHAT
+    if app in AI_APPS:
+        return KIND_AI
+    if app in DEV_APPS:
+        return KIND_DEV
+    if app in DOC_APPS:
+        return KIND_DOC
+    return {"ai_chat": KIND_AI, "video": KIND_VIDEO, "game": KIND_GAME, "work": KIND_WORK}.get(cat, KIND_OTHER)
 
 _DASH_WORDS = r"(대시\s*보드|현황|한눈에|차트|그래프|통계|리포트|보고서)"
 _WORK_WORDS = r"(작업|한\s*일|활동|뭐\s*했|무엇을\s*했|시간\s*(을|를)?\s*(썼|보냈)|집중)"
@@ -89,7 +153,11 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
     if not segs:
         return {}, f"{label} Dati가 모은 작업 기록이 아직 없어요. Dati를 켜 두고 평소처럼 쓰면 쌓여요."
 
+    for s in segs:
+        s["kind"] = kind_of(s)
     total_min = sum(s["seconds"] for s in segs) / 60
+    work_min = sum(s["seconds"] for s in segs if s["kind"] in WORK_KINDS) / 60
+    break_min = sum(s["seconds"] for s in segs if s["kind"] in BREAK_KINDS) / 60
     by_place: dict[str, float] = defaultdict(float)
     by_cat: dict[str, float] = defaultdict(float)
     by_hour: dict[int, float] = defaultdict(float)
@@ -98,15 +166,17 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
     for s in segs:
         m = s["seconds"] / 60
         by_place[_place(s)] += m
-        by_cat[CATEGORY_KO.get(s.get("category") or "", s.get("category") or "기타")] += m
+        by_cat[s["kind"]] += m
         start = str(s.get("start") or "")
-        if len(start) >= 13 and start[11:13].isdigit():
+        if len(start) >= 13 and start[11:13].isdigit() and s["kind"] in WORK_KINDS:
             by_hour[int(start[11:13])] += m
+        if len(start) >= 10:
             days.add(start[:10])
         title = (s.get("title") or "").strip()
         if title:
             by_title[(title[:60], _place(s))] += m
-    longest = max(segs, key=lambda s: s["seconds"])
+    work_segs = [s for s in segs if s["kind"] in WORK_KINDS]
+    longest = max(work_segs or segs, key=lambda s: s["seconds"])
     top_place = max(by_place.items(), key=lambda kv: kv[1])
 
     places = sorted(by_place.items(), key=lambda kv: -kv[1])[:TOP_N]
@@ -118,20 +188,20 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
 
     charts = [
         {"id": "work_score", "chartType": "scorecard", "title": f"{label} 한눈에", "data": [
-            {"name": "총 작업 시간" if per_day == 1 else "하루 평균", "value": _fmt_min(total_min / per_day)},
-            {"name": "가장 오래 쓴 곳", "value": top_place[0]},
+            {"name": "작업 시간" if per_day == 1 else "하루 평균 작업", "value": _fmt_min(work_min / per_day)},
+            {"name": "쉬는 시간 (영상·게임·메신저)" if per_day == 1 else "하루 평균 쉬는 시간", "value": _fmt_min(break_min / per_day)},
             {"name": "가장 긴 집중", "value": f"{_fmt_min(longest['seconds'] / 60)} ({_place(longest)})"},
-            {"name": "창 전환", "value": f"{len(segs)}번"},
+            {"name": "가장 오래 쓴 곳", "value": top_place[0]},
         ]},
         {"id": "work_places", "chartType": "bar", "title": "앱·사이트별 시간 (분)",
          "data": [{"name": n, "value": round(v)} for n, v in places]},
         {"id": "work_kinds", "chartType": "pie", "title": "종류별 비중 (%)",
-         "data": [{"name": n, "value": round(v * 100 / cat_total), "color": COLORS[i % len(COLORS)]}
+         "data": [{"name": n, "value": round(v * 100 / cat_total), "color": KIND_COLORS.get(n, COLORS[i % len(COLORS)])}
                   for i, (n, v) in enumerate(cats)]},
     ]
     if by_hour:
         charts.append({"id": "work_hours", "chartType": "bar",
-                       "title": "시간대별 작업 (분)" if per_day == 1 else "시간대별 작업 (분, 기간 합계)",
+                       "title": "시간대별 작업 (분, 쉬는 시간 제외)" if per_day == 1 else "시간대별 작업 (분, 기간 합계)",
                        "data": [{"name": f"{h}시", "value": round(by_hour.get(h, 0))} for h in hours]})
     if titles:
         charts.append({"id": "work_titles", "chartType": "table", "title": "가장 오래 본 창",
@@ -140,10 +210,11 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
 
     dashboard = {
         "title": f"{label} 작업 대시보드",
-        "description": "Dati가 모은 창·탭 기록으로 센 값이에요 (15초 미만 창은 뺐어요).",
+        "description": ("Dati가 모은 창·탭 기록으로 센 값이에요 (15초 미만 창은 뺐어요). "
+                        f"Dati가 기록한 시간은 모두 {_fmt_min(total_min)}이고, Dati가 꺼져 있던 동안은 빠져 있어요."),
         "charts": charts,
     }
-    text = (f"{label} 작업은 총 {_fmt_min(total_min)}이에요. "
+    text = (f"{label} 작업은 {_fmt_min(work_min)}, 쉬는 시간(영상·게임·메신저)은 {_fmt_min(break_min)}이에요. "
             f"가장 오래 쓴 곳은 {top_place[0]}({_fmt_min(top_place[1])})이고, "
             f"가장 길게 집중한 건 {_place(longest)}에서 {_fmt_min(longest['seconds'] / 60)}이었어요. "
             "자세한 건 대시보드에 띄워 뒀어요.")
