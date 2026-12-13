@@ -147,18 +147,20 @@ export default function App() {
   // ── 자동 업데이트: 켤 때와 6시간마다 서버의 새 버전 확인 (src-tauri/src/updater.rs) ──
   const [update, setUpdate] = useState(null)   // { version, current, notes }
   const [updating, setUpdating] = useState(false)
+  const [updateError, setUpdateError] = useState(null)
   const checkUpdateRef = useRef(null)   // 메뉴를 열 때도 확인 (1분에 한 번까지)
   useEffect(() => {
     if (!isTauri) return
     let told = ''
     let last = 0
     const check = () => { last = Date.now(); return call('check_update').then((u) => {
+      setUpdateError(null)
       setUpdate(u)
       if (u && told !== u.version) {
         told = u.version
         showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "업데이트"를 눌러 줘.`, 12_000)
       }
-    }).catch(() => {}) }   // 서버가 잠깐 안 돼도 다음에 다시 본다
+    }).catch((e) => setUpdateError(String(e).slice(0, 80))) }   // 메뉴에 보이고 dati.log에도 남는다. 다음에 다시 본다
     checkUpdateRef.current = () => { if (Date.now() - last > 60_000) check() }
     const first = setTimeout(check, 20_000)
     const every = setInterval(check, 6 * 60 * 60 * 1000)
@@ -589,6 +591,9 @@ export default function App() {
           )}
           {isTauri && update && (
             <button disabled={updating} onClick={installUpdate}>업데이트 ({update.version})</button>
+          )}
+          {isTauri && !update && updateError && (
+            <div className="menu-status" title={updateError}>업데이트 확인 실패</div>
           )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
