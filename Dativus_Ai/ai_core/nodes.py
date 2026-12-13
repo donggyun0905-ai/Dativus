@@ -78,9 +78,10 @@ class DashboardResponse(BaseModel):
 # ==========================================
 model = SentenceTransformer('BAAI/bge-m3')
 _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-local_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=1500, base_url=_ollama_url)
+_local_model = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b")  # GPU 없는 서버는 qwen2.5:7b 등으로
+local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
-clarify_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, format="json", base_url=_ollama_url)
 # Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
 # 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
 GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
@@ -504,7 +505,7 @@ def supervisor_node(state):
     _VALID_AGENTS = {"general_agent", "expert_agent", "coding_math_agent"}
     force = state.get("force_agent", "")
     if force == "local_test":
-        print(f"[Supervisor] 로컬 테스트 모드 → general_agent (Groq 없이 qwen2.5:14b 전담)")
+        print(f"[Supervisor] 로컬 테스트 모드 → general_agent (Groq 없이 로컬 {_local_model} 전담)")
         return {"target_agent_name": "general_agent", "fallback_mode": True}
     if force in _VALID_AGENTS:
         print(f"[Supervisor] 수동 선택 감지 → {force} 직행")
