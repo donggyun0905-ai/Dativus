@@ -155,6 +155,14 @@ pub fn run() {
             app.deep_link().on_open_url(move |ev| handle_links(&handle, ev.urls().into_iter().map(|u| u.to_string()).collect()));
             Ok(())
         })
+        // 캐릭터 창(main)이 닫히면 프로그램 전체를 끈다. 안 그러면 보이지 않는 깃펜 창만 남아 계속 돌고,
+        // 다시 켜도 '이미 켜져 있음'으로 처리돼 아무것도 안 뜬다 (2026-12-13 PC에서 확인)
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             idle_seconds,
             active_window,
