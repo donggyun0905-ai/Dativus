@@ -257,3 +257,38 @@ class TestSemanticRelevance(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestActivity(unittest.TestCase):
+    """창 찾기 2: 활동 구간 메시지."""
+
+    def test_clean_segment(self):
+        from database.brain_bus import clean_segment
+        ok = clean_segment({"app": "msedge.exe", "title": "Claude", "host": "claude.ai", "category": "ai_chat",
+                            "start_ms": 1000, "end_ms": 61000, "url": "https://claude.ai/chat/secret", "text": "본문"})
+        self.assertEqual(ok["category"], "ai_chat")
+        self.assertNotIn("url", ok)
+        self.assertNotIn("text", ok)
+        self.assertIsNone(clean_segment({"start_ms": 5, "end_ms": 1}))
+        self.assertIsNone(clean_segment({"start_ms": "x", "end_ms": 1}))
+        self.assertEqual(clean_segment({"start_ms": 1, "end_ms": 2, "category": "hack"})["category"], "other")
+
+    def test_activity_message_and_stable_id(self):
+        from database.brain_bus import build_activity_message, clean_segment, SEP
+        seg = clean_segment({"app": "Code.exe", "title": "App.jsx", "start_ms": 1000, "end_ms": 9000})
+        _, v1 = build_activity_message("ws-1", seg, user_id="u", ingest_ms=10)
+        _, v2 = build_activity_message("ws-1", seg, user_id="u", ingest_ms=20)
+        k, e1, ev, ts, body = v1.decode().split(SEP, 4)
+        e2 = v2.decode().split(SEP, 4)[1]
+        self.assertEqual((k, ev, ts), ("ws-1", "9000", "10"))
+        self.assertEqual(e1, e2, "재시도해도 같은 event_id")
+        self.assertEqual(json.loads(body)["title"], "App.jsx")
+
+    def test_publish_activity_uses_topic(self):
+        from database import brain_bus
+        fake = MagicMock()
+        with patch.dict("os.environ", {"BRAIN_KAFKA_BOOTSTRAP": "x:9092"}), \
+             patch.object(brain_bus, "_get_producer", return_value=fake):
+            seg = brain_bus.clean_segment({"app": "a", "start_ms": 1, "end_ms": 2})
+            self.assertEqual(brain_bus.publish_activity("ws", [seg, seg]), 2)
+        self.assertEqual(fake.produce.call_args[0][0], "dativus.activity")

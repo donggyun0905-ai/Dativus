@@ -158,6 +158,7 @@ pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<ser
         "intent" => "/api/v1/screen/intent",
         "feedback" => "/api/v1/feedback",
         "pick" => "/api/v1/screen/pick",
+        "activity" => "/api/v1/activity/segments",
         _ => return Err("알 수 없는 요청".into()),
     };
     let (base, token) = auth().await?;

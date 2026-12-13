@@ -1,0 +1,182 @@
+// 창 찾기 2: 맨 앞 창·탭을 "어디서 몇 시부터 몇 시까지"로 쌓아 두고, 시간 표현으로 다시 찾는다.
+// 기록은 이 PC(localStorage)에 7일만 둔다. 서버로는 끝난 구간만 보내고(제목·사이트 이름까지), 페이지 본문은 보내지 않는다.
+
+export const KEEP_DAYS = 7
+export const MIN_SEGMENT_SEC = 15      // 이보다 짧게 스친 창은 기억하지 않는다
+export const MAX_SEGMENTS = 5000
+const GAP_MS = 90_000                   // 이만큼 샘플이 끊기면(잠자기·자리 비움) 구간을 닫는다
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+
+export function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
+}
+
+/** 같은 창·탭인지 가르는 열쇠. 탭은 브라우저 연결+탭 번호, 창은 앱+제목 */
+export function segmentKey(s) {
+  if (!s) return ''
+  if (s.tab) return `tab:${s.tab.client}:${s.tab.tabId}`
+  return `win:${(s.app || '').toLowerCase()}:${s.title || ''}`
+}
+
+/**
+ * @param {{load():any[], save(list:any[]):void, now?:()=>number, onClose?:(seg:any)=>void}} opts
+ */
+export function createTimeline({ load, save, now = Date.now, onClose }) {
+  let segments = (load() || []).filter((s) => s && s.end >= now() - KEEP_DAYS * 24 * HOUR)
+  let current = null
+
+  function persist() {
+    const cutoff = now() - KEEP_DAYS * 24 * HOUR
+    segments = segments.filter((s) => s.end >= cutoff).slice(-MAX_SEGMENTS)
+    save(segments)
+  }
+
+  function close() {
+    if (!current) return
+    const seg = current
+    current = null
+    if ((seg.end - seg.start) / 1000 >= MIN_SEGMENT_SEC) {
+      segments.push(seg)
+      persist()
+      onClose?.(seg)
+    }
+  }
+
+  /**
+   * 5초마다 부른다. sample = { app, title, category, tab?: {client, tabId, windowId, url, title, profile, browser} } 또는 null(자리 비움)
+   */
+  function observe(sample) {
+    const t = now()
+    if (current && t - current.end > GAP_MS) close()
+    if (!sample) { close(); return }
+    const key = segmentKey(sample)
+    if (current && current.key === key) {
+      current.end = t
+      // 같은 탭에서 제목이 바뀌면(영상 넘김 등) 마지막 제목을 남긴다
+      if (sample.tab?.title) current.title = sample.tab.title
+      return
+    }
+    close()
+    current = {
+      key,
+      start: t,
+      end: t,
+      app: sample.app || '',
+      title: sample.tab?.title || sample.title || '',
+      host: sample.tab ? hostOf(sample.tab.url) : '',
+      category: sample.category || 'other',
+      tab: sample.tab ? {
+        client: sample.tab.client, tabId: sample.tab.tabId, windowId: sample.tab.windowId,
+        profile: sample.tab.profile || '', browser: sample.tab.browser || '',
+      } : null,
+    }
+  }
+
+  /** 지금 이어지는 구간까지 포함한 목록 */
+  function all() {
+    return current ? [...segments, { ...current }] : [...segments]
+  }
+
+  return { observe, close, all }
+}
+
+// ── 시간 표현 읽기 ───────────────────────────────────────────────
+const NUM_KO = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 반: 0.5 }
+const num = (s) => (s in NUM_KO ? NUM_KO[s] : Number(s))
+
+function startOfDay(t) {
+  const d = new Date(t)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+/**
+ * "30분 전에 보던 탭", "아까 보던 유튜브", "오늘 오래 작업하던 클로드", "오후 3시에 보던 거", "어제 본 문서"
+ * → { from, to, at?, longest, rest } 또는 시간 표현이 없으면 null
+ */
+export function parseTimeQuery(q, t = Date.now()) {
+  let text = q
+  let res = null
+  const take = (re) => {
+    const m = text.match(re)
+    if (m) text = text.replace(m[0], ' ')
+    return m
+  }
+
+  let m
+  if ((m = take(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(시간|분)\s*(?:쯤|정도)?\s*전/))) {
+    const n = num(m[1])
+    const ms = m[2] === '시간' ? n * HOUR : n * MIN
+    const slack = Math.max(5 * MIN, ms * 0.3)
+    res = { at: t - ms, from: t - ms - slack, to: t - ms + slack }
+  } else if ((m = take(/(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*시\s*(?:(\d{1,2})\s*분|반)?\s*(?:쯤|정도|에)?/))) {
+    let h = Number(m[2])
+    const pm = m[1] === '오후' || m[1] === '저녁' || m[1] === '밤'
+    if (pm && h < 12) h += 12
+    if (m[1] === '오전' && h === 12) h = 0
+    const min = m[3] ? Number(m[3]) : m[0].includes('반') ? 30 : 0
+    let at = startOfDay(t) + h * HOUR + min * MIN
+    // 앞뒤가 없으면 지나간 가장 가까운 그 시각 (오후일 수도)
+    if (!m[1] && h < 12 && at + 12 * HOUR <= t) at += 12 * HOUR
+    if (at > t) at -= 24 * HOUR
+    res = { at, from: at - 20 * MIN, to: at + 20 * MIN }
+  } else if (take(/방금|금방/)) {
+    res = { from: t - 10 * MIN, to: t }
+  } else if (take(/아까|조금\s*전|좀\s*전/)) {
+    res = { from: t - 90 * MIN, to: t - 2 * MIN }
+  } else if (take(/어제/)) {
+    res = { from: startOfDay(t) - 24 * HOUR, to: startOfDay(t) }
+  } else if (take(/오늘/)) {
+    res = { from: startOfDay(t), to: t }
+  }
+
+  const longest = /오래|제일\s*많이|가장\s*많이|한참/.test(text)
+  if (!res) {
+    if (!longest) return null
+    res = { from: startOfDay(t), to: t }
+  }
+  text = text.replace(/오래|제일\s*많이|가장\s*많이|한참/g, ' ')
+  return { ...res, longest, rest: text.replace(/\s+/g, ' ').trim() }
+}
+
+/** 시간 창에 걸친 구간들을 창·탭별로 묶고 점수순으로. */
+export function searchTimeline(segments, tq) {
+  const groups = new Map()
+  for (const s of segments) {
+    const overlap = Math.min(s.end, tq.to) - Math.max(s.start, tq.from)
+    if (overlap <= 0 && !(tq.at && s.start <= tq.at && s.end >= tq.at)) continue
+    const g = groups.get(s.key) || { ...s, seconds: 0, closest: Infinity }
+    g.seconds += Math.max(0, overlap) / 1000
+    if (tq.at) {
+      const d = s.start <= tq.at && s.end >= tq.at ? 0 : Math.min(Math.abs(s.start - tq.at), Math.abs(s.end - tq.at))
+      g.closest = Math.min(g.closest, d)
+    }
+    if (s.end >= g.end) Object.assign(g, { title: s.title, end: s.end, tab: s.tab, host: s.host })
+    groups.set(s.key, g)
+  }
+  const list = [...groups.values()]
+  if (tq.longest || !tq.at) list.sort((a, b) => b.seconds - a.seconds)
+  else list.sort((a, b) => a.closest - b.closest || b.seconds - a.seconds)
+  return list
+}
+
+/** 고르기용 한 줄: 제목 · 앱/사이트 · 언제 몇 분 */
+export function segmentLabel(g, t = Date.now()) {
+  const mins = Math.max(1, Math.round((g.seconds || (g.end - g.start) / 1000) / 60))
+  const ago = Math.round((t - g.end) / MIN)
+  const when = ago < 1 ? '지금' : ago < 60 ? `${ago}분 전까지` : `${Math.round(ago / 60)}시간 전까지`
+  const where = [g.host, g.tab?.profile && `(${g.tab.profile})`, !g.tab && g.app].filter(Boolean).join(' ')
+  return [g.title, where, `${when} ${mins}분`].filter(Boolean).join(' · ').slice(0, 300)
+}
+
+/** 시간 표현을 뺀 나머지에서 '무엇'만: "에 보던 클로드 띄워줘" → "클로드" */
+export function timelineTarget(rest) {
+  return (rest || '')
+    .replace(/(?:에|때)?\s*(?:보던|본|하던|한|쓰던|작업하던|틀어\s*놓은|열어\s*둔)(?=\s|$)/g, ' ')
+    .replace(/(?:창|탭|웹|거|것)?\s*(?:좀\s*)?(?:다시\s*)?(?:띄워|열어|보여|찾아|켜)\s*(?:줘|줄래|주세요)?/g, ' ')
+    .replace(/(?:^|\s)(?:에|때|창|탭|웹|거|것)(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
