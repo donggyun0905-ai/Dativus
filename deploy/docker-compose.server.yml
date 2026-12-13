@@ -26,6 +26,7 @@ services:
       ALLOWED_ORIGINS: https://${DOMAIN},http://localhost
       BRAIN_KAFKA_BOOTSTRAP: ${BRAIN_KAFKA_BOOTSTRAP:-kafka:9092}
       MEMORY_CONSOLIDATION: ${MEMORY_CONSOLIDATION:-sleep}
+      BRAIN_CLICKHOUSE_URL: ${BRAIN_CLICKHOUSE_URL:-http://clickhouse:8123}   # 작업 대시보드 (Brain_Data 네트워크)
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     extra_hosts:
       - "host.docker.internal:host-gateway"

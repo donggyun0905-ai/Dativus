@@ -100,12 +100,40 @@ function ScorecardCard({ chart }) {
               background: `linear-gradient(135deg, ${color}10, ${color}06)`,
               border: `1px solid ${color}25`,
             }}>
-              <div style={{ fontSize: '22px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.1 }}>{item.value}</div>
+              <div style={{ fontSize: String(item.value).length > 8 ? '14px' : '22px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.2, wordBreak: 'break-all' }}>{item.value}</div>
               <div style={{ fontSize: '11px', color: '#888', marginTop: '5px', fontWeight: '500' }}>{item.name}</div>
             </div>
           );
         })}
       </div>
+    </ChartWrapper>
+  );
+}
+
+// 표: 작업 대시보드의 '가장 오래 본 창' 같은 목록. columns가 없으면 이름/값 두 칸
+function TableCard({ chart }) {
+  const cols = chart.columns || ['항목', '값'];
+  const keys = cols.length >= 3 ? ['name', 'place', 'value'] : ['name', 'value'];
+  return (
+    <ChartWrapper accentColor={PALETTE[1]} title={chart.title}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+        <thead>
+          <tr>{cols.map((c) => (
+            <th key={c} style={{ textAlign: 'left', color: '#888', fontWeight: 600, padding: '4px 6px', borderBottom: '1px solid #eee' }}>{c}</th>
+          ))}</tr>
+        </thead>
+        <tbody>
+          {chart.data.map((row, i) => (
+            <tr key={i}>{keys.map((k, j) => (
+              <td key={k} title={String(row[k] ?? '')} style={{
+                padding: '6px', borderBottom: '1px solid #f5f5f5', color: '#444',
+                maxWidth: j === 0 ? '180px' : undefined, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                fontWeight: j === keys.length - 1 ? 700 : 400,
+              }}>{row[k]}</td>
+            ))}</tr>
+          ))}
+        </tbody>
+      </table>
     </ChartWrapper>
   );
 }
@@ -116,6 +144,7 @@ function renderChart(chart) {
     case 'bar':       return <BarChartCard key={chart.id} chart={chart} />;
     case 'progress':  return <ProgressCard key={chart.id} chart={chart} />;
     case 'scorecard': return <ScorecardCard key={chart.id} chart={chart} />;
+    case 'table':     return <TableCard key={chart.id} chart={chart} />;
     default:          return null;
   }
 }

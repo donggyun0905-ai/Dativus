@@ -80,6 +80,11 @@ services:
       BRAIN_EPISODE_TOPIC: ${BRAIN_EPISODE_TOPIC:-dativus.episodes}
       MEMORY_CONSOLIDATION: ${MEMORY_CONSOLIDATION:-inline}
       BRAIN_SERVICE_TOKEN: ${BRAIN_SERVICE_TOKEN:-}
+      # 작업 대시보드: Brain_Data ClickHouse에서 Dati 창·탭 기록을 읽는다 (비우면 꺼짐)
+      BRAIN_CLICKHOUSE_URL: ${BRAIN_CLICKHOUSE_URL:-}
+      BRAIN_CLICKHOUSE_USER: ${BRAIN_CLICKHOUSE_USER:-databrain}
+      BRAIN_CLICKHOUSE_PASSWORD: ${BRAIN_CLICKHOUSE_PASSWORD:-databrain}
+      DATI_TZ: ${DATI_TZ:-Asia/Seoul}
       HF_HUB_OFFLINE: "0"
       TRANSFORMERS_OFFLINE: "0"
     volumes:
