@@ -65,6 +65,7 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
   사람이 Cloudflare 대시보드 → Zero Trust → Networks → Tunnels에서 터널을 만들고, Public Hostname을
   `<도메인>` → 서비스 `http://frontend:80`으로 정한 뒤, 터널 토큰을 서버 `.env`의 `CLOUDFLARE_TUNNEL_TOKEN=`에 **직접** 넣는다
   (토큰은 채팅으로 받지 않는다). 이 방식이면 아래 1~3번(DNS A 레코드, 80/443 열기)은 건너뛰고 4번 시간대만 한다.
+  Ollama용 방화벽 규칙은 두 방식 모두 7장에서 한다.
 - **caddy**: 서버가 80/443을 직접 받는다. 아래 1~4번을 모두 한다.
 
 1. 사람에게 쓸 도메인을 묻는다 (예: `dativus.example.com`). 도메인의 **A 레코드가 이 서버 공인 IP**를 가리켜야 한다.
@@ -79,7 +80,6 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
      ```bash
      sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 80 -j ACCEPT
      sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 443 -j ACCEPT
-     sudo iptables -I INPUT 6 -s 172.16.0.0/12 -p tcp --dport 11434 -j ACCEPT   # 컨테이너 → Ollama
      sudo netfilter-persistent save
      ```
      이때는 아래 ufw 단계는 건너뛴다 (오라클 이미지는 ufw 대신 iptables를 쓴다. 둘을 섞지 않는다).
@@ -89,7 +89,6 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
    sudo ufw allow OpenSSH
    sudo ufw allow 80/tcp
    sudo ufw allow 443/tcp
-   sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp   # 컨테이너 → Ollama만 허용
    sudo ufw status            # 이미 켜져 있으면 규칙만 추가. 꺼져 있으면 사람에게 묻고 `sudo ufw enable`
    ```
    SSH 규칙을 넣기 전에 ufw를 켜지 않는다 (접속이 끊긴다).
@@ -174,7 +173,16 @@ MODEL=qwen2.5:7b                 # GPU(VRAM 10GB 이상)가 있으면 qwen2.5:14
 ollama pull $MODEL               # 7b 약 4.7GB / 14b 약 9GB
 time ollama run $MODEL "한 단어로 대답해: 하늘 색은?"   # 답이 나오면 통과. 걸린 시간을 사람에게 알린다
 ```
-- 0.0.0.0으로 듣지만 3장의 ufw 규칙 때문에 밖에서는 못 들어온다. `curl -m 5 http://<공인IP>:11434` 가 **밖에서** 실패해야 한다.
+컨테이너 → Ollama 방화벽 규칙 (**공개 방식과 상관없이 꼭 한다**. 빠지면 10장의 `host.docker.internal:11434` 확인이 실패한다):
+```bash
+# 오라클 Ubuntu (iptables가 22번 말고 다 막음)
+sudo iptables -I INPUT 6 -s 172.16.0.0/12 -p tcp --dport 11434 -j ACCEPT
+sudo netfilter-persistent save
+# ufw를 쓰는 서버라면 위 대신
+# sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+```
+- Ollama는 0.0.0.0으로 듣지만 Docker 네트워크(172.16.0.0/12)에서만 허용했다. 오라클에서는 보안 목록과 iptables가,
+  다른 서버에서는 ufw가 밖을 막는다. `curl -m 5 http://<공인IP>:11434` 가 **밖에서** 실패해야 한다.
 - 이미 Ollama가 설치돼 다른 용도로 쓰이고 있으면 설정을 바꾸기 전에 사람에게 묻는다.
 
 ## 8. Dativus 설정 (.env)

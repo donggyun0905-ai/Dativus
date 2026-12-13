@@ -51,7 +51,7 @@ services:
       - frontend
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.0   # 버전 고정 (2026-12-13 최신, arm64 포함). 올릴 때 직접 바꾼다
     profiles: [tunnel]
     restart: unless-stopped
     command: tunnel --no-autoupdate run
