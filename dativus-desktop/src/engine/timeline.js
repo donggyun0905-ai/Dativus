@@ -84,12 +84,18 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
     }
   }
 
+  /** 진행 중 구간의 지금까지 모습 (서버에 중간 보고용). 짧으면 null */
+  function snapshot() {
+    if (!current || (current.end - current.start) / 1000 < MIN_SEGMENT_SEC) return null
+    return { ...current }
+  }
+
   /** 지금 이어지는 구간까지 포함한 목록 */
   function all() {
     return current ? [...segments, { ...current }] : [...segments]
   }
 
-  return { observe, close, all }
+  return { observe, close, all, snapshot }
 }
 
 // ── 시간 표현 읽기 ───────────────────────────────────────────────

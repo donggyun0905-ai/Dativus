@@ -31,6 +31,12 @@ function browserTabLabel(t) {
   return [t.title, who && `(${who})`, host, (t.text || '').slice(0, 160)].filter(Boolean).join(' · ').slice(0, 400)
 }
 
+// 보낼 구간을 쌓는다. 같은 구간(앱 + 시작 시각)은 마지막 모습만 (진행 중 구간 중간 보고)
+function enqueueSegment(seg) {
+  const queue = (store.get('timeline_outbox') ?? []).filter((s) => !(s.app === seg.app && s.start === seg.start))
+  store.set('timeline_outbox', [...queue, seg].slice(-200))
+}
+
 // 보내지 못한 구간은 다음에 다시 (로그인 전이거나 서버가 꺼져 있을 때)
 async function flushTimeline() {
   const queue = store.get('timeline_outbox') ?? []
@@ -76,13 +82,10 @@ export default function App() {
   const timeline = useMemo(() => createTimeline({
     load: () => store.get('timeline') ?? [],
     save: (list) => store.set('timeline', list),
-    onClose: (seg) => {
-      const queue = [...(store.get('timeline_outbox') ?? []), seg].slice(-200)
-      store.set('timeline_outbox', queue)
-      flushTimeline()
-    },
+    onClose: (seg) => { enqueueSegment(seg); flushTimeline() },
   }), [])
   const lastTabLookup = useRef({ title: null, tab: null })
+  const lastSnapshot = useRef(0)
   const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
   useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
   const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
@@ -314,6 +317,12 @@ export default function App() {
         }
         const tab = w && BROWSERS.includes(appKey(w.app)) ? lastTabLookup.current.tab : null
         timeline.observe(w ? { app: w.app, title: w.title, own: w.own, category: category || 'other', tab } : null)
+        // 한 창에 오래 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 보낸다 (같은 구간은 서버에서 마지막 것만 남음)
+        if (Date.now() - lastSnapshot.current > 5 * 60_000) {
+          lastSnapshot.current = Date.now()
+          const snap = timeline.snapshot()
+          if (snap) { enqueueSegment(snap); flushTimeline() }
+        }
         if (category) emit({ type: 'activity', category, streakSec })
         // P2: 답을 받은 뒤 더 묻지 않고 작업 창에서 10분 넘게 일하면 '아마 만족'
         const lt = lastTurn.current
