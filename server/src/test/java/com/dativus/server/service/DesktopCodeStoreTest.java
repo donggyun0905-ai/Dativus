@@ -45,4 +45,20 @@ class DesktopCodeStoreTest {
         assertTrue(store.consume("").isEmpty());
         assertTrue(store.consume(null).isEmpty());
     }
+
+    @Test
+    void statusShowsWhetherTheAppTookTheCode() {
+        MovableClock clock = new MovableClock();
+        DesktopCodeStore store = new DesktopCodeStore(clock);
+        UUID user = UUID.randomUUID();
+        String code = store.issue(user);
+        assertEquals(DesktopCodeStore.Status.PENDING, store.status(code, user));
+        assertEquals(DesktopCodeStore.Status.UNKNOWN, store.status(code, UUID.randomUUID()), "남의 코드는 안 보인다");
+        store.consume(code);
+        assertEquals(DesktopCodeStore.Status.USED, store.status(code, user));
+
+        String other = store.issue(user);
+        clock.now = clock.now.plus(DesktopCodeStore.TTL).plus(Duration.ofSeconds(1));
+        assertEquals(DesktopCodeStore.Status.EXPIRED, store.status(other, user));
+    }
 }
