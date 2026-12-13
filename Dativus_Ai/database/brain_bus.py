@@ -158,9 +158,9 @@ def clean_segment(seg: dict) -> dict | None:
 def build_activity_message(workspace_id: str, seg: dict, *, user_id: str = "",
                            ingest_ms: int | None = None) -> tuple[bytes, bytes]:
     ingest_ms = int(time.time() * 1000) if ingest_ms is None else int(ingest_ms)
-    # 같은 구간을 다시 보내도(재시도) 같은 event_id → Brain_Data가 중복을 거른다
-    event_id = uuid.uuid5(uuid.NAMESPACE_URL,
-                          f"{workspace_id}|{seg['app']}|{seg['title']}|{seg['start_ms']}").hex
+    # 같은 구간을 다시 보내도(재시도, 진행 중 구간의 중간 보고) 같은 event_id → Brain_Data가 마지막 것만 남긴다.
+    # 탭 제목은 구간 중에 바뀔 수 있어(영상 넘김 등) 열쇠에서 뺀다
+    event_id = uuid.uuid5(uuid.NAMESPACE_URL, f"{workspace_id}|{seg['app']}|{seg['start_ms']}").hex
     payload = {"v": ACTIVITY_SCHEMA_VERSION, "workspace_id": workspace_id, "user_id": user_id, **seg}
     return workspace_id.encode("utf-8"), encode(workspace_id, event_id, seg["end_ms"], ingest_ms, payload)
 

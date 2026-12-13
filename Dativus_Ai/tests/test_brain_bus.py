@@ -276,12 +276,13 @@ class TestActivity(unittest.TestCase):
     def test_activity_message_and_stable_id(self):
         from database.brain_bus import build_activity_message, clean_segment, SEP
         seg = clean_segment({"app": "Code.exe", "title": "App.jsx", "start_ms": 1000, "end_ms": 9000})
+        later = clean_segment({"app": "Code.exe", "title": "App.jsx ●", "start_ms": 1000, "end_ms": 99000})
         _, v1 = build_activity_message("ws-1", seg, user_id="u", ingest_ms=10)
-        _, v2 = build_activity_message("ws-1", seg, user_id="u", ingest_ms=20)
+        _, v2 = build_activity_message("ws-1", later, user_id="u", ingest_ms=20)
         k, e1, ev, ts, body = v1.decode().split(SEP, 4)
         e2 = v2.decode().split(SEP, 4)[1]
         self.assertEqual((k, ev, ts), ("ws-1", "9000", "10"))
-        self.assertEqual(e1, e2, "재시도해도 같은 event_id")
+        self.assertEqual(e1, e2, "재시도·중간 보고(제목이 바뀌어도)에 같은 event_id")
         self.assertEqual(json.loads(body)["title"], "App.jsx")
 
     def test_publish_activity_uses_topic(self):

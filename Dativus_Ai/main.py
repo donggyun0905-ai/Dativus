@@ -955,3 +955,31 @@ async def activity_segments(body: ActivitySegments, token_payload: dict = Depend
     segs = [s for s in (_brain_bus.clean_segment(x) for x in body.segments[:500]) if s]
     sent = _brain_bus.publish_activity(ws, segs, user_id=token_payload.get("user_id") or "")
     return {"status": "ok", "received": len(segs), "published": sent}
+
+
+
+# ── Brain_Data 밤 정리: 하루 활동 요약 → 장기 기억 ─────────────────────────
+from database.graph_store import save_daily_activity as _save_daily_activity
+
+
+class DayActivityRequest(BaseModel):
+    workspace_id: str
+    day: str          # YYYY-MM-DD
+    summary: str      # 예: "작업 3시간 10분, AI 대화 1시간 · 오래 본 것: …"
+
+
+@app.post("/api/v1/memory/day")
+async def memory_day(req: DayActivityRequest, request: Request):
+    """Brain_Data가 밤마다 보내는 하루 활동 요약을 날짜당 하나의 SemanticFact(daily_activity)로 저장한다.
+    "어제 뭐 했지?" 같은 질문에서 그날 요약이 기억으로 들어간다."""
+    _verify_brain_token(request)
+    import datetime as _dt
+    try:
+        day = _dt.date.fromisoformat(req.day).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="day는 YYYY-MM-DD")
+    if not req.summary.strip():
+        return {"status": "skipped"}
+    await asyncio.to_thread(_save_daily_activity, req.workspace_id, day, req.summary[:800])
+    print(f"🌙 [DailyActivity] ws={req.workspace_id[:8]}… {day} 저장")
+    return {"status": "success", "day": day}

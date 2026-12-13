@@ -543,7 +543,8 @@ def get_triples_raw(workspace_id: str, limit: int = 60) -> list:
 # ──────────────────────────────────────────────
 # Semantic Memory (장기 지식 저장소) — Phase 2 Item 8
 # ──────────────────────────────────────────────
-_SEMANTIC_FACT_TYPES = {"user_identity", "user_preference", "domain_expertise", "recurring_topic", "key_decision"}
+_SEMANTIC_FACT_TYPES = {"user_identity", "user_preference", "domain_expertise", "recurring_topic", "key_decision",
+                        "daily_activity"}  # daily_activity: Brain_Data가 밤마다 넘기는 하루 활동 요약 "[YYYY-MM-DD] …"
 _SEMANTIC_CONSOLIDATE_INTERVAL = 300  # 동일 워크스페이스에서 5분에 1회만 통합
 _last_consolidate: dict = {}
 
@@ -562,6 +563,38 @@ def save_semantic_fact(workspace_id: str, fact_type: str, content: str):
             ws=workspace_id, content=content.strip()[:500], ft=fact_type, ts=time.time(),
         )
     _invalidate_cache(workspace_id)
+
+
+def save_daily_activity(workspace_id: str, day: str, text: str) -> None:
+    """하루 활동 요약을 날짜당 하나로 저장한다. 같은 날을 다시 보내면 바꿔 쓴다."""
+    if not workspace_id or not day or not text:
+        return
+    with _get_driver().session() as session:
+        session.run(
+            """
+            MATCH (f:SemanticFact {workspace_id: $ws, fact_type: 'daily_activity'})
+            WHERE f.content STARTS WITH $prefix
+            DETACH DELETE f
+            """,
+            ws=workspace_id, prefix=f"[{day}]",
+        )
+    save_semantic_fact(workspace_id, "daily_activity", f"[{day}] {text.strip()}")
+
+
+def load_daily_activity(workspace_id: str, days: list[str]) -> str:
+    """주어진 날짜들의 하루 활동 요약 (날짜순)."""
+    if not workspace_id or not days:
+        return ""
+    with _get_driver().session() as session:
+        rows = session.run(
+            """
+            MATCH (f:SemanticFact {workspace_id: $ws, fact_type: 'daily_activity'})
+            WHERE any(d IN $prefixes WHERE f.content STARTS WITH d)
+            RETURN f.content AS content ORDER BY f.content
+            """,
+            ws=workspace_id, prefixes=[f"[{d}]" for d in days],
+        ).data()
+    return "\n".join(f"[daily_activity] {r['content']}" for r in rows)
 
 
 def load_semantic_facts(workspace_id: str, limit: int = 10) -> str:

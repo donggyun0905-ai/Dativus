@@ -114,3 +114,14 @@ test('오늘 뭐 했는지 한 줄', () => {
   run(tl, c, code, 35)
   assert.equal(daySummaryText(tl.all(), c.now()), '오늘은 작업 35분, AI 대화 25분. 오래 본 건 App.jsx - dativus - Visu(35분), Dati 작업(25분).')
 })
+
+test('진행 중 구간 중간 보고', () => {
+  const c = clock()
+  const tl = createTimeline({ load: () => [], save: () => {}, now: c.now })
+  run(tl, c, code, 0.1)
+  assert.equal(tl.snapshot(), null, '15초 미만은 아직')
+  run(tl, c, code, 3)
+  const s = tl.snapshot()
+  assert.equal(s.app, 'Code.exe')
+  assert.ok(s.end - s.start >= 3 * MIN - 5000)
+})

@@ -40,9 +40,10 @@ workspace_id \t event_id \t event_ms \t ingest_ms \t {본문 JSON}
 
 Dati 데스크톱 앱이 맨 앞 창·탭을 쓴 구간이 끝날 때마다 `POST /api/v1/activity/segments`로 보내고,
 Dativus가 이 토픽으로 발행한다. 15초보다 짧게 스친 창은 앱에서 버린다.
+오래 같은 창에 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 같은 event_id로 보낸다.
 
 - key = workspace_id, value = 머리말 5칸 + 본문 JSON (episodes와 같은 wire 형식)
-- event_ms = 구간이 끝난 시각(`end_ms`), event_id = `uuid5(workspace|app|title|start_ms)` (재시도해도 같음)
+- event_ms = 구간이 끝난 시각(`end_ms`), event_id = `uuid5(workspace|app|start_ms)` (재시도·진행 중 구간 중간 보고에도 같음 → 마지막 것만 남음)
 - 본문 v=1: `{v, workspace_id, user_id, app, title, host, category, profile, browser, start_ms, end_ms}`
   - `category`: work | ai_chat | video | game | other
   - 주소는 사이트 이름(`host`)만, 페이지 본문은 보내지 않는다
