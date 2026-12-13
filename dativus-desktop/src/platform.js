@@ -102,6 +102,12 @@ export async function listenAll(name, handler) {
   return await t.event.listen(name, (e) => handler(e.payload))
 }
 
+// 이 창을 앞으로 가져와 키보드 입력을 받게 한다 (깃펜을 눌러 입력 칸을 열 때)
+export async function focusSelf() {
+  const t = await api()
+  if (t) await t.current.setFocus().catch(() => {})
+}
+
 export async function setClickThrough(on) {
   const t = await api()
   if (t) await t.current.setIgnoreCursorEvents(on)

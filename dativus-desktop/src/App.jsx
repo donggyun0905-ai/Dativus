@@ -6,10 +6,7 @@ import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from '
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
-import {
-  isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical,
-} from './platform.js'
+import { isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds, onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical, focusSelf } from './platform.js'
 import './App.css'
 
 const WIN_W = 260
@@ -182,11 +179,21 @@ export default function App() {
     getWindowPos().then((p) => emitAll('dati-home', { x: p.x + PEN_OFFSET.x, y: p.y + PEN_OFFSET.y }))
   }, [])
 
-  // ── 채팅 칸: 캐릭터를 클릭하면 열림 ─────────────────────
+  // ── 채팅 칸: 깃펜을 클릭하면 열림 (Pen.jsx → 'pen-click') ─────
   const [chatOpen, setChatOpen] = useState(false)
   const [chatText, setChatText] = useState('')
   const [thinking, setThinking] = useState(false)
   const lastTurn = useRef(null)    // P2: { query, agent, at, rewarded } — 다음 말·행동으로 만족도를 매김
+  useEffect(() => {
+    let off = () => {}
+    listenAll('pen-click', () => {
+      setChatOpen((o) => !o)
+      focusSelf()
+    }).then((u) => { off = u })
+    return () => off()
+  }, [])
+  // 기다리는 동안 깃펜이 글씨 쓰는 동작으로 로딩을 가린다
+  useEffect(() => { emitAll('pen-busy', thinking) }, [thinking])
 
   // "유튜브 틀어져 있는 웹 띄워줘": 창·탭 이름 목록에서 뜻으로 골라 앞으로 가져온다 (화면 캡처 없음)
   // 창 찾기 2: "30분 전에 보던 탭", "오늘 오래 작업하던 클로드" → PC에 쌓인 기록에서 고른다
@@ -444,7 +451,7 @@ export default function App() {
     const d = drag.current
     drag.current = null
     setPose('default')
-    if (d && !d.moved) { setChatOpen((o) => !o); return }   // 클릭 = 채팅 칸 열기/닫기
+    if (d && !d.moved) { emit({ type: 'pat' }); setPose('petted'); setTimeout(() => setPose('default'), 350); return }   // 캐릭터 클릭 = 반응만 (입력은 깃펜)
     if (!d?.moved) return
     const now = performance.now()
     const recent = d.samples.filter((s) => now - s.t < 120)
