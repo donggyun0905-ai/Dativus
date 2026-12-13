@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createTimeline, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget, MIN_SEGMENT_SEC } from './timeline.js'
+import { createTimeline, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget, daySummaryText, MIN_SEGMENT_SEC } from './timeline.js'
 
 const MIN = 60_000
 const T0 = new Date(2026, 11, 13, 14, 0, 0).getTime()   // 14:00 지역 시각
@@ -92,4 +92,25 @@ test('시간 표현 뒤 남은 말에서 대상만', () => {
   assert.equal(timelineTarget(parseTimeQuery('오늘 오래 작업하던 클로드 띄워줘', T0).rest), '클로드')
   assert.equal(timelineTarget(parseTimeQuery('아까 본 유튜브 다시 열어줘', T0).rest), '유튜브')
   assert.equal(timelineTarget(parseTimeQuery('오후 1시에 보던 깃허브 창 보여줘', T0).rest), '깃허브')
+})
+
+test('Dati 자기 창은 기록하지 않고, 예전 기록에 있어도 찾지 않는다', () => {
+  const c = clock()
+  let saved = []
+  const tl = createTimeline({ load: () => [], save: (l) => { saved = l }, now: c.now })
+  run(tl, c, code, 2)
+  run(tl, c, { app: 'Dati.exe', title: 'Dati', own: true }, 2)   // Dati를 눌러 말 거는 동안
+  run(tl, c, code, 2)
+  tl.close()
+  assert.deepEqual(saved.map((s) => s.app), ['Code.exe'], 'Dati를 건너뛰고 같은 창으로 이어진다')
+  const old = [{ key: 'win:dati.exe:Dati', app: 'Dati.exe', title: 'Dati', start: T0 - 6 * MIN, end: T0 - 4 * MIN }]
+  assert.equal(searchTimeline(old, parseTimeQuery('5분 전에 보던 창', T0)).length, 0)
+})
+
+test('오늘 뭐 했는지 한 줄', () => {
+  const c = clock(T0 - 60 * MIN)
+  const tl = createTimeline({ load: () => [], save: () => {}, now: c.now })
+  run(tl, c, claude, 25)
+  run(tl, c, code, 35)
+  assert.equal(daySummaryText(tl.all(), c.now()), '오늘은 작업 35분, AI 대화 25분. 오래 본 건 App.jsx - dativus - Visu(35분), Dati 작업(25분).')
 })

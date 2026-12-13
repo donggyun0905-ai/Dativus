@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine, dayKey } from './engine/engine.js'
-import { BROWSERS, appKey, classify, createActivityTracker, summarize } from './engine/activity.js'
-import { createTimeline, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
+import { BROWSERS, appKey, classify, createActivityTracker } from './engine/activity.js'
+import { createTimeline, daySummaryText, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
 import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
@@ -55,6 +55,8 @@ function foregroundTab(windowTitle, tabs) {
     .filter((t) => t.active && t.title && wt.startsWith(t.title.trim()))
     .sort((a, b) => b.title.length - a.title.length)[0] || null
 }
+
+const TODAY_RE = /오늘\s*(?:하루\s*)?(?:뭐|무엇|뭘|무얼)\s*(?:했|하|봤)|오늘\s*(?:활동|한\s*일|하루)\s*(?:알려|정리|요약|보여)|오늘\s*(?:나|내가)\s*(?:뭐|뭘)/
 
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
@@ -225,6 +227,8 @@ export default function App() {
     setChatText(''); setThinking(true)
     try {
       // 찾기/띄우기/대화: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
+      // "오늘 뭐 했어?" → PC에 쌓인 오늘 기록으로 바로 답한다 (서버로 보내지 않음)
+      if (TODAY_RE.test(q)) { setChatOpen(false); showText(daySummaryText(timeline.all())); return }
       let kind = OPEN_RE.test(q) ? 'open' : FIND_RE.test(q) ? 'find' : 'chat'
       try { kind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).kind || kind } catch { /* 규칙 사용 */ }
       if (kind === 'open') {
@@ -309,7 +313,7 @@ export default function App() {
           }
         }
         const tab = w && BROWSERS.includes(appKey(w.app)) ? lastTabLookup.current.tab : null
-        timeline.observe(w ? { app: w.app, title: w.title, category: category || 'other', tab } : null)
+        timeline.observe(w ? { app: w.app, title: w.title, own: w.own, category: category || 'other', tab } : null)
         if (category) emit({ type: 'activity', category, streakSec })
         // P2: 답을 받은 뒤 더 묻지 않고 작업 창에서 10분 넘게 일하면 '아마 만족'
         const lt = lastTurn.current
@@ -361,12 +365,15 @@ export default function App() {
     if (blockedAudio.current) { blockedAudio.current.play().catch(() => {}); blockedAudio.current = null }
     cancelAnimationFrame(flight.current)
     e.currentTarget.setPointerCapture(e.pointerId)
-    const pos = await getWindowPos()
-    drag.current = {
-      offX: e.screenX - pos.x, offY: e.screenY - pos.y,
+    // 아주 빠른 클릭도 놓치지 않게 먼저 만들고, 창 위치(드래그 기준점)는 받아 오는 대로 채운다
+    const d = {
+      offX: null, offY: null,
       startX: e.screenX, startY: e.screenY, moved: false,
       samples: [{ x: e.screenX, y: e.screenY, t: performance.now() }],
     }
+    drag.current = d
+    const pos = await getWindowPos()
+    d.offX = e.screenX - pos.x; d.offY = e.screenY - pos.y
   }
 
   const onPointerMove = (e) => {
@@ -376,7 +383,7 @@ export default function App() {
       if (!d.moved) return
       d.samples.push({ x: e.screenX, y: e.screenY, t: performance.now() })
       if (d.samples.length > 8) d.samples.shift()
-      moveDati(e.screenX - d.offX, e.screenY - d.offY)
+      if (d.offX != null) moveDati(e.screenX - d.offX, e.screenY - d.offY)
       const n = d.samples.length
       if (n > 1) canvasRef.current?.nudge((d.samples[n - 1].x - d.samples[n - 2].x) * 60)
       return
@@ -504,7 +511,7 @@ export default function App() {
       {menu && (
         <div className="menu">
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
-          <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
+          <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
           {isTauri && login?.loggedIn && (

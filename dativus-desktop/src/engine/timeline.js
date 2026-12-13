@@ -13,6 +13,14 @@ export function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
 }
 
+/** Dati 자신(본체·깃펜 창)인지 */
+export function isOwn(s) {
+  if (!s) return false
+  if (s.own) return true
+  const app = (s.app || '').toLowerCase().replace(/\.exe$/, '')
+  return app === 'dati' || app === 'dativus-desktop'
+}
+
 /** 같은 창·탭인지 가르는 열쇠. 탭은 브라우저 연결+탭 번호, 창은 앱+제목 */
 export function segmentKey(s) {
   if (!s) return ''
@@ -49,6 +57,8 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
    */
   function observe(sample) {
     const t = now()
+    // Dati 자기 창은 기록하지 않는다 (누를 때마다 맨 앞이 되므로). Dati와 말하는 동안은 하던 창이 이어지는 것으로 본다
+    if (sample && isOwn(sample)) { if (current) current.end = t; return }
     if (current && t - current.end > GAP_MS) close()
     if (!sample) { close(); return }
     const key = segmentKey(sample)
@@ -145,6 +155,7 @@ export function parseTimeQuery(q, t = Date.now()) {
 export function searchTimeline(segments, tq) {
   const groups = new Map()
   for (const s of segments) {
+    if (isOwn(s)) continue           // 예전 기록에 남은 Dati 자기 창
     const overlap = Math.min(s.end, tq.to) - Math.max(s.start, tq.from)
     if (overlap <= 0 && !(tq.at && s.start <= tq.at && s.end >= tq.at)) continue
     const g = groups.get(s.key) || { ...s, seconds: 0, closest: Infinity }
@@ -179,4 +190,20 @@ export function timelineTarget(rest) {
     .replace(/(?:^|\s)(?:에|때|창|탭|웹|거|것)(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/** "오늘 뭐 했어?" 답: 분류별 시간 + 오래 본 것 3개 */
+export function daySummaryText(segments, t = Date.now()) {
+  const from = new Date(t); from.setHours(0, 0, 0, 0)
+  const groups = searchTimeline(segments, { from: from.getTime(), to: t, longest: true })
+  const total = groups.reduce((a, g) => a + g.seconds, 0)
+  if (total < 60) return '오늘은 아직 기록이 거의 없어.'
+  const LABEL = { work: '작업', ai_chat: 'AI 대화', video: '영상', game: '게임', other: '기타' }
+  const byCat = {}
+  for (const g of groups) byCat[g.category || 'other'] = (byCat[g.category || 'other'] || 0) + g.seconds
+  const fmt = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분` }
+  const cats = Object.entries(byCat).filter(([, s]) => s >= 60).sort((a, b) => b[1] - a[1])
+    .map(([c, s]) => `${LABEL[c] || c} ${fmt(s)}`).join(', ')
+  const top = groups.filter((g) => g.seconds >= 60).slice(0, 3).map((g) => `${g.title.slice(0, 24)}(${fmt(g.seconds)})`).join(', ')
+  return `오늘은 ${cats}. 오래 본 건 ${top}.`
 }

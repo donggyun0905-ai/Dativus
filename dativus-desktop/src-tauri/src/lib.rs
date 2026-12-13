@@ -24,6 +24,8 @@ struct ActiveWindow {
     title: String,
     /// 실행 파일 경로 (Steam 게임 판별용: ...\steamapps\common\...)
     path: String,
+    /// Dati 자기 창(본체·깃펜)인지. 활동 기록에서 뺀다
+    own: bool,
 }
 
 /// 지금 맨 앞에 있는 창의 앱 이름과 제목. 스크린샷은 찍지 않는다.
@@ -36,6 +38,7 @@ fn active_window() -> Result<Option<ActiveWindow>, String> {
             app: w.app_name,
             title: w.title,
             path: w.process_path.to_string_lossy().into_owned(),
+            own: w.process_id as u32 == std::process::id(),
         }})),
         Err(()) => Ok(None),
     }
