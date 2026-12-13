@@ -143,7 +143,7 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
             if let Ok(dir) = app.path().app_local_data_dir() {
-                diag::init(&dir);
+                diag::init(&dir, &app.package_info().version.to_string());
                 session::init(&dir);
             }
             // 개발 중에는 설치 과정이 없으니 실행할 때 dativus:// 를 이 실행 파일에 연결한다
