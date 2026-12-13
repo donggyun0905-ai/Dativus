@@ -334,3 +334,48 @@ Brain_Data를 다시 띄운 뒤에는 6장의 Flink `memory_job live` 제출을 
 | 메모리 부족으로 컨테이너가 죽음 | `docker stats`. Brain_Data를 local.yml과 함께 다시 띄우기 |
 
 막히면 같은 명령을 계속 다시 돌리지 말고, 무엇을 했고 어떤 출력이 나왔는지(비밀값 빼고) 사람에게 보고한다.
+
+## 15. 서버 자동 반영 (main → 서버)
+
+main에 병합되면 서버가 5분 안에 스스로 받아서 다시 띄운다. 서버가 GitHub에서 **당겨 오는** 방식이라
+서버로 들어오는 길(포트, GitHub 러너)이 필요 없다. 공개 저장소에 셀프 호스트 러너를 붙이면 남의 코드가
+서버에서 돌 수 있어서 쓰지 않는다.
+
+```bash
+cd ~/dativus-deploy/Dativus            # 실제 배포 폴더
+cp deploy/auto-update.env.example deploy/auto-update.env
+nano deploy/auto-update.env            # 폴더, 띄우는 명령(처음 배포 때 쓴 명령 그대로), 건강 확인 주소
+deploy/auto-update.sh; echo $?         # 손으로 한 번: 새 커밋이 없으면 아무 말 없이 0
+sed -e "s#__USER__#$USER#" -e "s#__DIR__#$PWD#" deploy/dati-auto-update.service \
+  | sudo tee /etc/systemd/system/dati-auto-update.service >/dev/null
+sudo cp deploy/dati-auto-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now dati-auto-update.timer
+systemctl list-timers dati-auto-update.timer
+```
+- 기록 보기: `journalctl -u dati-auto-update -n 50`
+- 다시 띄운 뒤 건강 확인(최대 5분)이 실패하면 이전 커밋으로 되돌리고, 그 커밋은 `~/.dati-auto-update/bad-commits`에 적어 다시 받지 않는다.
+  고친 커밋이 main에 올라오면 그걸 받는다.
+- 서버에서 추적 중인 파일을 고쳐 두면 건너뛴다 (서버만의 설정은 `.env`, `auto-update.env`처럼 git에 안 올라가는 파일에 둔다).
+- 끄기: `sudo systemctl disable --now dati-auto-update.timer`
+
+## 16. Dati 새 버전 내보내기 (자동 업데이트)
+
+설치된 Dati는 켤 때와 6시간마다 `https://<도메인>/download/latest.json`을 보고, 새 버전이 있으면
+말풍선으로 알리고 오른쪽 클릭 메뉴에 "업데이트"가 생긴다. 누르면 받아서 설치하고 다시 켜진다.
+받은 파일은 빌드 PC의 서명 키로 확인하므로, 서버가 털려도 가짜 설치 파일은 깔리지 않는다.
+
+사람의 Windows PC에서 (처음 한 번):
+```powershell
+powershell -ExecutionPolicy Bypass -File dativus-desktop\tools\new-updater-key.ps1
+```
+- `%USERPROFILE%\.dati\updater.key`(비밀키)는 그 PC에만 두고 따로 백업한다. 잃어버리면 이미 깔린 Dati는 새 버전을 못 받는다.
+
+새 버전마다 (버전 번호는 매번 올린다):
+```powershell
+powershell -ExecutionPolicy Bypass -File dativus-desktop\tools\build-installer.ps1 `
+  -AllowedHosts "<도메인>" -Version 0.2.0 -Notes "바뀐 점" `
+  -Upload "<서버사용자>@<서버주소>:~/dativus-deploy/Dativus/downloads/"
+```
+- `downloads/`에 `Dati-setup.exe`(웹 설치용 최신), `Dati-setup-0.2.0.exe`, `latest.json`이 생기고 `-Upload`면 서버로 올라간다.
+- **서명 키를 넣기 전에 만든 Dati(0.1.0)는 업데이트 기능이 없다.** 키를 만든 뒤 첫 버전은 한 번 손으로 다시 설치해야 하고, 그다음부터 자동이다.
+- 확인: `curl -s https://<도메인>/download/latest.json` 에 새 버전 번호가 보이면 된다.

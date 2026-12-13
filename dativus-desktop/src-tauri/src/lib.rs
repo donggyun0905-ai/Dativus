@@ -3,6 +3,7 @@ mod locate;
 mod winctl;
 mod tabsbridge;
 mod session;
+mod updater;
 
 use serde::Serialize;
 use user_idle::UserIdle;
@@ -124,7 +125,13 @@ async fn logout() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // 서명 공개키를 넣고 빌드했을 때만 자동 업데이트를 켠다 (updater.rs)
+    if let Some(key) = updater::pubkey() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
+    }
+    builder
+        .manage(updater::Pending::default())
         // 이미 켜져 있을 때 링크를 누르면 새로 뜨지 않고 켜진 Dati가 받는다 (deep-link보다 먼저 등록)
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             handle_links(app, argv.into_iter().filter(|a| a.starts_with("dativus://")).collect());
@@ -161,7 +168,9 @@ pub fn run() {
             browser_tabs,
             browser_activate,
             session_info,
-            logout
+            logout,
+            updater::check_update,
+            updater::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dati");

@@ -71,7 +71,7 @@ fn clean_base(u: &str) -> Option<String> {
 /// 링크 안의 주소를 그대로 믿으면 아무 웹페이지나 가짜 서버로 Dati를 붙여 화면 글자·탭 내용을 가져갈 수 있다.
 const DEFAULT_ALLOWED_HOSTS: &str = "localhost,127.0.0.1";
 
-fn allowed_hosts() -> Vec<String> {
+pub(crate) fn allowed_hosts() -> Vec<String> {
     option_env!("DATI_ALLOWED_HOSTS")
         .unwrap_or(DEFAULT_ALLOWED_HOSTS)
         .split(',')

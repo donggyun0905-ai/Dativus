@@ -143,6 +143,35 @@ export default function App() {
     if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
   }, [])
 
+  // ── 자동 업데이트: 켤 때와 6시간마다 서버의 새 버전 확인 (src-tauri/src/updater.rs) ──
+  const [update, setUpdate] = useState(null)   // { version, current, notes }
+  const [updating, setUpdating] = useState(false)
+  useEffect(() => {
+    if (!isTauri) return
+    let told = ''
+    const check = () => call('check_update').then((u) => {
+      setUpdate(u)
+      if (u && told !== u.version) {
+        told = u.version
+        showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "업데이트"를 눌러 줘.`, 12_000)
+      }
+    }).catch(() => {})   // 서버가 잠깐 안 돼도 다음에 다시 본다
+    const first = setTimeout(check, 20_000)
+    const every = setInterval(check, 6 * 60 * 60 * 1000)
+    return () => { clearTimeout(first); clearInterval(every) }
+  }, [showText])
+  const installUpdate = useCallback(async () => {
+    setMenu(false)
+    setUpdating(true)
+    showText(`${update?.version ?? '새 버전'} 받는 중… 설치 창이 뜨고 끝나면 다시 켜질 거야.`, 0)
+    try {
+      await call('install_update')
+    } catch (e) {
+      setUpdating(false)
+      showText(`업데이트 실패: ${e}`)
+    }
+  }, [update, showText])
+
   // ── 깃펜 창에 위치/인격 알리기 ──────────────────────────
   const moveDati = useCallback((x, y) => {
     setWindowPos(x, y)
@@ -530,6 +559,9 @@ export default function App() {
               setLogin({ loggedIn: false })
               showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
             }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
+          )}
+          {isTauri && update && (
+            <button disabled={updating} onClick={installUpdate}>업데이트 ({update.version})</button>
           )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
