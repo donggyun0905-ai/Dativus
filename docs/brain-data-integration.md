@@ -87,3 +87,13 @@ Brain_Data의 밤 배치(`databrain.memory.sleep_main`)가 워크스페이스마
 3. (완료) Brain_Data: `dativus.episodes` 토픽 생성, 기억할 가치 판단, ClickHouse 저장
 4. (완료) Brain_Data 수면 재생 → Dativus 장기 기억 통합 API. 돌려 보고 나면 `MEMORY_CONSOLIDATION=sleep` 전환
 5. 2027년 3월 이후 git subtree로 모노레포
+
+## 작업 대시보드가 읽는 표 (2026-12-13)
+
+Dativus AI 서버는 "오늘 작업 대시보드", "이번 주 활동 현황" 같은 질문에 Brain_Data ClickHouse의
+`databrain.activity_segments`를 **읽기만** 한다 (`ai_core/work_dashboard.py`).
+
+- 쓰는 열: `user_id, app, title, host, category, start_at, seconds` (`FINAL`로 같은 구간을 하나만)
+- 주소: `BRAIN_CLICKHOUSE_URL` (서버 덧씌우기 기본 `http://clickhouse:8123`), 비우면 기능이 꺼진다
+- 숫자는 기록에서 직접 센다. LLM을 쓰지 않으므로 창 제목이 외부로 나가지 않는다
+- Brain_Data 쪽에서 이 열 이름을 바꾸면 이 기능도 같이 고쳐야 한다

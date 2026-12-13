@@ -27,6 +27,7 @@ from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
 from database.memory import record_exchange as _record_exchange
+from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
 _graph_ensure()
 from fastapi.middleware.cors import CORSMiddleware
@@ -140,6 +141,16 @@ async def chat_with_ai(
         _feedback.STATS.add(body.prev_agent or "", followup)
         if followup != "neutral":
             print(f"👍 [Feedback] 직전 답({body.prev_agent}) → {followup}")
+
+    # 작업 대시보드 (Dati에서 물어볼 때): 그래프는 웹에서 보이므로 글로 요약만
+    if _work_dashboard.is_work_dashboard_query(body.query) and _work_dashboard.is_enabled():
+        dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+        if dash:
+            text += " 그래프는 웹 Dativus 채팅에서 같은 말을 하면 볼 수 있어요."
+        _remember_exchange(workspace_id, user_id, body.query, text, "work_dashboard")
+        return {"status": "success", "query": body.query, "answer": text, "need_clarification": False,
+                "clarify_options": [], "latency": round(time.time() - start_time, 2), "tokens": 0,
+                "agent": "work_dashboard", "followup": followup, "reaction": None, "dashboard": dash}
 
     inputs = {
         "query": body.query,
@@ -299,6 +310,21 @@ async def chat_with_ai_stream(
                         yield f"data: {text}\n\n"
             except Exception as e:
                 yield f"data: [LOG]오류: {str(e)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+        # ── 작업 대시보드: Dati 창·탭 기록으로 바로 센다 (LLM 없이, 창 제목은 외부로 안 나감) ──
+        if _work_dashboard.is_work_dashboard_query(body.query) and _work_dashboard.is_enabled():
+            import json as _json
+            yield "data: [LOG]📊 [작업 대시보드] Dati 작업 기록을 세는 중...\n\n"
+            dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+            if dash:
+                yield f"data: [DASHBOARD]{_json.dumps(dash, ensure_ascii=False)}\n\n"
+                await asyncio.sleep(0.01)
+            async for chunk in _stream_answer(text):
+                yield chunk
+            _remember_exchange(workspace_id, user_id, body.query, text, "work_dashboard")
+            yield "data: [LOG]📊 [작업 대시보드] 완료.\n\n"
             yield "data: [DONE]\n\n"
             return
 
