@@ -75,7 +75,7 @@ def pick(query: str, target: str, candidates: list, encode, llm=None,
          min_score: float = 0.6, min_margin: float = 0.04) -> dict:
     """화면 요소 이름 목록에서 사용자가 말한 것을 고른다.
     1) 글자 포함  2) bge-m3 유사도  3) 애매하면 로컬 LLM. 못 고르면 index -1."""
-    names = [str(c or "").strip()[:120] for c in candidates][:400]
+    names = [str(c or "").strip()[:400] for c in candidates][:400]
     if not names:
         return {"index": -1, "via": "none", "score": 0.0}
     t = _norm(_core(target))
@@ -104,7 +104,7 @@ def pick(query: str, target: str, candidates: list, encode, llm=None,
         return {"index": -1, "via": "embed", "score": round(top, 3)}
 
     shortlist = order[:20]
-    listing = "\n".join(f"{k}. {names[i]}" for k, i in enumerate(shortlist))
+    listing = "\n".join(f"{k}. {names[i][:160]}" for k, i in enumerate(shortlist))
     prompt = (
         "사용자가 화면에서 무언가를 찾아 달라고 했다.\n"
         f"사용자 말: {query}\n\n"

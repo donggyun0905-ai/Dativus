@@ -4,9 +4,11 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(debug_assertions)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 환경변수 우선, 없으면 현재 폴더부터 위로 올라가며 찾은 첫 .env 파일.
+/// 환경변수 우선, 없으면 현재 폴더부터 위로 올라가며 찾은 첫 .env 파일. (개발용)
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub fn env_value(key: &str) -> Option<String> {
     if let Ok(v) = std::env::var(key) {
         if !v.trim().is_empty() {
@@ -16,6 +18,7 @@ pub fn env_value(key: &str) -> Option<String> {
     dotenv_map().remove(key)
 }
 
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 fn dotenv_map() -> HashMap<String, String> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
@@ -45,6 +48,7 @@ fn dotenv_map() -> HashMap<String, String> {
 
 // ── Dativus 대화 ──────────────────────────────────────────────
 
+#[cfg(debug_assertions)]
 #[derive(Serialize)]
 struct Claims {
     user_id: String,
@@ -53,8 +57,26 @@ struct Claims {
     exp: u64,
 }
 
-/// FastAPI가 받는 토큰. DATI_TOKEN이 있으면 그대로, 없으면 .env의
+/// AI 서버 주소와 토큰.
+/// 1) 웹의 'Dati 켜기'로 로그인한 세션 (배포판은 이것만)
+/// 2) 개발 빌드에서만: .env 값으로 이 PC에서 토큰을 만든다 (비밀키가 PC에 있어야 해서 배포판에서는 막음)
+pub async fn auth() -> Result<(String, String), String> {
+    if let Some((token, s)) = crate::session::access_token().await? {
+        return Ok((s.ai, token));
+    }
+    #[cfg(debug_assertions)]
+    {
+        if env_value("DATI_TOKEN").is_some() || env_value("JWT_SECRET_KEY").is_some() {
+            let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
+            return Ok((base, dativus_token()?));
+        }
+    }
+    Err("로그인이 필요해요. Dativus 웹에서 'Dati 켜기'를 눌러 주세요.".into())
+}
+
+/// 개발용: DATI_TOKEN이 있으면 그대로, 없으면 .env의
 /// JWT_SECRET_KEY / JWT_ALGORITHM / DATI_USER_ID 로 10분짜리를 이 PC에서 만든다.
+#[cfg(debug_assertions)]
 fn dativus_token() -> Result<String, String> {
     if let Some(t) = env_value("DATI_TOKEN") {
         return Ok(t);
@@ -89,8 +111,7 @@ pub struct ChatReply {
 
 #[tauri::command]
 pub async fn dativus_chat(query: String, prev_query: Option<String>, prev_agent: Option<String>) -> Result<ChatReply, String> {
-    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
-    let token = dativus_token()?;
+    let (base, token) = auth().await?;
     let res = reqwest::Client::new()
         .post(format!("{base}/api/v1/chat"))
         .bearer_auth(token)
@@ -115,8 +136,7 @@ pub async fn dativus_chat(query: String, prev_query: Option<String>, prev_agent:
 /// 화면에서 본 것을 기억으로 보낸다 (글자만). 실패해도 화면 동작에는 영향 없음.
 #[tauri::command]
 pub async fn dativus_observe(kind: String, query: String, result: String, screen_text: String) -> Result<(), String> {
-    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
-    let token = dativus_token()?;
+    let (base, token) = auth().await?;
     let res = reqwest::Client::new()
         .post(format!("{base}/api/v1/memory/observe"))
         .bearer_auth(token)
@@ -140,8 +160,7 @@ pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<ser
         "pick" => "/api/v1/screen/pick",
         _ => return Err("알 수 없는 요청".into()),
     };
-    let base = env_value("DATI_AI_URL").unwrap_or_else(|| "http://localhost:8000".into());
-    let token = dativus_token()?;
+    let (base, token) = auth().await?;
     let res = reqwest::Client::new()
         .post(format!("{base}{path}"))
         .bearer_auth(token)
@@ -158,8 +177,10 @@ pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<ser
 
 #[cfg(test)]
 mod tests {
+    #[cfg(debug_assertions)]
     use super::*;
 
+    #[cfg(debug_assertions)]
     #[test]
     fn mints_token_from_env() {
         std::env::set_var("JWT_SECRET_KEY", "test-secret-that-is-long-enough-for-hs512-xxxxxxxxxxxxxxxxxxxxxxxx");

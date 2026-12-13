@@ -97,6 +97,8 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+    volumes:
+      - ./downloads:/usr/share/nginx/downloads:ro   # Dati 설치 파일 (git에 안 올림)
     depends_on:
       - spring
       - fastapi
