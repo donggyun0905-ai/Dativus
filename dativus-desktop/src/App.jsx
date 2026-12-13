@@ -96,6 +96,7 @@ export default function App() {
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
+  const [server, setServer] = useState(null)   // { state: online|offline|logged_out, host } — 1분마다
   const [login, setLogin] = useState(null)   // { loggedIn, username } — 메뉴를 열 때 읽는다
   const playing = useRef(null)                    // { id, audio }
   const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
@@ -366,15 +367,25 @@ export default function App() {
     window.addEventListener('error', onErr)
     window.addEventListener('unhandledrejection', onErr)
 
-    // AI 서버가 살아 있다가 죽으면 에러 반응 (처음부터 꺼져 있으면 조용히)
+    // 서버 연결 상태: 로그인한 서버(배포판) 또는 개발용 주소. 살아 있다가 끊기면 에러 반응 + 말풍선,
+    // 다시 붙으면 알려 준다 (처음부터 꺼져 있으면 조용히)
     let wasUp = false
     const ping = async () => {
-      try {
-        const r = await fetch(AI_URL + '/', { signal: AbortSignal.timeout(5_000) })
-        if (r.ok) { wasUp = true; return }
-        throw new Error(String(r.status))
-      } catch {
-        if (wasUp) { wasUp = false; emit({ type: 'error' }) }
+      let st
+      if (isTauri) {
+        st = await call('server_status').catch(() => ({ state: 'offline' }))
+      } else {
+        const ok = await fetch(AI_URL + '/', { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok).catch(() => false)
+        st = { state: ok ? 'online' : 'offline', host: AI_URL.replace(/^https?:\/\//, '') }
+      }
+      setServer(st)
+      if (st.state === 'online') {
+        if (wasUp === 'lost') showText('서버랑 다시 연결됐어.')
+        wasUp = true
+      } else if (st.state === 'offline' && wasUp === true) {
+        wasUp = 'lost'
+        emit({ type: 'error' })
+        showText('서버랑 연결이 끊겼어. 다시 붙으면 알려 줄게.')
       }
     }
     ping()
@@ -529,6 +540,13 @@ export default function App() {
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
     }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
+      {server && (
+        <span className={`status-dot ${server.state}`}
+          title={server.state === 'online' ? `${server.host} 연결됨` : server.state === 'offline' ? `${server.host ?? '서버'} 연결 끊김` : '로그인 안 됨 (웹에서 Dati 켜기)'} />
+      )}
+      {update && !updating && (
+        <button className="update-badge" title={`새 버전 ${update.version} 설치`} onClick={installUpdate}>↑</button>
+      )}
       {chatOpen && (
         <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
           <input autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
@@ -548,6 +566,11 @@ export default function App() {
       </div>
       {menu && (
         <div className="menu">
+          {server && (
+            <div className="menu-status">
+              {server.state === 'online' ? `● ${server.host} 연결됨` : server.state === 'offline' ? `○ ${server.host ?? '서버'} 끊김` : '○ 로그인 안 됨'}
+            </div>
+          )}
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>

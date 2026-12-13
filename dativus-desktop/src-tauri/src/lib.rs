@@ -169,6 +169,7 @@ pub fn run() {
             helper::dativus_chat,
             helper::dativus_observe,
             helper::dativus_screen,
+            helper::server_status,
             locate_on_screen,
             refine_point,
             list_windows,

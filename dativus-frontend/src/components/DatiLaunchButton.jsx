@@ -30,6 +30,19 @@ export default function DatiLaunchButton() {
   const [error, setError] = useState('');
   const [installer, setInstaller] = useState(null); // null(확인 전) | true | false
   const timer = useRef(null);
+  const [desktop, setDesktop] = useState(null); // { connected, lastSeenMinutes } — 이 계정에 Dati가 연결돼 있는지
+
+  // 열 때와 1분마다: 연결된 Dati가 있으면 버튼 아래에 '연결됨'을 보여 준다
+  useEffect(() => {
+    let alive = true;
+    const load = () => apiClient.get('/api/v1/auth/desktop/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (alive) setDesktop(d); })
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    return () => { alive = false; clearInterval(t); };
+  }, [state]);
 
   useEffect(() => {
     if (!installOpen || installer !== null) return;
@@ -84,6 +97,11 @@ export default function DatiLaunchButton() {
         }}
       >{state === 'opening' ? 'Dati 여는 중…' : state === 'opened' ? 'Dati가 열렸어요' : 'Dati 켜기'}</button>
       {state === 'error' && <div style={{ fontSize: '11px', color: '#e53935' }}>{error}</div>}
+      {desktop?.connected && state !== 'opening' && (
+        <div style={{ fontSize: '11px', color: '#16a34a', textAlign: 'center' }}>
+          ● Dati 연결됨{desktop.lastSeenMinutes <= 60 ? '' : ` · ${Math.round(desktop.lastSeenMinutes / 60)}시간 전 접속`}
+        </div>
+      )}
 
       {installOpen && (
         <div
