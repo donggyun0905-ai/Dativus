@@ -2,7 +2,9 @@
 #   docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
 # - 밖으로 여는 포트는 Caddy의 80/443뿐이다. 나머지는 127.0.0.1에만 묶는다
 #   (Docker가 연 포트는 ufw 방화벽을 거치지 않으므로 방화벽만 믿으면 안 된다)
-# - Caddy가 도메인 HTTPS 인증서를 자동으로 받는다 (.env의 DOMAIN)
+# - 공개 방식은 둘 중 하나를 --profile로 고른다
+#     --profile caddy  : 서버가 80/443을 직접 받고 Caddy가 HTTPS 인증서를 자동으로 받는다 (.env의 DOMAIN)
+#     --profile tunnel : 포트를 하나도 열지 않고 Cloudflare Tunnel로 공개 (.env의 CLOUDFLARE_TUNNEL_TOKEN)
 # - fastapi는 Brain_Data Kafka 네트워크(.env의 BRAIN_NETWORK)에 같이 붙는다. Brain_Data를 먼저 띄운다
 # - qwen2.5:14b는 서버의 Ollama를 쓴다 (리눅스에서는 host.docker.internal을 직접 이어 줘야 한다)
 services:
@@ -34,6 +36,7 @@ services:
     ports: !reset []
   caddy:
     image: caddy:2-alpine
+    profiles: [caddy]
     restart: unless-stopped
     ports:
       - "80:80"
@@ -44,6 +47,16 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    depends_on:
+      - frontend
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
       - frontend
 

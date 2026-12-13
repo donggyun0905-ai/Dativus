@@ -19,7 +19,7 @@
 ## 1. 구성 한눈에 보기
 
 ```
-인터넷 ──443/80──▶ caddy (HTTPS 자동) ──▶ frontend(nginx)
+인터넷 ──443──▶ cloudflared(Tunnel) 또는 caddy(80/443) ──▶ frontend(nginx)
                                             ├ /api, /ws   → spring:8080 ─ db(PostgreSQL)
                                             ├ /ai/        → fastapi:8000 ─ neo4j, Chroma, bge-m3
                                             ├ /download/  → Dati-setup.exe
@@ -59,6 +59,13 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
 - 결과를 사람에게 한 번 짧게 보고한다: OS, 메모리, GPU, 디스크, 겹치는 포트.
 
 ## 3. 도메인과 방화벽
+
+공개 방식을 사람에게 묻고 하나를 고른다. 이후 명령의 `<공개>` 자리에 `caddy` 또는 `tunnel`을 넣는다.
+- **tunnel (추천)**: Cloudflare Tunnel. 서버 포트를 하나도 열지 않는다. 도메인이 Cloudflare에 있어야 한다.
+  사람이 Cloudflare 대시보드 → Zero Trust → Networks → Tunnels에서 터널을 만들고, Public Hostname을
+  `<도메인>` → 서비스 `http://frontend:80`으로 정한 뒤, 터널 토큰을 서버 `.env`의 `CLOUDFLARE_TUNNEL_TOKEN=`에 **직접** 넣는다
+  (토큰은 채팅으로 받지 않는다). 이 방식이면 아래 1~3번(DNS A 레코드, 80/443 열기)은 건너뛰고 4번 시간대만 한다.
+- **caddy**: 서버가 80/443을 직접 받는다. 아래 1~4번을 모두 한다.
 
 1. 사람에게 쓸 도메인을 묻는다 (예: `dativus.example.com`). 도메인의 **A 레코드가 이 서버 공인 IP**를 가리켜야 한다.
    ```bash
@@ -202,7 +209,7 @@ print("ok")
 PY
 unset JWT
 sed -i '/^BRAIN_SERVICE_TOKEN=/d' .env && cat /tmp/brain_token.env >> .env && rm /tmp/brain_token.env
-printf 'DOMAIN=<도메인>\nBRAIN_NETWORK=data-brain_default\n' >> .env     # <도메인>을 실제 값으로
+printf 'DOMAIN=<도메인>\nBRAIN_NETWORK=data-brain_default\nCLOUDFLARE_TUNNEL_TOKEN=\n' >> .env     # <도메인>을 실제 값으로. 토큰은 사람이 직접
 grep -c '^GROQ_API_KEY=$' .env     # 1이면 아직 비어 있음
 ```
 
@@ -229,8 +236,8 @@ scp downloads\Dati-setup.exe <서버사용자>@<서버주소>:~/dativus-deploy/D
 
 ```bash
 cd ~/dativus-deploy/Dativus
-docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml config -q && echo 설정OK
-docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml --profile <공개> config -q && echo 설정OK
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml --profile <공개> up -d --build
 ```
 첫 빌드는 10~20분 걸린다. fastapi는 처음 켤 때 bge-m3(약 2GB)를 받으므로 몇 분 더 걸린다.
 
@@ -247,7 +254,8 @@ curl -sI https://<도메인>/download/Dati-setup.exe | head -1              # 20
 docker compose -p dativus exec fastapi python -c "import socket; socket.create_connection(('kafka',9092),3); print('kafka OK')"
 docker compose -p dativus exec fastapi python -c "import urllib.request as u; print(u.urlopen('http://host.docker.internal:11434/api/tags',timeout=5).status)"   # 200
 ```
-- `https://<도메인>/`가 실패하면 `docker compose -p dativus logs caddy`를 본다. 보통 DNS가 아직 안 바뀌었거나 80번이 막힌 경우다.
+- `https://<도메인>/`가 실패하면 caddy는 `docker compose -p dativus logs caddy`(보통 DNS가 아직 안 바뀌었거나 80번이 막힘),
+  tunnel은 `docker compose -p dativus logs cloudflared`(토큰, Public Hostname의 서비스 주소 `http://frontend:80`)를 본다.
 - Spring 시작 로그의 `channel_mode` ddl 경고는 원래 있던 것이라 무시해도 된다.
 
 ## 11. 밤 작업 (cron)
@@ -298,7 +306,7 @@ Dati를 몇 분 쓰고 대화를 몇 번 하면 둘 다 0보다 커져야 한다
 
 ```bash
 cd ~/dativus-deploy/Dativus && git pull
-docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
+docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml --profile <공개> up -d --build
 cd ~/dativus-deploy/Brain_Data && git pull
 docker compose -f docker-compose.yml -f ../Dativus/deploy/brain-data.server.yml --profile core up -d   # 16~31GB면 local.yml도 겹친다
 ```
