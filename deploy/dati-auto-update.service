@@ -1,0 +1,10 @@
+[Unit]
+Description=Dativus/Brain_Data 자동 반영 (main 새 커밋 → 다시 띄우기)
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+# User와 경로는 설치할 때 sed로 바꾼다 (docs/deploy-server.md 15장)
+User=__USER__
+ExecStart=__DIR__/deploy/auto-update.sh
+TimeoutStartSec=45min
