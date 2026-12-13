@@ -1,9 +1,10 @@
 // 깃펜 창: Dati 옆을 따라다니다가, "찾아줘" 요청이 오면 화면의 그 위치로 날아가 동그라미를 그린다.
-// 클릭을 막지 않도록 창 전체가 마우스 통과(click-through)다.
+// 따라다닐 때는 누를 수 있다(누르면 Dati 입력 칸이 열림). 날아가거나 표시하는 동안은 마우스 통과(click-through).
+// Dati가 답을 기다리는 동안('pen-busy')은 글씨 쓰는 동작으로 로딩을 가린다.
 // 움직이는 동안에만 requestAnimationFrame을 돌리고, 도착하면 멈춘다.
 
 import { useEffect, useRef, useState } from 'react'
-import { getWindowPos, setWindowPos, listenAll, setClickThrough } from './platform.js'
+import { getWindowPos, setWindowPos, listenAll, emitAll, setClickThrough } from './platform.js'
 import { spritePath } from './character/sprites.js'
 import './Pen.css'
 
@@ -14,6 +15,7 @@ export default function Pen() {
   const [tone, setTone] = useState('default')
   const [mode, setMode] = useState('follow')   // follow | fly | mark
   const [label, setLabel] = useState('')
+  const [writing, setWriting] = useState(false)
   const pos = useRef({ x: 0, y: 0 })
   const home = useRef(null)
   const raf = useRef(0)
@@ -39,16 +41,18 @@ export default function Pen() {
 
   useEffect(() => {
     document.documentElement.classList.add('pen-window')
-    setClickThrough(true)
+    setClickThrough(false)
     getWindowPos().then((p) => { pos.current = p })
     const offs = []
     listenAll('pen-tone', setTone).then((u) => offs.push(u))
+    listenAll('pen-busy', (on) => setWriting(!!on)).then((u) => offs.push(u))
     listenAll('dati-home', (p) => {
       home.current = p
       if (!busy.current) moveTo(p.x, p.y, { ms: 260 })
     }).then((u) => offs.push(u))
     listenAll('pen-goto', async ({ x, y, label: text }) => {
       busy.current = true
+      setClickThrough(true)
       setLabel(text || '')
       setMode('fly')
       const dist = Math.hypot(x - SIZE / 2 - pos.current.x, y - SIZE / 2 - pos.current.y)
@@ -58,19 +62,21 @@ export default function Pen() {
       setMode('follow')
       busy.current = false
       if (home.current) await moveTo(home.current.x, home.current.y, { ms: 700, arc: 60 })
+      if (!busy.current) setClickThrough(false)
     }).then((u) => offs.push(u))
     return () => { offs.forEach((u) => u()); cancelAnimationFrame(raf.current) }
   }, [])
 
   return (
-    <div className={`pen-stage mode-${mode} tone-${tone}`}>
+    <div className={`pen-stage mode-${mode} tone-${tone} ${writing && mode === 'follow' ? 'writing' : ''}`}>
       {mode === 'mark' && (
         <svg className="mark" viewBox="0 0 120 120">
           <circle cx="60" cy="60" r="44" />
           <path d="M42 61 L55 74 L80 46" />
         </svg>
       )}
-      <img className="quill" src={spritePath(tone, 'pet')} alt="" draggable={false} />
+      <img className="quill" src={spritePath(tone, 'pet')} alt="" draggable={false}
+        title="눌러서 Dati에게 말 걸기" onClick={() => emitAll('pen-click')} />
       {mode === 'mark' && label && <div className="pen-label">{label}</div>}
     </div>
   )

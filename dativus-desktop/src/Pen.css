@@ -1,6 +1,18 @@
 html.pen-window, html.pen-window body, html.pen-window #root { margin: 0; width: 120px; height: 120px; background: transparent; overflow: hidden; }
 
 .pen-stage { position: relative; width: 120px; height: 120px; pointer-events: none; }
+/* 깃펜 그림만 누를 수 있다 */
+.mode-follow .quill { pointer-events: auto; cursor: pointer; }
+.mode-follow .quill:hover { filter: drop-shadow(0 0 6px #ffd54f) !important; }
+
+/* 기다리는 동안: 종이에 글씨 쓰듯 빠르게 끄적임 */
+.writing .quill { animation: scribble .5s ease-in-out infinite; }
+@keyframes scribble {
+  0%, 100% { transform: translate(0, 0) rotate(-20deg); }
+  25% { transform: translate(-6px, 3px) rotate(-26deg); }
+  50% { transform: translate(4px, 1px) rotate(-14deg); }
+  75% { transform: translate(-3px, 4px) rotate(-24deg); }
+}
 
 /* 펜 촉(이미지 왼쪽 아래)이 창 가운데쯤 오도록 */
 .quill {
