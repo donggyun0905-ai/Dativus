@@ -1,12 +1,7 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-let isRefreshing = false;
-let refreshSubscribers = [];
-
-function onRefreshed(newToken) {
-  refreshSubscribers.forEach(cb => cb(newToken));
-  refreshSubscribers = [];
-}
+// 갱신은 한 번에 하나만 (여러 요청이 동시에 만료를 만나도 refresh는 한 번)
+let refreshing = null;
 
 async function tryRefreshToken() {
   const refreshToken = localStorage.getItem('refresh_token');
@@ -31,44 +26,70 @@ async function tryRefreshToken() {
   return data.access_token;
 }
 
-async function fetchWithAuth(url, options = {}) {
+function refreshOnce() {
+  if (!refreshing) {
+    refreshing = tryRefreshToken().finally(() => { refreshing = null; });
+  }
+  return refreshing;
+}
+
+// JWT 안의 만료 시각(초). 읽을 수 없으면 null
+export function tokenExpiry(token) {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const exp = JSON.parse(atob(part.padEnd(part.length + (4 - part.length % 4) % 4, '='))).exp;
+    return typeof exp === 'number' ? exp : null;
+  } catch {
+    return null;
+  }
+}
+
+// 곧 만료될(60초 이내) 토큰이면 먼저 갱신해서 돌려준다.
+// 웹을 몇 시간 그냥 두었다가 채팅을 보내도 바로 동작하게 (2026-12-13)
+export async function getValidToken() {
   const token = localStorage.getItem('token');
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
-  };
+  if (!token) return null;
+  const exp = tokenExpiry(token);
+  if (exp !== null && exp - Date.now() / 1000 > 60) return token;
+  if (!localStorage.getItem('refresh_token')) return token;
+  try {
+    return await refreshOnce();
+  } catch {
+    return token;
+  }
+}
 
-  let response = await fetch(url, { ...options, headers });
-
-  if (response.status === 401) {
-    if (!isRefreshing) {
-      isRefreshing = true;
-      try {
-        const newToken = await tryRefreshToken();
-        isRefreshing = false;
-        onRefreshed(newToken);
-        // 원래 요청 재시도
-        response = await fetch(url, {
-          ...options,
-          headers: { ...headers, Authorization: `Bearer ${newToken}` },
-        });
-      } catch {
-        isRefreshing = false;
-        return response;
-      }
-    } else {
-      // 이미 갱신 중이면 대기 후 재시도
-      await new Promise(resolve => refreshSubscribers.push(resolve));
-      const newToken = localStorage.getItem('token');
-      response = await fetch(url, {
-        ...options,
-        headers: { ...headers, Authorization: `Bearer ${newToken}` },
-      });
+// 토큰을 붙여 보내고, 401이면 한 번 갱신 후 다시 보낸다. FastAPI(AI 서버)용 fetch에도 쓴다
+export async function authFetch(url, options = {}) {
+  const token = await getValidToken();
+  const withToken = (t) => ({
+    ...options,
+    headers: { ...(options.headers || {}), ...(t ? { Authorization: `Bearer ${t}` } : {}) },
+  });
+  let response = await fetch(url, withToken(token));
+  if (response.status === 401 && localStorage.getItem('refresh_token')) {
+    try {
+      const newToken = await refreshOnce();
+      response = await fetch(url, withToken(newToken));
+    } catch {
+      // 갱신 실패 → tryRefreshToken이 로그인 화면으로 보낸다
     }
   }
-
   return response;
+}
+
+// 탭으로 돌아올 때 미리 갱신해 둔다 (몇 시간 뒤 돌아와도 첫 요청이 바로 되게)
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') getValidToken();
+  });
+}
+
+function fetchWithAuth(url, options = {}) {
+  return authFetch(url, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+  });
 }
 
 export const apiClient = {
