@@ -14,7 +14,7 @@ external_llm = ChatGroq(
 # 🏠 2. 보조 엔진 (로컬 LLM - 무비용/검수 및 비상용)
 # O/X 검수(Critic)와 Groq 한도 초과 시 비상용으로 사용됩니다.
 local_llm = ChatOllama(
-    model="qwen2.5:14b",
+    model=os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b"),  # 서버 사양에 맞춰 .env로 바꾼다 (예: qwen2.5:7b)
     temperature=0.1,
     base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
 )

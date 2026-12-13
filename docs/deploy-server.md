@@ -1,5 +1,8 @@
 # Dativus + Brain_Data 서버 배포 안내서
 
+**대상 서버 (사용자 결정 2026-12-13): Oracle Cloud 무료 ARM (Ampere A1, 4 OCPU, 24GB, GPU 없음, Ubuntu).**
+홈랩 서버는 메모리(남은 7GB)와 포트가 모자라서 쓰지 않는다. 다른 서버에 올릴 때도 이 문서를 쓰되 2장의 판단을 따른다.
+
 이 문서는 서버에서 작업하는 사람이나 Claude Code 세션이 **처음부터 끝까지 그대로 따라 할 수 있게** 쓴 것이다.
 위에서부터 순서대로 하고, 각 단계의 "확인"이 통과한 뒤에 다음으로 넘어간다.
 
@@ -47,9 +50,11 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
 
 판단:
 - **메모리**: Brain_Data core 약 9GB + Dativus 약 5~6GB(neo4j, postgres, spring, fastapi+bge-m3). 32GB 이상이면 그대로,
-  16~31GB면 Brain_Data를 `docker-compose.local.yml`(가벼운 설정)과 함께 띄운다 (4장).
-- **GPU**: qwen2.5:14b는 VRAM 약 9.5GB. GPU가 없으면 CPU로 돌아가지만 "찾아줘", 대화 가져오기의 사실 추출이 수십 초씩 느려진다.
-  이때는 사람에게 알리고 진행 여부를 묻는다.
+  16~31GB면 Brain_Data를 `docker-compose.local.yml`(가벼운 설정, 약 7.5GB)과 함께 띄운다 (6장).
+  오라클 24GB 예상: Brain_Data 가벼운 설정 약 7.5GB + Dativus 약 6GB + qwen2.5:7b 약 5GB = 약 19GB.
+- **GPU / 로컬 LLM**: GPU(VRAM 10GB 이상)가 있으면 `qwen2.5:14b`, 없으면 **`qwen2.5:7b`** (오라클 ARM은 이쪽).
+  `.env`의 `LOCAL_LLM_MODEL`로 정한다 (8장). CPU 7b는 "찾아줘" 한 번에 수 초~십수 초 걸린다 (추측, 7장에서 잰다).
+- **CPU 종류**: `uname -m`이 `aarch64`(ARM)이면 6장에서 Flink 이미지 빌드가 되는지 특히 확인한다 (PyFlink ARM 설치 파일 여부는 아직 확인 안 함).
 - 위 포트 중 이미 쓰이는 게 있으면 멈추고 사람에게 알린다 (특히 80/443).
 - 결과를 사람에게 한 번 짧게 보고한다: OS, 메모리, GPU, 디스크, 겹치는 포트.
 
@@ -61,8 +66,18 @@ ss -ltnp | grep -E ':(80|443|8000|8080|8081|8123|3000|9090|29092|7474|7687|11434
    getent hosts <도메인>                       # 같은 IP가 나와야 한다
    ```
    다르면 사람에게 DNS 설정을 부탁하고 기다린다 (Caddy가 인증서를 못 받는다).
-2. 클라우드 보안 그룹(AWS/Oracle 등)을 쓰면 80, 443 인바운드를 사람에게 열어 달라고 한다.
-3. ufw (Ollama 같은 Docker 밖 서비스용):
+2. 클라우드 쪽 방화벽:
+   - **오라클**: 콘솔 → 네트워킹 → VCN → 보안 목록(Security List)에 TCP 80, 443 수신(0.0.0.0/0) 규칙을 **사람에게** 추가해 달라고 한다.
+   - 오라클 Ubuntu 이미지는 서버 안 iptables도 22번 말고 다 막아 둔다. 아래로 연다:
+     ```bash
+     sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 80 -j ACCEPT
+     sudo iptables -I INPUT 6 -p tcp -m state --state NEW --dport 443 -j ACCEPT
+     sudo iptables -I INPUT 6 -s 172.16.0.0/12 -p tcp --dport 11434 -j ACCEPT   # 컨테이너 → Ollama
+     sudo netfilter-persistent save
+     ```
+     이때는 아래 ufw 단계는 건너뛴다 (오라클 이미지는 ufw 대신 iptables를 쓴다. 둘을 섞지 않는다).
+   - AWS 등 다른 클라우드도 보안 그룹에서 80, 443을 연다.
+3. ufw (오라클이 아닌 서버에서, Ollama 같은 Docker 밖 서비스용):
    ```bash
    sudo ufw allow OpenSSH
    sudo ufw allow 80/tcp
@@ -107,11 +122,14 @@ cat /tmp/brain_token.env >> .env
 chmod 600 .env
 ```
 
+Flink 이미지가 ARM에서 빌드되지 않으면 멈추고 사람에게 알린다. 이때 Flink 없이도 창 기록(activity)과 밤 하루 요약은 동작한다
+(ClickHouse Kafka 엔진만 쓴다, ADR-0025). 대화 기억 경로(memory_job)만 빠진다.
+
 메모리 32GB 이상:
 ```bash
 docker compose -f docker-compose.yml -f ../Dativus/deploy/brain-data.server.yml --profile core up -d
 ```
-메모리 16~31GB (가벼운 설정을 같이 겹친다):
+메모리 16~31GB, **오라클 24GB** (가벼운 설정을 같이 겹친다):
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local.yml -f ../Dativus/deploy/brain-data.server.yml \
   --profile core up -d
@@ -137,16 +155,17 @@ curl -s http://localhost:8081/jobs/overview | grep -o '"name":"[^"]*","state":"[
 ```
 `RUNNING` 작업이 하나 보여야 한다. 쇼핑 로그용 `main_job`/`vital_job`은 서비스에 필요 없으니 띄우지 않는다.
 
-## 7. Ollama + qwen2.5:14b
+## 7. Ollama + 로컬 qwen (GPU 없으면 7b)
 
 ```bash
 curl -fsSL https://ollama.com/install.sh | sh
 sudo mkdir -p /etc/systemd/system/ollama.service.d
-printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\nEnvironment="OLLAMA_KEEP_ALIVE=5m"\n' \
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\nEnvironment="OLLAMA_KEEP_ALIVE=5m"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\n' \
   | sudo tee /etc/systemd/system/ollama.service.d/override.conf
 sudo systemctl daemon-reload && sudo systemctl restart ollama
-ollama pull qwen2.5:14b          # 약 9GB
-ollama run qwen2.5:14b "한 단어로 대답해: 하늘 색은?"   # 답이 나오면 통과
+MODEL=qwen2.5:7b                 # GPU(VRAM 10GB 이상)가 있으면 qwen2.5:14b
+ollama pull $MODEL               # 7b 약 4.7GB / 14b 약 9GB
+time ollama run $MODEL "한 단어로 대답해: 하늘 색은?"   # 답이 나오면 통과. 걸린 시간을 사람에게 알린다
 ```
 - 0.0.0.0으로 듣지만 3장의 ufw 규칙 때문에 밖에서는 못 들어온다. `curl -m 5 http://<공인IP>:11434` 가 **밖에서** 실패해야 한다.
 - 이미 Ollama가 설치돼 다른 용도로 쓰이고 있으면 설정을 바꾸기 전에 사람에게 묻는다.
@@ -173,6 +192,7 @@ vals = {
   "BRAIN_KAFKA_BOOTSTRAP": "kafka:9092",
   "BRAIN_EPISODE_TOPIC": "dativus.episodes",
   "MEMORY_CONSOLIDATION": "sleep",
+  "LOCAL_LLM_MODEL": "qwen2.5:7b",   # 7장에서 받은 모델과 같게 (GPU 서버면 qwen2.5:14b)
 }
 for k, v in vals.items():
     s, n = re.subn(rf"^{k}=.*$", f"{k}={v}", s, flags=re.M)
@@ -293,7 +313,8 @@ Brain_Data를 다시 띄운 뒤에는 6장의 Flink `memory_job live` 제출을 
 | 로그인은 되는데 AI 답이 401 | `.env`의 `JWT_SECRET`과 `JWT_SECRET_KEY`가 같은지 (값을 출력하지 말고 비교만) |
 | Dati "허용되지 않은 서버" | 설치 파일을 `-AllowedHosts <도메인>`으로 다시 빌드 |
 | 밤 작업 401 | 두 `.env`의 `BRAIN_SERVICE_TOKEN`이 같은지, fastapi를 `.env` 바꾼 뒤 다시 만들었는지 |
-| "찾아줘"가 아주 느림 | GPU 없이 qwen이 CPU로 도는 중. `nvidia-smi`, `ollama ps` |
+| "찾아줘"가 아주 느림 | GPU 없이 qwen이 CPU로 도는 중. `ollama ps`, 더 작은 모델(`qwen2.5:3b`)로 `LOCAL_LLM_MODEL` 바꾸고 fastapi 다시 만들기 |
+| Flink 이미지 빌드 실패 (ARM) | PyFlink ARM 설치 파일 문제일 수 있음. 사람에게 알리고, 그동안 Flink 없이 kafka·clickhouse만 띄워도 창 기록·하루 요약은 된다 |
 | 메모리 부족으로 컨테이너가 죽음 | `docker stats`. Brain_Data를 local.yml과 함께 다시 띄우기 |
 
 막히면 같은 명령을 계속 다시 돌리지 말고, 무엇을 했고 어떤 출력이 나왔는지(비밀값 빼고) 사람에게 보고한다.
