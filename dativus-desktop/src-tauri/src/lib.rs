@@ -1,3 +1,4 @@
+mod diag;
 mod helper;
 mod locate;
 mod winctl;
@@ -142,6 +143,7 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
             if let Ok(dir) = app.path().app_local_data_dir() {
+                diag::init(&dir);
                 session::init(&dir);
             }
             // 개발 중에는 설치 과정이 없으니 실행할 때 dativus:// 를 이 실행 파일에 연결한다
@@ -155,12 +157,46 @@ pub fn run() {
             app.deep_link().on_open_url(move |ev| handle_links(&handle, ev.urls().into_iter().map(|u| u.to_string()).collect()));
             Ok(())
         })
-        // 캐릭터 창(main)이 닫히면 프로그램 전체를 끈다. 안 그러면 보이지 않는 깃펜 창만 남아 계속 돌고,
-        // 다시 켜도 '이미 켜져 있음'으로 처리돼 아무것도 안 뜬다 (2026-12-13 PC에서 확인)
+        // 캐릭터 창(main)을 사용자가 닫으면(Alt+F4, 메뉴 '종료') 프로그램 전체를 끈다.
+        // 안 그러면 보이지 않는 깃펜 창만 남아 '이미 켜져 있음'이 된다 (2026-12-13).
+        // 사용자가 닫지 않았는데 창이 없어지면(WebView 오류, 전체 화면 게임 등) 끄지 않고 다시 띄운다.
+        // 0.2.1에서 게임 중 Dati가 혼자 꺼진 일 (2026-12-13). 이유는 dati.log에 남는다.
         .on_window_event(|window, event| {
+            use std::sync::atomic::Ordering;
             use tauri::Manager;
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    diag::log("사용자가 캐릭터 창 닫기 요청");
+                    diag::USER_CLOSE.store(true, Ordering::SeqCst);
+                }
+                tauri::WindowEvent::Destroyed => {
+                    let app = window.app_handle().clone();
+                    if diag::USER_CLOSE.load(Ordering::SeqCst) {
+                        diag::log("캐릭터 창 닫힘 → 종료");
+                        app.exit(0);
+                    } else if diag::may_recreate(diag::now_secs()) {
+                        diag::log("캐릭터 창이 저절로 없어짐 → 다시 띄움");
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(500));
+                            let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned();
+                            let ok = conf
+                                .and_then(|c| tauri::WebviewWindowBuilder::from_config(&app, &c).ok())
+                                .map(|b| b.build().is_ok())
+                                .unwrap_or(false);
+                            if !ok {
+                                diag::log("다시 띄우기 실패 → 종료");
+                                app.exit(1);
+                            }
+                        });
+                    } else {
+                        diag::log("10분 안에 세 번 넘게 없어짐 → 종료");
+                        app.exit(1);
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -181,6 +217,11 @@ pub fn run() {
             updater::check_update,
             updater::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dati");
+        .build(tauri::generate_context!())
+        .expect("error while running Dati")
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { code, .. } => diag::log(&format!("종료 요청 (code {code:?})")),
+            tauri::RunEvent::Exit => diag::log("종료"),
+            _ => {}
+        });
 }
