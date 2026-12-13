@@ -118,3 +118,67 @@ def publish_episode(workspace_id: str, episode: dict | None, *, user_id: str = "
     except Exception as e:
         print(f"🧠 [BrainBus] 발행 실패 (응답에는 영향 없음): {e}")
         return False
+
+
+# ── 창 찾기 2: 맨 앞 창·탭 사용 구간 ─────────────────────────────
+# Dati가 "어느 창·탭을 몇 시부터 몇 시까지" 본 구간을 Brain_Data로 보낸다.
+# 본문 스키마 (v=1):
+#   {v, workspace_id, user_id, app, title, host, category, profile, browser, start_ms, end_ms}
+# event_ms = end_ms (구간이 끝난 시각), event_id = 같은 구간이면 같은 값 (중복 제거용)
+ACTIVITY_SCHEMA_VERSION = 1
+DEFAULT_ACTIVITY_TOPIC = "dativus.activity"
+ACTIVITY_CATEGORIES = {"work", "ai_chat", "video", "game", "other"}
+
+
+def activity_topic() -> str:
+    return os.getenv("BRAIN_ACTIVITY_TOPIC", DEFAULT_ACTIVITY_TOPIC).strip() or DEFAULT_ACTIVITY_TOPIC
+
+
+def clean_segment(seg: dict) -> dict | None:
+    """앱에서 온 구간을 다듬는다. 이상하면 None. 페이지 주소 전체나 본문은 받지 않는다."""
+    try:
+        start, end = int(seg.get("start_ms")), int(seg.get("end_ms"))
+    except (TypeError, ValueError):
+        return None
+    if start <= 0 or end < start or end - start > 24 * 3600 * 1000:
+        return None
+    cat = str(seg.get("category") or "other")
+    return {
+        "app": str(seg.get("app") or "")[:80],
+        "title": str(seg.get("title") or "")[:300],
+        "host": str(seg.get("host") or "")[:120],
+        "category": cat if cat in ACTIVITY_CATEGORIES else "other",
+        "profile": str(seg.get("profile") or "")[:60],
+        "browser": str(seg.get("browser") or "")[:30],
+        "start_ms": start,
+        "end_ms": end,
+    }
+
+
+def build_activity_message(workspace_id: str, seg: dict, *, user_id: str = "",
+                           ingest_ms: int | None = None) -> tuple[bytes, bytes]:
+    ingest_ms = int(time.time() * 1000) if ingest_ms is None else int(ingest_ms)
+    # 같은 구간을 다시 보내도(재시도) 같은 event_id → Brain_Data가 중복을 거른다
+    event_id = uuid.uuid5(uuid.NAMESPACE_URL,
+                          f"{workspace_id}|{seg['app']}|{seg['title']}|{seg['start_ms']}").hex
+    payload = {"v": ACTIVITY_SCHEMA_VERSION, "workspace_id": workspace_id, "user_id": user_id, **seg}
+    return workspace_id.encode("utf-8"), encode(workspace_id, event_id, seg["end_ms"], ingest_ms, payload)
+
+
+def publish_activity(workspace_id: str, segments: list[dict], *, user_id: str = "") -> int:
+    """구간 여러 개를 발행한다. 보낸 개수. 꺼져 있으면 0."""
+    if not workspace_id or not segments or not is_enabled():
+        return 0
+    producer = _get_producer()
+    if producer is None:
+        return 0
+    sent = 0
+    for seg in segments:
+        try:
+            key, value = build_activity_message(workspace_id, seg, user_id=user_id)
+            producer.produce(activity_topic(), key=key, value=value)
+            sent += 1
+        except Exception as e:
+            print(f"🧠 [BrainBus] 활동 발행 실패: {e}")
+    producer.poll(0)
+    return sent

@@ -935,3 +935,23 @@ async def answer_feedback(body: FeedbackRequest, token_payload: dict = Depends(v
     _feedback.STATS.add(body.agent, body.signal)
     print(f"👍 [Feedback] {body.agent} ← {body.signal} ({body.source})")
     return {"status": "ok", "rate": round(_feedback.STATS.rate(body.agent), 3)}
+
+
+# ── 창 찾기 2: Dati가 본 창·탭 구간 → Brain_Data ────────────────────────
+from database import brain_bus as _brain_bus
+
+
+class ActivitySegments(BaseModel):
+    segments: list[dict]
+
+
+@app.post("/api/v1/activity/segments")
+async def activity_segments(body: ActivitySegments, token_payload: dict = Depends(verify_token)):
+    """끝난 창·탭 사용 구간(제목·사이트 이름·시각)을 Brain_Data(Kafka dativus.activity)로 보낸다.
+    Brain이 꺼져 있으면 받기만 하고 버린다 (Dati는 PC에 7일 기록을 따로 갖고 있다)."""
+    ws = token_payload.get("workspace_id")
+    if not ws:
+        raise HTTPException(status_code=400, detail="토큰에 workspace_id가 없습니다.")
+    segs = [s for s in (_brain_bus.clean_segment(x) for x in body.segments[:500]) if s]
+    sent = _brain_bus.publish_activity(ws, segs, user_id=token_payload.get("user_id") or "")
+    return {"status": "ok", "received": len(segs), "published": sent}

@@ -1,6 +1,5 @@
-// P3: 지금 맨 앞 창의 앱 이름/제목만 보고 무슨 활동인지 분류한다.
-// 스크린샷은 찍지 않고, 창 제목은 분류에만 쓰고 저장하지 않는다.
-// 저장하는 것은 "카테고리별 오늘 몇 초" 뿐이다.
+// P3: 지금 맨 앞 창의 앱 이름/제목만 보고 무슨 활동인지 분류한다. 스크린샷은 찍지 않는다.
+// 여기서 저장하는 것은 "카테고리별 오늘 몇 초" 뿐이다. (창·탭 제목 기록은 timeline.js, PC에 7일)
 
 export const CATEGORIES = ['work', 'ai_chat', 'video', 'game', 'other']
 export const LABELS = { work: '작업', ai_chat: 'AI 대화', video: '영상', game: '게임', other: '기타' }
@@ -14,7 +13,7 @@ const VIDEO_SITES = ['youtube', '유튜브', 'netflix', '넷플릭스', 'twitch'
 const GAME_SITES = ['poki', 'roblox', '게임']
 
 // 실행 파일 이름 (소문자, 확장자 없이)
-const BROWSERS = ['chrome', 'msedge', 'firefox', 'whale', 'brave', 'opera', 'arc', 'vivaldi']
+export const BROWSERS = ['chrome', 'msedge', 'firefox', 'whale', 'brave', 'opera', 'arc', 'vivaldi']
 const WORK_APPS = ['code', 'cursor', 'idea64', 'idea', 'pycharm64', 'pycharm', 'webstorm64', 'devenv', 'windowsterminal', 'powershell', 'pwsh', 'cmd',
   'datagrip64', 'docker desktop', 'postman', 'notion', 'obsidian', 'excel', 'winword', 'powerpnt', 'hwp', 'figma', 'slack', 'github desktop', 'sublime_text', 'notepad++']
 const AI_APPS = ['chatgpt', 'claude', 'gemini']
