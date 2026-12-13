@@ -54,6 +54,7 @@ export default function App() {
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
+  const [login, setLogin] = useState(null)   // { loggedIn, username } — 메뉴를 열 때 읽는다
   const playing = useRef(null)                    // { id, audio }
   const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
 
@@ -393,7 +394,11 @@ export default function App() {
     paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
+    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => {
+      e.preventDefault()
+      setMenu((m) => !m)
+      if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
+    }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {chatOpen && (
         <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
@@ -418,6 +423,14 @@ export default function App() {
           <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
+          {isTauri && login?.loggedIn && (
+            <button onClick={async () => {
+              setMenu(false)
+              await call('logout').catch(() => {})
+              setLogin({ loggedIn: false })
+              showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
+            }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
+          )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
       )}

@@ -115,8 +115,8 @@ fn session_info() -> serde_json::Value {
 }
 
 #[tauri::command]
-fn logout() {
-    session::clear();
+async fn logout() {
+    session::logout().await;
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

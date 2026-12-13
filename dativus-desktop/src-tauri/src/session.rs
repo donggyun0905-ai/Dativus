@@ -67,8 +67,44 @@ fn clean_base(u: &str) -> Option<String> {
     (u.starts_with("http://") || u.starts_with("https://")).then(|| u.to_string())
 }
 
-/// dativus://login?code=..&api=..&ai=.. 읽기
+/// 로그인 링크가 가리켜도 되는 서버 호스트. 빌드할 때 DATI_ALLOWED_HOSTS="dativus.example.com,localhost"로 정한다.
+/// 링크 안의 주소를 그대로 믿으면 아무 웹페이지나 가짜 서버로 Dati를 붙여 화면 글자·탭 내용을 가져갈 수 있다.
+const DEFAULT_ALLOWED_HOSTS: &str = "localhost,127.0.0.1";
+
+fn allowed_hosts() -> Vec<String> {
+    option_env!("DATI_ALLOWED_HOSTS")
+        .unwrap_or(DEFAULT_ALLOWED_HOSTS)
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// http(s)://host[:port]/... 에서 host (소문자, 포트 뺌). 사용자 정보(@)가 있으면 거절.
+fn host_of(base: &str) -> Option<String> {
+    let rest = base.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains('@') || authority.is_empty() {
+        return None;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next()?.to_string()
+    } else {
+        authority.split(':').next()?.to_string()
+    };
+    Some(host.to_ascii_lowercase())
+}
+
+fn host_allowed(base: &str, allowed: &[String]) -> bool {
+    host_of(base).is_some_and(|h| allowed.iter().any(|a| *a == h))
+}
+
+/// dativus://login?code=..&api=..&ai=.. 읽기. 허용된 서버가 아니면 None.
 pub fn parse_link(url: &str) -> Option<LoginLink> {
+    parse_link_with(url, &allowed_hosts())
+}
+
+fn parse_link_with(url: &str, allowed: &[String]) -> Option<LoginLink> {
     let rest = url.strip_prefix("dativus://")?;
     let (route, query) = rest.split_once('?')?;
     if route.trim_end_matches('/') != "login" {
@@ -88,7 +124,11 @@ pub fn parse_link(url: &str) -> Option<LoginLink> {
         }
     }
     let code = code.filter(|c| !c.is_empty() && c.len() <= 200)?;
-    Some(LoginLink { code, api: api?, ai: ai? })
+    let (api, ai) = (api?, ai?);
+    if !host_allowed(&api, allowed) || !host_allowed(&ai, allowed) {
+        return None;
+    }
+    Some(LoginLink { code, api, ai })
 }
 
 fn urlencoding_decode(s: &str) -> String {
@@ -172,6 +212,14 @@ pub async fn login_with_link(link: LoginLink) -> Result<Session, String> {
     Ok(s)
 }
 
+/// Dati 로그아웃: 서버의 이 기기 refresh token을 지우고(실패해도 무시) PC의 로그인 정보도 지운다.
+pub async fn logout() {
+    if let Some(s) = load() {
+        let _ = post(&format!("{}/api/v1/auth/logout", s.api), serde_json::json!({ "refresh_token": s.refresh_token })).await;
+    }
+    clear();
+}
+
 /// 쓸 수 있는 access token (곧 만료되면 갱신). 로그인 안 돼 있으면 None.
 pub async fn access_token() -> Result<Option<(String, Session)>, String> {
     let Some(s) = load() else { return Ok(None) };
@@ -197,13 +245,38 @@ mod tests {
 
     #[test]
     fn parses_login_link() {
+        let any = hosts(&["localhost", "ai.example.com", "a", "b"]);
+        let parse_link = |u: &str| parse_link_with(u, &any);
         let l = parse_link("dativus://login?code=abc_DEF-123&api=http%3A%2F%2Flocalhost%3A8080%2F&ai=https%3A%2F%2Fai.example.com").unwrap();
         assert_eq!(l, LoginLink { code: "abc_DEF-123".into(), api: "http://localhost:8080".into(), ai: "https://ai.example.com".into() });
         assert!(parse_link("dativus://login/?code=x&api=http%3A%2F%2Fa&ai=http%3A%2F%2Fb").is_some());
     }
 
+    fn hosts(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_allowed_servers() {
+        let ok = hosts(&["dativus.example.com", "localhost"]);
+        let l = "dativus://login?code=c&api=https%3A%2F%2Fdativus.example.com&ai=https%3A%2F%2Fdativus.example.com%2Fai";
+        assert!(parse_link_with(l, &ok).is_some());
+        let evil = "dativus://login?code=c&api=https%3A%2F%2Fevil.com&ai=https%3A%2F%2Fdativus.example.com";
+        assert!(parse_link_with(evil, &ok).is_none(), "api가 다른 곳");
+        let evil_ai = "dativus://login?code=c&api=http%3A%2F%2Flocalhost&ai=https%3A%2F%2Fevil.com%2Fai";
+        assert!(parse_link_with(evil_ai, &ok).is_none(), "ai가 다른 곳");
+        let trick = "dativus://login?code=c&api=https%3A%2F%2Fdativus.example.com%40evil.com&ai=http%3A%2F%2Flocalhost";
+        assert!(parse_link_with(trick, &ok).is_none(), "user@host 속임수");
+        let sub = "dativus://login?code=c&api=https%3A%2F%2Fdativus.example.com.evil.com&ai=http%3A%2F%2Flocalhost";
+        assert!(parse_link_with(sub, &ok).is_none(), "비슷한 이름");
+        assert_eq!(host_of("http://LOCALHOST:8080/x"), Some("localhost".into()));
+        assert_eq!(host_of("http://[::1]:80"), Some("::1".into()));
+    }
+
     #[test]
     fn rejects_bad_links() {
+        let any = hosts(&["a", "b"]);
+        let parse_link = |u: &str| parse_link_with(u, &any);
         assert!(parse_link("dativus://other?code=x&api=http%3A%2F%2Fa&ai=http%3A%2F%2Fb").is_none());
         assert!(parse_link("dativus://login?api=http%3A%2F%2Fa&ai=http%3A%2F%2Fb").is_none(), "코드 없음");
         assert!(parse_link("dativus://login?code=x&api=file%3A%2F%2F%2Fc&ai=http%3A%2F%2Fb").is_none(), "http(s)만");

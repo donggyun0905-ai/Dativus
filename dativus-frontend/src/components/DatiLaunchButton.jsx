@@ -6,7 +6,8 @@ import { apiClient } from '../api/axiosInstance';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || window.location.origin;
 // 같은 주소로 서비스할 때는 nginx의 /ai/ 입구로 FastAPI에 닿는다 (nginx.conf)
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || `${window.location.origin}/ai`;
-const DOWNLOAD_URL = import.meta.env.VITE_DATI_DOWNLOAD_URL || '';
+// 기본은 같은 서버의 /download/ (nginx). 파일이 없으면 '준비 중'으로 보여 준다
+const DOWNLOAD_URL = import.meta.env.VITE_DATI_DOWNLOAD_URL || '/download/Dati-setup.exe';
 const INSTALL_AFTER_MS = 8000; // 브라우저의 "Dati 열기" 확인을 누를 시간까지 감안
 const POLL_MS = 1000;
 const GIVE_UP_MS = 120000; // 코드 수명과 같다
@@ -27,7 +28,15 @@ export default function DatiLaunchButton() {
   const [state, setState] = useState('idle'); // idle | opening | opened | error
   const [installOpen, setInstallOpen] = useState(false);
   const [error, setError] = useState('');
+  const [installer, setInstaller] = useState(null); // null(확인 전) | true | false
   const timer = useRef(null);
+
+  useEffect(() => {
+    if (!installOpen || installer !== null) return;
+    fetch(DOWNLOAD_URL, { method: 'HEAD' })
+      .then((r) => setInstaller(r.ok && !(r.headers.get('content-type') || '').includes('text/html')))
+      .catch(() => setInstaller(false));
+  }, [installOpen, installer]);
 
   const stop = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
   useEffect(() => stop, []);
@@ -97,16 +106,16 @@ export default function DatiLaunchButton() {
               설치하고 나서 'Dati 켜기'를 한 번 더 누르면 지금 계정으로 바로 로그인돼요.
               브라우저가 "Dati 열기"를 물어보고 있다면 허용을 눌러 주세요. 열리면 이 창은 저절로 닫혀요.
             </div>
-            {DOWNLOAD_URL ? (
+            {installer ? (
               <a
-                href={DOWNLOAD_URL} target="_blank" rel="noopener noreferrer"
+                href={DOWNLOAD_URL} download
                 style={{
                   textAlign: 'center', padding: '11px', borderRadius: '10px', background: '#5b5bd6',
                   color: '#fff', fontWeight: 700, fontSize: '14px', textDecoration: 'none',
                 }}
               >Dati 설치하기</a>
             ) : (
-              <div style={{ fontSize: '13px', color: '#999' }}>설치 파일을 준비하고 있어요.</div>
+              <div style={{ fontSize: '13px', color: '#999' }}>{installer === null ? '설치 파일 확인 중…' : '설치 파일을 준비하고 있어요.'}</div>
             )}
             <div style={{ display: 'flex', gap: '8px' }}>
               <button onClick={launch} style={{ flex: 1, padding: '9px', borderRadius: '8px', border: '1px solid #ddd', background: '#fff', cursor: 'pointer', fontSize: '12px' }}>

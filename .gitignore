@@ -35,3 +35,7 @@ test.html
 capstone_secret*
 server/테스트용지식.txt
 Dativus_Ai/added_rules.txt
+
+# ── Dati 설치 파일 (빌드 결과물, 웹 /download/ 로 서비스) ──
+downloads/*
+!downloads/README.md
