@@ -935,3 +935,127 @@ async def answer_feedback(body: FeedbackRequest, token_payload: dict = Depends(v
     _feedback.STATS.add(body.agent, body.signal)
     print(f"👍 [Feedback] {body.agent} ← {body.signal} ({body.source})")
     return {"status": "ok", "rate": round(_feedback.STATS.rate(body.agent), 3)}
+
+
+# ── P5: 다른 AI(ChatGPT·Claude)와 나눈 대화 가져오기 ─────────────────────
+# 내보내기 zip을 받아 ① 검색용 조각은 ChromaDB에, ② 턴은 Brain_Data로(켜져 있으면),
+# ③ 사용자에 대한 사실은 로컬 qwen으로 뽑아 SemanticFact에 넣는다. 외부 LLM(Groq)은 쓰지 않는다.
+import tempfile as _tempfile
+import threading as _threading
+from ai_core import ai_import as _ai_import
+from database import brain_bus as _brain_bus
+from database.memory import consolidation_mode as _consolidation_mode
+
+_IMPORT_JOBS: dict[str, dict] = {}
+_IMPORT_LOCK = _threading.Lock()
+IMPORT_MAX_UPLOAD = int(os.getenv("IMPORT_MAX_UPLOAD_MB", "1024")) * 1024 * 1024
+IMPORT_FACT_TURNS = int(os.getenv("IMPORT_FACT_TURNS", "200"))
+
+
+def _import_public(job: dict) -> dict:
+    return {k: v for k, v in job.items() if k not in ("workspace_id", "user_id")}
+
+
+def _run_import_job(job_id: str, path: str, filename: str):
+    job = _IMPORT_JOBS[job_id]
+    ws, uid = job["workspace_id"], job["user_id"]
+
+    def progress(phase, done, total):
+        job.update(phase=phase, done=done, total=total)
+
+    def store(ids, docs, metas):
+        embs = model.encode(docs, batch_size=16).tolist()
+        collection.upsert(ids=ids, embeddings=embs, documents=docs, metadatas=metas)
+
+    def publish(ep, agent):
+        # 옛날 시각을 그대로 쓰면 Brain_Data의 이벤트 시간 창에서 늦은 데이터로 버려지므로 지금 시각으로 보낸다
+        return _brain_bus.publish_episode(ws, {**ep, "ts": None}, user_id=uid, agent=agent)
+
+    def facts(eps):
+        if not eps:
+            return 0
+        return _consolidate_sleep(ws, eps, _local_llm).get("facts", 0)
+
+    try:
+        job.update(state="reading")
+        with open(path, "rb") as fh:
+            convs = _ai_import.load_export(filename, fh)
+        if not convs:
+            raise _ai_import.ImportFormatError("가져올 대화가 없어요.")
+        job.update(state="running", source=convs[0].source, conversations=len(convs))
+        sleep = _consolidation_mode() == "sleep"
+        st = _ai_import.run_import(
+            ws, convs,
+            store_chunks=store,
+            publish=publish if _brain_bus.is_enabled() else None,
+            # sleep 모드면 Brain_Data가 밤에 사실을 뽑는다. 아니면 여기서 바로
+            extract_facts=None if sleep else facts,
+            fact_limit=IMPORT_FACT_TURNS,
+            progress=progress,
+        )
+        job.update(state="done", stats=st.__dict__, facts_later=sleep)
+        print(f"📥 [Import] ws={ws[:8]}… {st.source} 대화 {st.conversations}개, 턴 {st.exchanges}, "
+              f"조각 {st.chunks}, Brain {st.published}, 사실 {st.facts}")
+    except _ai_import.ImportFormatError as e:
+        job.update(state="error", error=str(e))
+    except Exception as e:  # noqa: BLE001
+        print(f"📥 [Import] 실패: {e}")
+        job.update(state="error", error="가져오는 중 문제가 생겼어요.")
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+@app.post("/api/v1/memory/import")
+async def import_conversations(file: UploadFile = File(...), token_payload: dict = Depends(verify_token)):
+    """ChatGPT·Claude 내보내기 파일(zip 또는 conversations.json)을 받아 백그라운드에서 기억으로 넣는다."""
+    ws = token_payload.get("workspace_id")
+    if not ws:
+        raise HTTPException(status_code=400, detail="토큰에 workspace_id가 없습니다.")
+    with _IMPORT_LOCK:
+        if any(j["workspace_id"] == ws and j["state"] in ("queued", "reading", "running")
+               for j in _IMPORT_JOBS.values()):
+            raise HTTPException(status_code=409, detail="이미 가져오는 중이에요. 끝나면 다시 올려 주세요.")
+        job_id = uuid.uuid4().hex
+        _IMPORT_JOBS[job_id] = {
+            "job_id": job_id, "workspace_id": ws, "user_id": token_payload.get("user_id") or "",
+            "state": "queued", "phase": "", "done": 0, "total": 0, "file": (file.filename or "")[:120],
+            "started": time.time(),
+        }
+    fd, path = _tempfile.mkstemp(prefix="import-", suffix=".bin")
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > IMPORT_MAX_UPLOAD:
+                    raise HTTPException(status_code=413, detail="파일이 너무 커요.")
+                out.write(chunk)
+    except HTTPException:
+        os.remove(path)
+        _IMPORT_JOBS.pop(job_id, None)
+        raise
+    _threading.Thread(target=_run_import_job, args=(job_id, path, file.filename or ""), daemon=True).start()
+    return {"status": "queued", "job_id": job_id}
+
+
+@app.get("/api/v1/memory/import/{job_id}")
+async def import_status(job_id: str, token_payload: dict = Depends(verify_token)):
+    job = _IMPORT_JOBS.get(job_id)
+    if not job or job["workspace_id"] != token_payload.get("workspace_id"):
+        raise HTTPException(status_code=404, detail="없는 작업이에요.")
+    return _import_public(job)
+
+
+@app.delete("/api/v1/memory/import")
+async def forget_import(source: str, token_payload: dict = Depends(verify_token)):
+    """가져온 대화 조각을 지운다 (source: chatgpt | claude). 이미 뽑힌 사실은 남는다."""
+    ws = token_payload.get("workspace_id")
+    if source not in ("chatgpt", "claude") or not ws:
+        raise HTTPException(status_code=400, detail="source는 chatgpt 또는 claude")
+    await asyncio.to_thread(
+        collection.delete, where={"$and": [{"workspace_id": ws}, {"file_name": f"import:{source}"}]}
+    )
+    return {"status": "success"}

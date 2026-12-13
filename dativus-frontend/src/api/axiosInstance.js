@@ -31,10 +31,11 @@ async function tryRefreshToken() {
   return data.access_token;
 }
 
-async function fetchWithAuth(url, options = {}) {
+export async function fetchWithAuth(url, options = {}) {
   const token = localStorage.getItem('token');
   const headers = {
-    'Content-Type': 'application/json',
+    // 파일 업로드(FormData)는 브라우저가 경계값을 붙여 Content-Type을 정한다
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
