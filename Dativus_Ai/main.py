@@ -143,7 +143,7 @@ async def chat_with_ai(
             print(f"👍 [Feedback] 직전 답({body.prev_agent}) → {followup}")
 
     # 작업 대시보드 (Dati에서 물어볼 때): 그래프는 웹에서 보이므로 글로 요약만
-    if _work_dashboard.is_work_dashboard_query(body.query) and _work_dashboard.is_enabled():
+    if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
         dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
         if dash:
             text += " 그래프는 웹 Dativus 채팅에서 같은 말을 하면 볼 수 있어요."
@@ -314,7 +314,7 @@ async def chat_with_ai_stream(
             return
 
         # ── 작업 대시보드: Dati 창·탭 기록으로 바로 센다 (LLM 없이, 창 제목은 외부로 안 나감) ──
-        if _work_dashboard.is_work_dashboard_query(body.query) and _work_dashboard.is_enabled():
+        if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
             import json as _json
             yield "data: [LOG]📊 [작업 대시보드] Dati 작업 기록을 세는 중...\n\n"
             dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
