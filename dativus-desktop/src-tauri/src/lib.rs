@@ -2,6 +2,7 @@ mod helper;
 mod locate;
 mod winctl;
 mod tabsbridge;
+mod session;
 
 use serde::Serialize;
 use user_idle::UserIdle;
@@ -84,11 +85,64 @@ async fn browser_activate(client: u64, tab_id: i64, window_id: i64) -> Result<Op
     Ok(tauri::async_runtime::spawn_blocking(move || winctl::front_by_title(&title)).await.ok().flatten())
 }
 
+/// dativus://login?... 링크를 받았을 때: 코드를 토큰으로 바꾸고 화면에 알린다
+fn handle_links(app: &tauri::AppHandle, urls: Vec<String>) {
+    use tauri::{Emitter, Manager};
+    for u in urls {
+        let Some(link) = session::parse_link(&u) else { continue };
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let msg = match session::login_with_link(link).await {
+                Ok(s) => serde_json::json!({ "ok": true, "username": s.username }),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }),
+            };
+            let _ = app.emit("dati-login", msg);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
+    }
+}
+
+/// 지금 로그인 상태 (화면 표시용: 토큰은 넘기지 않는다)
+#[tauri::command]
+fn session_info() -> serde_json::Value {
+    match session::load() {
+        Some(s) => serde_json::json!({ "loggedIn": true, "username": s.username, "workspaceId": s.workspace_id }),
+        None => serde_json::json!({ "loggedIn": false }),
+    }
+}
+
+#[tauri::command]
+async fn logout() {
+    session::logout().await;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .setup(|_| {
+        // 이미 켜져 있을 때 링크를 누르면 새로 뜨지 않고 켜진 Dati가 받는다 (deep-link보다 먼저 등록)
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            handle_links(app, argv.into_iter().filter(|a| a.starts_with("dativus://")).collect());
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .setup(|app| {
+            use tauri::Manager;
+            use tauri_plugin_deep_link::DeepLinkExt;
             tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                session::init(&dir);
+            }
+            // 개발 중에는 설치 과정이 없으니 실행할 때 dativus:// 를 이 실행 파일에 연결한다
+            #[cfg(any(windows, target_os = "linux"))]
+            let _ = app.deep_link().register_all();
+            // 링크로 처음 켜진 경우
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                handle_links(app.handle(), urls.into_iter().map(|u| u.to_string()).collect());
+            }
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |ev| handle_links(&handle, ev.urls().into_iter().map(|u| u.to_string()).collect()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -102,7 +156,9 @@ pub fn run() {
             list_windows,
             activate_window,
             browser_tabs,
-            browser_activate
+            browser_activate,
+            session_info,
+            logout
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dati");

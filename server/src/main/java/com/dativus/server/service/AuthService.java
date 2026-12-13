@@ -27,6 +27,8 @@ public class AuthService {
     private final BCryptPasswordEncoder passwordEncoder;
 
     private static final long REFRESH_TOKEN_DAYS = 7;
+    private static final String DESKTOP = "desktop";
+    private final DesktopCodeStore desktopCodes;
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
@@ -46,9 +48,39 @@ public class AuthService {
         }
 
         String accessToken = jwtUtil.generateToken(user.getId().toString(), workspaceId);
-        String refreshToken = createRefreshToken(user.getId());
+        String refreshToken = createRefreshToken(user.getId(), null);
 
         return new LoginResponse(accessToken, refreshToken, "Bearer", user.getId().toString(), workspaceId, user.getUsername());
+    }
+
+    /** 이미 로그인한 웹 사용자가 Dati 앱으로 넘겨줄 일회용 코드 (2분, 한 번만) */
+    public String issueDesktopCode(String userId) {
+        return desktopCodes.issue(UUID.fromString(userId));
+    }
+
+    /** Dati 앱이 일회용 코드를 토큰으로 바꾼다. 웹 로그인은 그대로 둔다 (기기별 refresh token) */
+    public String desktopCodeStatus(String code, String userId) {
+        return desktopCodes.status(code, UUID.fromString(userId)).name().toLowerCase();
+    }
+
+    @Transactional
+    public LoginResponse exchangeDesktopCode(String code) {
+        UUID userId = desktopCodes.consume(code)
+                .orElseThrow(() -> new RuntimeException("코드가 없거나 만료되었습니다. 웹에서 'Dati 켜기'를 다시 눌러 주세요."));
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("사용자를 찾을 수 없습니다."));
+        String workspaceId = firstWorkspaceId(user);
+        String accessToken = jwtUtil.generateToken(user.getId().toString(), workspaceId);
+        String refreshToken = createRefreshToken(user.getId(), DESKTOP);
+        return new LoginResponse(accessToken, refreshToken, "Bearer", user.getId().toString(), workspaceId, user.getUsername());
+    }
+
+    private String firstWorkspaceId(User user) {
+        if (user.getWorkspaceMembers() == null || user.getWorkspaceMembers().isEmpty()) return null;
+        return user.getWorkspaceMembers().stream()
+                .min(java.util.Comparator.comparing(com.dativus.server.entity.WorkspaceMember::getJoinedAt))
+                .map(member -> member.getWorkspace().getId().toString())
+                .orElse(null);
     }
 
     @Transactional
@@ -72,9 +104,9 @@ public class AuthService {
                     .orElse(null);
         }
 
-        // 기존 refresh token 교체 (rotation)
+        // 기존 refresh token 교체 (rotation). 같은 기기 것만 바꾼다
         refreshTokenRepository.delete(stored);
-        String newRefreshToken = createRefreshToken(user.getId());
+        String newRefreshToken = createRefreshToken(user.getId(), stored.getDevice());
         String newAccessToken = jwtUtil.generateToken(user.getId().toString(), workspaceId);
 
         return new LoginResponse(newAccessToken, newRefreshToken, "Bearer", user.getId().toString(), workspaceId, user.getUsername());
@@ -86,11 +118,13 @@ public class AuthService {
                 .ifPresent(refreshTokenRepository::delete);
     }
 
-    private String createRefreshToken(UUID userId) {
-        // 기존 refresh token 삭제 (디바이스당 1개 유지)
-        refreshTokenRepository.deleteByUserId(userId);
+    private String createRefreshToken(UUID userId, String device) {
+        // 기존 refresh token 삭제 (기기당 1개 유지: 웹과 Dati 앱은 서로 로그아웃시키지 않는다)
+        if (device == null) refreshTokenRepository.deleteByUserIdAndDeviceIsNull(userId);
+        else refreshTokenRepository.deleteByUserIdAndDevice(userId, device);
 
         RefreshToken refreshToken = RefreshToken.builder()
+                .device(device)
                 .token(UUID.randomUUID().toString())
                 .userId(userId)
                 .createdAt(LocalDateTime.now())

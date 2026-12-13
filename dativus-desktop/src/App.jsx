@@ -7,7 +7,7 @@ import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import {
   isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds,
-  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, physicalToLogical,
+  onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical,
 } from './platform.js'
 import './App.css'
 
@@ -54,6 +54,7 @@ export default function App() {
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
+  const [login, setLogin] = useState(null)   // { loggedIn, username } — 메뉴를 열 때 읽는다
   const playing = useRef(null)                    // { id, audio }
   const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
 
@@ -212,6 +213,11 @@ export default function App() {
   useEffect(() => {
     const emit = (ev) => emitRef.current(ev)
     emit({ type: 'app_start' })
+    // 웹의 'Dati 켜기'로 로그인되면 알려 준다
+    let offLogin = null
+    listenAll('dati-login', (r) => {
+      showText(r.ok ? `${r.username || ''} 로그인됐어! 이제 같이 하자.` : `로그인 실패... ${r.error}`)
+    }).then((u) => { offLogin = u })
     const idleTimer = setInterval(async () => {
       try {
         const idleSec = await idleSeconds()
@@ -255,6 +261,7 @@ export default function App() {
 
     return () => {
       clearInterval(idleTimer); clearInterval(healthTimer)
+      offLogin?.()
       window.removeEventListener('error', onErr)
       window.removeEventListener('unhandledrejection', onErr)
     }
@@ -387,7 +394,11 @@ export default function App() {
     paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => { e.preventDefault(); setMenu((m) => !m) }}>
+    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => {
+      e.preventDefault()
+      setMenu((m) => !m)
+      if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
+    }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {chatOpen && (
         <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
@@ -412,6 +423,14 @@ export default function App() {
           <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
+          {isTauri && login?.loggedIn && (
+            <button onClick={async () => {
+              setMenu(false)
+              await call('logout').catch(() => {})
+              setLogin({ loggedIn: false })
+              showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
+            }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
+          )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>
       )}

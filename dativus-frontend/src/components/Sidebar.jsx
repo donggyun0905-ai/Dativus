@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/axiosInstance';
 import dativusLogo from '../assets/Dativus_logo.png';
+import DatiLaunchButton from './DatiLaunchButton';
 
 function Section({ title, badge, defaultOpen = false, storageKey, children }) {
   const [open, setOpen] = useState(() => {
@@ -643,6 +644,7 @@ export default function Sidebar({
         borderTop: '1px solid #f0f0f0',
         display: 'flex', flexDirection: 'column', gap: '6px',
       }}>
+        <DatiLaunchButton />
         <button
           onClick={() => navigate('/mypage')}
           style={{
