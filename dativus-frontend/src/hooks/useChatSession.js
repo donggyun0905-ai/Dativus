@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { apiClient } from '../api/axiosInstance';
+import { apiClient, authFetch } from '../api/axiosInstance';
 import { useTeamSync } from './useTeamSync';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
@@ -256,10 +256,10 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
     setAgentLogs([]);
     setGraphHitNodes([]);
     try {
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${AI_BASE_URL}/api/v1/chat/stream`, {
+      // 스트림을 열기 전에 만료된 토큰을 갱신한다 (authFetch)
+      const response = await authFetch(`${AI_BASE_URL}/api/v1/chat/stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: userQuery,
           session_id: activeSessionId,
@@ -483,10 +483,8 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
 
   const flushPendingGraph = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${AI_BASE_URL}/api/v1/graph/flush-pending`, {
+      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/flush-pending`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
       });
       const data = await res.json();
       setGraphPendingCount(null);

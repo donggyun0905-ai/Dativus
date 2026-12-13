@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { getValidToken } from '../api/axiosInstance';
 
 const WS_BASE_URL = import.meta.env.VITE_API_BASE_URL
   ? import.meta.env.VITE_API_BASE_URL.replace(/^http/, 'ws')
@@ -39,9 +40,11 @@ export function useTeamSync(workspaceId, currentUserId, onTeamMessage) {
 
     let destroyed = false;
 
-    const connect = () => {
+    const connect = async () => {
       if (destroyed) return;
-      const token = localStorage.getItem('token');
+      // 재연결 때 만료된 토큰이면 먼저 갱신한다
+      const token = await getValidToken();
+      if (destroyed) return;
       const ws = new WebSocket(`${WS_BASE_URL}/ws/chat/${workspaceId}?token=${token}`);
       wsRef.current = ws;
 

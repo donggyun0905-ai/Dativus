@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { apiClient } from '../api/axiosInstance';
+import { apiClient, authFetch } from '../api/axiosInstance';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -38,9 +38,8 @@ export function useDocuments(workspaceId, isDocManagerOpen) {
 
     try {
       // 파일 업로드는 Content-Type을 브라우저가 자동으로 multipart 설정해야 해서 fetch 직접 사용
-      const response = await fetch(`${API_BASE_URL}/api/v1/documents/upload`, {
+      const response = await authFetch(`${API_BASE_URL}/api/v1/documents/upload`, {
         method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + token },
         body: formData,
       });
       if (response.ok) {
