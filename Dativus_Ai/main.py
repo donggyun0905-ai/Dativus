@@ -1032,13 +1032,12 @@ async def voice_speak(req: VoiceRequest, token_payload: dict = Depends(verify_to
     """글을 Dati 목소리(wav)로 흘려 보낸다. 만들면서 바로 보내서 첫 소리가 빨리 나온다."""
     if not _voice.is_allowed(str(token_payload.get("user_id") or "")):
         raise HTTPException(status_code=403, detail="이 계정은 목소리를 쓸 수 없습니다.")
-    cfg = _voice.load_tones()
-    if not _voice.voice_url() or not cfg:
+    if not _voice.voice_url():
         raise HTTPException(status_code=503, detail="목소리 서버가 꺼져 있습니다.")
     text = _voice.clean_text(req.text)
     if not text:
         raise HTTPException(status_code=400, detail="읽을 글이 없습니다.")
-    gen = _voice.stream(_voice.build_request(cfg, text, req.tone))
+    gen = _voice.stream(text, _voice.pick_emotion(req.tone))
     try:
         first = await gen.__anext__()   # 목소리 서버 오류는 여기서 잡아 502로 돌려준다
     except StopAsyncIteration:
