@@ -85,6 +85,9 @@ services:
       BRAIN_CLICKHOUSE_USER: ${BRAIN_CLICKHOUSE_USER:-databrain}
       BRAIN_CLICKHOUSE_PASSWORD: ${BRAIN_CLICKHOUSE_PASSWORD:-databrain}
       DATI_TZ: ${DATI_TZ:-Asia/Seoul}
+      # Dati 목소리 (개인용, 비우면 꺼짐). docs/voice-server.md 참고
+      VOICE_URL: ${VOICE_URL:-}
+      VOICE_ALLOWED_USERS: ${VOICE_ALLOWED_USERS:-}
       HF_HUB_OFFLINE: "0"
       TRANSFORMERS_OFFLINE: "0"
     volumes:
