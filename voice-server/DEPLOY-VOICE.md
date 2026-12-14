@@ -29,8 +29,8 @@ scp -r C:\Users\PC_1M\Desktop\dati-voice\server-bundle\voice C:\Users\PC_1M\Desk
 
 ```bash
 cd ~/hub/dativus/voice-server
-docker compose -f docker-compose.voice.yml up -d --build   # 첫 빌드는 수 분~10분대 (pip 설치)
-docker compose -f docker-compose.voice.yml logs -f          # 모델 올리기 + 준비 운동 (주인 PC 도커에서 42초)
+docker compose -p dati-voice -f docker-compose.voice.yml up -d --build   # 첫 빌드는 수 분~10분대 (pip 설치)
+docker compose -p dati-voice -f docker-compose.voice.yml logs -f          # 모델 올리기 + 준비 운동 (주인 PC 도커에서 42초)
 curl -s http://127.0.0.1:9880/health
 # {"ok":true,"device":"cpu","emotions":["평소",...]}
 ```
@@ -58,19 +58,16 @@ done
 ## 5. Dativus와 연결 (코드 작업은 Dativus 저장소에서)
 
 - **바깥에 직접 열지 않는다.** Cloudflare 터널·nginx에 9880을 연결하지 않는다.
-- Dativus 서버가 로그인 확인 후 `GET http://dati-voice:9880/speak?text=..&emotion=..`를 불러 그대로 흘려보낸다.
-  그러려면 이 컨테이너를 Dativus compose의 네트워크에 붙인다:
-  ```yaml
-  # docker-compose.voice.yml 에 추가 (네트워크 이름은 `docker network ls`로 확인)
-  networks: { default: { name: <dativus 네트워크 이름>, external: true } }
-  ```
+- compose가 이 컨테이너를 Dativus 네트워크(`dativus_default`)에 `dati-voice`라는 이름으로 붙인다.
+  Dativus 쪽 설정(`VOICE_URL`, `VOICE_ALLOWED_USERS`, `deploy/voice.server.yml`)은 `docs/voice-server.md`.
+  Dativus 스택이 먼저 떠 있어야 한다 (네트워크가 없으면 시작 실패).
 - 응답은 `audio/wav` 스트림(16bit, 1채널, 32kHz, 길이 자리는 최댓값).
 - 글자 수 300자 제한. 긴 답은 문장 몇 개만 읽게 한다.
 
 ## 6. 업데이트·되돌리기
 
-- 목소리를 다시 학습하면 `voice/weights/` 두 파일만 바꾸고 `docker compose -f docker-compose.voice.yml restart`.
-- 끄기: `docker compose -f docker-compose.voice.yml down` (파일은 남는다). 지우기: 폴더 삭제 + `docker image rm dati-voice:20250606v2pro`.
+- 목소리를 다시 학습하면 `voice/weights/` 두 파일만 바꾸고 `docker compose -p dati-voice -f docker-compose.voice.yml restart`.
+- 끄기: `docker compose -p dati-voice -f docker-compose.voice.yml down` (파일은 남는다). 지우기: 폴더 삭제 + `docker image rm dati-voice:445d18cc`.
 
 ## 확인한 것 (주인 PC, 2026-12-14)
 

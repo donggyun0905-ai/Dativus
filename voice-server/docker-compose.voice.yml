@@ -1,15 +1,23 @@
-# Dati 목소리 서버. 바깥에는 열지 않는다 (127.0.0.1에만). Dativus가 로그인 확인 후 부른다.
+# Dati 목소리 서버. 바깥에는 열지 않는다. Dativus(fastapi)가 로그인·허락 확인 후 부른다.
+# Dativus 네트워크(dativus_default)에 'dati-voice'라는 이름으로 붙는다 → VOICE_URL=http://dati-voice:9880
+# 띄우기: cd ~/hub/dativus/voice-server && docker compose -p dati-voice -f docker-compose.voice.yml up -d --build
 services:
   dati-voice:
     build: .
-    image: dati-voice:20250606v2pro
+    image: dati-voice:445d18cc
+    container_name: dati-voice
     restart: unless-stopped
     ports:
-      - "127.0.0.1:9880:9880"
+      - "127.0.0.1:9880:9880"   # 서버 안에서 curl로 시험할 때만 쓰는 자리
     environment:
       VOICE_THREADS: "4"        # 서버의 다른 서비스 몫을 남긴다. 느리면 늘린다
     volumes:
-      - ./models:/models:ro
-      - ./voice:/voice:ro
+      - ./models:/models:ro     # 저장소에 없음. PC에서 따로 복사
+      - ./voice:/voice:ro       # 저장소에 없음. PC에서 따로 복사
     mem_limit: 5g
     cpus: 4
+
+networks:
+  default:
+    name: dativus_default
+    external: true

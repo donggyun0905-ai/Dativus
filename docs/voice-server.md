@@ -13,16 +13,16 @@ Dati / 웹 ──(로그인 토큰)──> FastAPI /api/v1/voice/speak ──> d
 
 - **개인용이다.** 목소리는 Fish Audio 무료 음성으로 학습했다(비상업·개인 용도). `.env`의 `VOICE_ALLOWED_USERS`에
   주인 계정 user_id만 적는다. 다른 계정은 메뉴도 안 보이고 `/voice/speak`는 403이다.
-- 목소리 모델, 기준 음성, 목소리 묶음은 **공개 저장소에 넣지 않는다.** 서버의 `~/hub/dati-voice`에만 둔다.
+- 목소리 모델, 기준 음성, 기본 모델은 **공개 저장소에 넣지 않는다.** 서버의 `~/hub/dativus/voice-server/voice`, `models`에만 둔다 (`.gitignore`로 빠짐).
 - PC → 서버로 묶음을 옮기기 전(scp)에는 **사람에게 먼저 묻는다.**
 - 목소리 컨테이너는 메모리를 3~4GB 쓴다(PC 리눅스 도커에서 3.1~3.9GB). 올리기 전에 `free -h`로 여유를 보고,
   available이 5GB보다 적으면 멈추고 사람에게 알린다.
 
 ## 1. 목소리 컨테이너 (dati-voice)
 
-PC의 `Desktop\dati-voice\server-bundle`(약 1.4GB: 학습한 목소리, 기본 모델, 감정별 기준 음성 8개, Dockerfile,
-`docker-compose.voice.yml`, `dati_voice_server.py`)을 사람의 허락을 받고 서버 `~/hub/dati-voice`로 옮긴다.
-띄우는 방법은 묶음 안의 `DEPLOY-VOICE.md`를 따른다.
+코드(Dockerfile, `dati_voice_server.py`, `docker-compose.voice.yml`, 설치 안내 `DEPLOY-VOICE.md`)는 이 저장소의 `voice-server/`에 있다.
+목소리·기본 모델 파일(약 1.4GB: 학습한 목소리, 기본 모델, 감정별 기준 음성 8개)은 PC의 `Desktop\dati-voice\server-bundle`에서
+사람의 허락을 받고 서버 `~/hub/dativus/voice-server/`의 `voice/`, `models/`로 옮긴다. 띄우는 방법은 `voice-server/DEPLOY-VOICE.md`.
 
 - API: `GET /health`, `GET /speak?text=<300자 이하>&emotion=<평소|신남|다정|슬픔|화남|걱정|놀람|얀데레>`
   → `audio/wav` 스트리밍 (16bit 모노 32kHz, 길이 칸이 0xFFFFFFFF인 머리말 뒤에 PCM 조각)
