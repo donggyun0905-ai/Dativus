@@ -1,0 +1,15 @@
+# Dati 목소리 서버. 바깥에는 열지 않는다 (127.0.0.1에만). Dativus가 로그인 확인 후 부른다.
+services:
+  dati-voice:
+    build: .
+    image: dati-voice:20250606v2pro
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9880:9880"
+    environment:
+      VOICE_THREADS: "4"        # 서버의 다른 서비스 몫을 남긴다. 느리면 늘린다
+    volumes:
+      - ./models:/models:ro
+      - ./voice:/voice:ro
+    mem_limit: 5g
+    cpus: 4
