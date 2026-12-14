@@ -1,0 +1,13 @@
+# Dati 목소리 덧씌우기 (개인용). docs/voice-server.md 참고
+#   docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml -f deploy/voice.server.yml ... up -d
+# - 목소리 서버(GPT-SoVITS api_v2)는 Ollama처럼 서버 본체에서 127.0.0.1:9880으로 돈다
+# - VOICE_DIR(기본 ~/hub/voice)의 tones.json만 fastapi에 읽기 전용으로 보여 준다
+#   목소리 모델·기준 음성은 공개 저장소에 넣지 않는다
+services:
+  fastapi:
+    environment:
+      VOICE_URL: ${VOICE_URL:-http://host.docker.internal:9880}
+      VOICE_TONES_FILE: /app/voice/tones.json
+      VOICE_CACHE_DIR: /app/data/voice_cache
+    volumes:
+      - ${VOICE_DIR:?VOICE_DIR를 .env에 적어 주세요}:/app/voice:ro
