@@ -4,6 +4,7 @@ import { BROWSERS, appKey, classify, createActivityTracker } from './engine/acti
 import { createTimeline, daySummaryText, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
 import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
+import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
 import { isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds, onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical, focusSelf } from './platform.js'
@@ -73,6 +74,7 @@ export default function App() {
   const [settings, setSettings] = useState(() => ({
     muted: store.get('muted') ?? false,
     yandere: store.get('yandere') ?? true,
+    voice: store.get('voice') ?? true,     // 답을 Dati 목소리로 읽기 (서버가 이 계정에 허락했을 때만 보임)
   }))
   const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
   // 창 찾기 2: 맨 앞 창·탭 기록 (PC에 7일). 끝난 구간은 Dativus → Brain_Data로 (제목·사이트 이름만)
@@ -197,8 +199,41 @@ export default function App() {
     }).then((u) => { off = u })
     return () => off()
   }, [])
-  // 기다리는 동안 깃펜이 글씨 쓰는 동작으로 로딩을 가린다
-  useEffect(() => { emitAll('pen-busy', thinking) }, [thinking])
+  // ── Dati 목소리 (개인용): 서버가 허락한 계정만. 말풍선이 먼저 뜨고 목소리가 따라온다 ──
+  const [voiceAvail, setVoiceAvail] = useState(false)
+  const [voiceWaiting, setVoiceWaiting] = useState(false)   // 첫 소리가 나기 전까지 깃펜이 계속 쓴다
+  const voiceTimer = useRef(0)
+  const player = useMemo(() => createVoicePlayer({
+    onFirstSound: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false) },
+    onDone: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false) },
+  }), [])
+  const checkVoice = useCallback(() => {
+    if (!isTauri) return
+    call('voice_status').then((s) => setVoiceAvail(!!s?.enabled)).catch(() => setVoiceAvail(false))
+  }, [])
+  useEffect(() => { checkVoice() }, [checkVoice])
+  useEffect(() => {
+    const offs = []
+    listenAll('voice-chunk', (p) => player.chunk(p.id, b64ToBytes(p.data))).then((u) => offs.push(u))
+    listenAll('voice-end', (p) => player.end(p.id)).then((u) => offs.push(u))
+    return () => offs.forEach((u) => u())
+  }, [player])
+  useEffect(() => { if (settings.muted || !settings.voice) player.stop() }, [settings.muted, settings.voice, player])
+  const voiceReady = isTauri && voiceAvail && settings.voice && !settings.muted
+  const speak = useCallback((text, tone) => {
+    const t = speakableText(text)
+    if (!voiceReady || !t) return false
+    const id = String(Date.now())
+    player.start(id)
+    setVoiceWaiting(true)
+    clearTimeout(voiceTimer.current)
+    voiceTimer.current = setTimeout(() => setVoiceWaiting(false), 15_000)   // 너무 늦으면 깃펜만 멈춘다
+    call('voice_speak', { id, text: t, tone: tone ?? null }).catch(() => { if (player.playingId === id) player.stop() })
+    return true
+  }, [voiceReady, player])
+
+  // 기다리는 동안 깃펜이 글씨 쓰는 동작으로 로딩을 가린다 (목소리 첫 소리가 날 때까지 포함)
+  useEffect(() => { emitAll('pen-busy', thinking || voiceWaiting) }, [thinking, voiceWaiting])
 
   // "유튜브 틀어져 있는 웹 띄워줘": 창·탭 이름 목록에서 뜻으로 골라 앞으로 가져온다 (화면 캡처 없음)
   // 창 찾기 2: "30분 전에 보던 탭", "오늘 오래 작업하던 클로드" → PC에 쌓인 기록에서 고른다
@@ -317,8 +352,11 @@ export default function App() {
         const prev = lastTurn.current
         const r = await call('dativus_chat', { query: q, prevQuery: prev?.query ?? null, prevAgent: prev?.agent ?? null })
         lastTurn.current = { query: q, agent: r.agent, at: Date.now(), rewarded: false }
-        react(engine.handle({ type: 'answer', reaction: r.reaction }))   // P2: 답 결과에 따른 반응
+        const rid = engine.handle({ type: 'answer', reaction: r.reaction })   // P2: 답 결과에 따른 반응
+        // 목소리로 읽을 때는 반응 음성(mp3)을 겹쳐 틀지 않는다
+        if (!voiceReady) react(rid)
         showText(r.answer || '음... 대답이 비어 있어.')
+        if (r.answer) speak(r.answer, TRIGGERS[rid]?.tone ?? 'default')
       }
     } catch (e) {
       showText(String(e?.message ?? e))
@@ -551,6 +589,7 @@ export default function App() {
       setMenu((m) => !m)
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
       checkUpdateRef.current?.()
+      if (isTauri) checkVoice()
     }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {server && (
@@ -588,6 +627,9 @@ export default function App() {
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
+          {voiceAvail && (
+            <button onClick={() => toggle('voice')}>목소리로 읽기 {settings.voice ? '끄기' : '켜기'}</button>
+          )}
           {isTauri && login?.loggedIn && (
             <button onClick={async () => {
               setMenu(false)

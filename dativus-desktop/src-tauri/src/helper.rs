@@ -232,3 +232,50 @@ mod status_tests {
         assert_eq!(super::host_label("http://localhost:8000"), "localhost:8000");
     }
 }
+
+/// Dati 목소리 (개인용): 서버가 이 계정에 목소리를 허락했는지. 실패하면 꺼진 것으로 본다.
+#[tauri::command]
+pub async fn voice_status() -> serde_json::Value {
+    let off = serde_json::json!({ "enabled": false });
+    let Ok((base, token)) = auth().await else { return off };
+    let Ok(res) = reqwest::Client::new()
+        .get(format!("{base}/api/v1/voice/status"))
+        .bearer_auth(token)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+    else {
+        return off;
+    };
+    if !res.status().is_success() {
+        return off;
+    }
+    res.json().await.unwrap_or(off)
+}
+
+/// 글을 Dati 목소리로 받아 조각마다 'voice-chunk' {id, data(base64)} 이벤트로 넘긴다.
+/// 다 받으면 'voice-end' {id}. 화면 쪽(voicePlayer.js)이 받는 대로 바로 재생한다.
+/// 토큰은 화면에 넘기지 않는다.
+#[tauri::command]
+pub async fn voice_speak(app: tauri::AppHandle, id: String, text: String, tone: Option<String>) -> Result<(), String> {
+    use base64::Engine as _;
+    use tauri::Emitter;
+    let (base, token) = auth().await?;
+    let mut res = reqwest::Client::new()
+        .post(format!("{base}/api/v1/voice/speak"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "text": text, "tone": tone }))
+        .timeout(std::time::Duration::from_secs(90))
+        .send()
+        .await
+        .map_err(|e| format!("목소리 서버에 연결할 수 없어요: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("목소리 {}", res.status()));
+    }
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        let data = base64::engine::general_purpose::STANDARD.encode(&chunk);
+        let _ = app.emit("voice-chunk", serde_json::json!({ "id": id, "data": data }));
+    }
+    let _ = app.emit("voice-end", serde_json::json!({ "id": id }));
+    Ok(())
+}

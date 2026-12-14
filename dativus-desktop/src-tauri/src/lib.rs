@@ -206,6 +206,8 @@ pub fn run() {
             helper::dativus_observe,
             helper::dativus_screen,
             helper::server_status,
+            helper::voice_status,
+            helper::voice_speak,
             locate_on_screen,
             refine_point,
             list_windows,
