@@ -22,13 +22,13 @@ GPT-SoVITS v2Pro(MIT)를 CPU로 돌린다. 코드는 이 폴더(Dativus 저장�
 2) 목소리·기본 모델 (주인 PC에서, 주인이 허락한 뒤): `voice/`, `models/` 두 폴더를 서버의 `voice-server/` 안으로 복사한다.
 
 ```powershell
-scp -r C:\Users\PC_1M\Desktop\dati-voice\server-bundle\voice C:\Users\PC_1M\Desktop\dati-voice\server-bundle\models dg@homelab:hub/dativus/voice-server/
+scp -r C:\Users\PC_1M\Desktop\dati-voice\server-bundle\voice C:\Users\PC_1M\Desktop\dati-voice\server-bundle\models dg@homelab:hub/dati-voice-src/voice-server/
 ```
 
 ## 2. 서버에서 빌드·실행
 
 ```bash
-cd ~/hub/dativus/voice-server
+cd ~/hub/dati-voice-src/voice-server
 docker compose -p dati-voice -f docker-compose.voice.yml up -d --build   # 첫 빌드는 수 분~10분대 (pip 설치)
 docker compose -p dati-voice -f docker-compose.voice.yml logs -f          # 모델 올리기 + 준비 운동 (주인 PC 도커에서 42초)
 curl -s http://127.0.0.1:9880/health

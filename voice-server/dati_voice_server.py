@@ -32,6 +32,19 @@ if os.environ.get("VOICE_THREADS"):
     torch.set_num_threads(int(os.environ["VOICE_THREADS"]))
 
 EMOTIONS = json.load(open(os.path.join(VOICE, "emotions.json"), encoding="utf-8"))
+
+
+# 중국어 BERT(chinese-roberta-wwm-ext-large)는 올리지 않는다 → 메모리 절약.
+# TextPreprocessor.get_bert_inf는 language == "zh"일 때만 BERT를 쓰고, 그 밖에는 0으로 채운다.
+# 이 서버는 text_lang·prompt_lang을 "ko"로만 부르므로(한자가 섞여도 "ko"로 처리됨) BERT가 쓰일 일이 없다.
+# 토크나이저는 작아서 그대로 올린다 (TTS가 TextPreprocessor에 넘김). bert_model=None은 TTS.py가 견딘다.
+def _skip_bert(self, base_path):
+    from transformers import AutoTokenizer
+    self.bert_tokenizer = AutoTokenizer.from_pretrained(base_path)
+    self.bert_model = None
+
+
+TTS.init_bert_weights = _skip_bert
 tts = TTS(TTS_Config({"custom": {
     "device": DEVICE, "is_half": DEVICE == "cuda", "version": "v2Pro",
     "t2s_weights_path": os.path.join(VOICE, "weights", "dati-gpt.ckpt"),

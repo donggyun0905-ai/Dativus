@@ -1,6 +1,6 @@
 # Dati 목소리 서버. 바깥에는 열지 않는다. Dativus(fastapi)가 로그인·허락 확인 후 부른다.
 # Dativus 네트워크(dativus_default)에 'dati-voice'라는 이름으로 붙는다 → VOICE_URL=http://dati-voice:9880
-# 띄우기: cd ~/hub/dativus/voice-server && docker compose -p dati-voice -f docker-compose.voice.yml up -d --build
+# 띄우기: cd ~/hub/dati-voice-src/voice-server && docker compose -p dati-voice -f docker-compose.voice.yml up -d --build
 services:
   dati-voice:
     build: .

@@ -11,14 +11,18 @@
 | 목소리 서버 코드 | 이 브랜치 `voice-server/` (커밋 7f47176, 8162575) |
 | 서버에 띄우기 | 끝 (서버 Claude). 코드 `~/hub/dati-voice-src`(이 브랜치), 파일 `~/hub/dati-voice-src/voice-server/{voice,models}`. 127.0.0.1:9880 + `dativus_default` 네트워크 |
 | 서버 속도 | 첫 소리 2.0~3.1초 / 전체 5.8~6.5초 (3.6초짜리 말, 3회). 켜기 약 30초, 빌드 약 7분, 이미지 6.0GB |
-| 서버 메모리 | 컨테이너 3.83GB. 서버 여유 8.7GB → 5.4GB, zram 0.6GB 사용 |
+| 서버 메모리 | 컨테이너 3.83GB → **중국어 BERT 뺀 뒤 쉬는 중 2.34GiB / 말한 뒤 2.99GiB** (전 3.97 / 3.83). 2026-12-14 |
 | Dativus 연결 | 안 함. 코디네이터가 이 브랜치에 API·문서를 올려 둠 (`Dativus_Ai/ai_core/voice.py`, `docs/voice-server.md`, `deploy/voice.server.yml`) |
 | main 합치기 | 안 함. **기능 전체(서버 + Dativus 연결 + Dati/웹 재생)가 되면** 합친다 (주인 결정 12/14). 합치기 전에 주인에게 묻는다 |
 | 원본 파일 | 주인 PC `Desktop\dati-voice\` (학습 데이터, 학습 결과, `server-bundle\`). 저장소에는 목소리·모델 파일을 넣지 않는다 |
 
 ## 2. 다음 할 일 (순서대로)
 
-### 2-1. 메모리 줄이기: 안 쓰는 중국어 모델 빼기 (먼저 할 것)
+### 2-1. 메모리 줄이기: 안 쓰는 중국어 모델 빼기 ✅ 2026-12-14 (서버 Claude)
+- 결과: 쉬는 중 3.97 → **2.34GiB**, 말한 뒤 3.83 → **2.99GiB**. 첫 소리 2.1~3.2초(평소 3회 2.77·2.14·3.18), 전체 6.1~6.8초 — 전과 같은 범위
+- 감정 8개 모두 소리 나옴(길이 3.3~3.9초, 음량 정상). 첫 소리 2.5~3.8초. **사람 귀로 들어 보는 확인은 주인 몫**
+- 서버는 push 권한이 없어 이 변경은 서버 `~/hub/dati-voice-src`의 로컬 커밋으로만 있다 (브랜치에 올리는 방법은 주인에게 물음)
+
 - **이유**: 켤 때 `chinese-roberta-wwm-ext-large`(BERT)를 메모리에 올린다. 그런데 이 모델은 **중국어(zh)에만** 쓰인다.
   `GPT_SoVITS/TTS_infer_pack/TextPreprocessor.py`의 `get_bert_inf`가 `language == "zh"`일 때만 BERT를 부르고,
   한국어는 0으로 채운 값을 쓴다. 우리는 한국어만 읽으니 메모리만 차지한다.
@@ -37,7 +41,7 @@
   ④ 첫 소리 속도가 나빠지지 않았는지. 결과는 3회 값과 범위로 적는다.
 - 그다음 서버: `~/hub/dati-voice-src`에서 브랜치를 다시 받고 `docker compose -p dati-voice -f docker-compose.voice.yml up -d --build`.
 
-### 2-2. 안내서 위치 맞추기
+### 2-2. 안내서 위치 맞추기 ✅ (DEPLOY-VOICE.md·docs/voice-server.md·compose 주석)
 - `voice-server/DEPLOY-VOICE.md`, `docs/voice-server.md`는 위치를 `~/hub/dativus/voice-server`로 적었는데,
   실제로는 `~/hub/dati-voice-src/voice-server`에 띄웠다 (main 자동 업데이트와 안 부딪히게). 실제 위치로 고친다.
 - `~/hub/dativus/voice-server/`에 빈 폴더가 남아 있다. 브랜치를 main에 합칠 때 정리한다
