@@ -1,5 +1,25 @@
 // 서버에 묻지 않고 이 PC에서 바로 하는 말들. 맞는 것이 없으면 null → 평소처럼 대화/찾기로 간다.
 // 평범한 질문을 가로채지 않도록 짧은 말만 본다.
+import { GUIDE } from './guide.js'
+
+/** "도와줘" 카드의 버튼. 버튼 이름을 그대로 말해도 같은 일을 한다 (집중 버튼은 features.js가 따로 넣는다) */
+export const TOOLS = [
+  ['오늘 브리핑', { type: 'briefing' }],
+  ['이어하기', { type: 'resume' }],
+  ['조사한 것', { type: 'research_list' }],
+  ['할 일 보기', { type: 'memo_list' }],
+  ['이 창 나중에', { type: 'memo_add', text: '' }],
+  ['화면 오류 설명', { type: 'error_help' }],
+  ['복사한 글', { type: 'clip', task: null, style: '' }],
+  ['보던 글 요약', { type: 'summarize' }],
+  ['주간 회고', { type: 'weekly' }],
+  ['PC 상태', { type: 'resource' }],
+  ['다운로드 정리', { type: 'downloads' }],
+  ['우리 사이', { type: 'growth' }],
+]
+const squash = (s) => s.replace(/[\s.!?]/g, '').toLowerCase()
+const BY_NAME = new Map([...GUIDE.flatMap((g) => g.items).filter((i) => i.cmd).map((i) => [i.title, i.cmd]), ...TOOLS].map(([k, c]) => [squash(k), c]))
+
 const NUM = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
 const n = (s) => NUM[s] ?? Number(s)
 const MIN = 60_000
@@ -52,6 +72,8 @@ function researchTopic(s) {
 export function localCommand(q, t = Date.now()) {
   const s = (q || '').trim()
   if (!s || s.length > 60) return null
+  const named = BY_NAME.get(squash(s))
+  if (named) return { ...named }
   let m
 
   if (/조사\s*(한|했던|해\s*둔)\s*(.*\s)?(거|것|자료|글|내용|사이트)(들)?\s*(좀\s*)?(다시\s*)?(보여\s*줘?|열어\s*줘?|찾아\s*줘?)?[.?!]*$/.test(s) || /^(자료\s*)?조사\s*(목록|기록)/.test(s)) return { type: 'research_list', q: s }

@@ -1,3 +1,4 @@
+import { GUIDE } from './guide.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { memoryStore } from './engine.js'
@@ -10,7 +11,7 @@ import { chooseSites, compareLines, createResearch, findResearch, pickSites } fr
 import { createMood, createGrowth } from './mood.js'
 import { createResourceWatch } from './resource.js'
 import { CHOICES, errorLines, maskSecrets, buildPrompt, numbersChanged, translateStyle } from './assist.js'
-import { localCommand, isPastLookup } from './commands.js'
+import { TOOLS, localCommand, isPastLookup } from './commands.js'
 import { createTimeline, keepUrl, matchWords, parseTimeQuery, searchTimeline } from './timeline.js'
 
 const MIN = 60_000
@@ -300,4 +301,10 @@ test('조사·브리핑 말 알아듣기', () => {
   assert.equal(topic('오늘 뭐 할까?'), 'briefing')
   assert.equal(topic('오늘 뭐부터 하지'), 'briefing')
   for (const q of ['오늘 뭐 했어?', '저장 버튼 찾아줘', '어제 보던 자료 찾아줘', '경찰이 조사한 사건이 뭐야?', '여론 조사가 뭐야?', '오늘 뭐 하는 날이야?']) assert.equal(topic(q), null, q)
+})
+
+test('도와줘 버튼과 설명서 제목을 그대로 말해도 그 기능이 된다 (서버로 안 보낸다)', () => {
+  for (const [name, c] of TOOLS) assert.deepEqual(localCommand(name), c, name)
+  for (const i of GUIDE.flatMap((g) => g.items)) if (i.cmd) assert.equal(localCommand(i.title)?.type, i.cmd.type, i.title)
+  assert.equal(localCommand('할일 보기!')?.type, 'memo_list')
 })

@@ -147,10 +147,62 @@ async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
         return w.set_focus().map_err(|e| e.to_string());
     }
     let conf = app.config().app.windows.iter().find(|w| w.label == "settings").cloned().ok_or("설정창 정보가 없어요")?;
-    tauri::WebviewWindowBuilder::from_config(&app, &conf)
-        .and_then(|b| b.build())
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut b = tauri::WebviewWindowBuilder::from_config(&app, &conf).map_err(|e| e.to_string())?;
+    // Dati는 '항상 위'라서 겹치면 설정 버튼을 가린다 → 옆자리에 연다
+    if let Some((x, y)) = beside_dati(&app, conf.width, conf.height) {
+        b = b.position(x, y);
+    }
+    b.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Dati 옆에 w×h 창을 둘 자리 (논리 픽셀). 양쪽 다 좁으면 None → 화면 가운데
+fn beside_dati(app: &tauri::AppHandle, w: f64, h: f64) -> Option<(f64, f64)> {
+    use tauri::Manager;
+    let main = app.get_webview_window("main")?;
+    let m = main.current_monitor().ok()??;
+    let k = m.scale_factor();
+    let (p, s) = (main.outer_position().ok()?, main.outer_size().ok()?);
+    let area = m.work_area();
+    let left = area.position.x as f64 / k;
+    let top = area.position.y as f64 / k;
+    beside(
+        (left, top, left + area.size.width as f64 / k, top + area.size.height as f64 / k),
+        (p.x as f64 / k, p.y as f64 / k, s.width as f64 / k, s.height as f64 / k),
+        (w + 16.0, h + 40.0), // 창 테두리와 제목 줄
+    )
+}
+
+/// area = (왼, 위, 오른, 아래), dati = (x, y, 너비, 높이). 넓은 쪽에, 아래 끝을 Dati와 맞춘다
+fn beside(area: (f64, f64, f64, f64), dati: (f64, f64, f64, f64), (w, h): (f64, f64)) -> Option<(f64, f64)> {
+    const GAP: f64 = 8.0;
+    let (room_l, room_r) = (dati.0 - area.0, area.2 - (dati.0 + dati.2));
+    if room_l.max(room_r) < w + GAP {
+        return None;
+    }
+    let x = if room_l >= room_r { dati.0 - GAP - w } else { dati.0 + dati.2 + GAP };
+    let y = (dati.1 + dati.3 - h).min(area.3 - h).max(area.1);
+    Some((x, y))
+}
+
+#[cfg(test)]
+mod beside_tests {
+    use super::beside;
+
+    const AREA: (f64, f64, f64, f64) = (0.0, 0.0, 1920.0, 1040.0);
+
+    #[test]
+    fn 설정창은_dati와_겹치지_않는다() {
+        for x in [0.0, 300.0, 800.0, 1004.0, 1660.0] {
+            let (wx, wy) = beside(AREA, (x, 588.0, 260.0, 420.0), (736.0, 600.0)).unwrap();
+            assert!(wx + 736.0 <= x || wx >= x + 260.0, "{x} → {wx}");
+            assert!(wx >= 0.0 && wx + 736.0 <= 1920.0 && wy >= 0.0 && wy + 600.0 <= 1040.0);
+        }
+    }
+
+    #[test]
+    fn 자리가_없으면_가운데() {
+        assert_eq!(beside((0.0, 0.0, 1280.0, 700.0), (500.0, 200.0, 260.0, 420.0), (736.0, 600.0)), None);
+    }
 }
 
 /// Dati 크기(1 = 260x420)와 항상 위. 그림 크기는 화면 쪽(CSS zoom)이 맞춘다

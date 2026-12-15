@@ -1,6 +1,8 @@
 // Dati 부가 기능을 화면에 잇는 곳. 판단은 engine/*.js(순수 함수, 시험 있음), PC 일은 src-tauri/src/pcinfo.rs.
 // React에 기대지 않는다: App이 showText, setCard 등을 넘겨준다.
 import { createFocus } from './engine/focus.js'
+import { TOOLS } from './engine/commands.js'
+import { BROWSERS, appKey } from './engine/activity.js'
 import { createMemos, memoLabel, timeLabel } from './engine/memo.js'
 import { canReopen, resumeItems } from './engine/resume.js'
 import { weeklyDue, weeklyText } from './engine/weekly.js'
@@ -192,8 +194,14 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     })
   }
   async function summarizeTab() {
-    const tab = timeline.latest()?.tab
-    if (!tab) { showText('지금 보던 게 브라우저 탭이 아니거나 확장이 없어. 글을 복사해서 줘도 돼.'); return }
+    const seg = timeline.latest()
+    const tab = seg?.tab
+    if (!tab) {
+      showText(BROWSERS.includes(appKey(seg?.app || ''))
+        ? '보던 브라우저에는 "Dati 탭 도우미" 확장이 없어서 못 읽어. 글을 복사해서 "복사한 글 요약해줘"라고 해 줘.'
+        : '방금 보던 게 웹 페이지가 아니야. 글을 복사해서 "복사한 글 요약해줘"라고 해도 돼.')
+      return
+    }
     let text = await call('browser_read', { client: tab.client, tabId: tab.tabId }).catch(() => null)
     if (text == null) text = (await call('browser_tabs').catch(() => [])).find((t) => t.client === tab.client && t.tabId === tab.tabId)?.text
     if (!text || text.length < 200) { showText('이 페이지는 글을 읽을 수 없거나 너무 짧아.'); return }
@@ -246,21 +254,22 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
       actions: [
         { label: '모두 열기', main: true, run: act(async () => { close(); for (const s of r.sites) { await reopen(s).catch(() => {}); await wait(400) } }) },
         { label: '복사', run: () => navigator.clipboard.writeText(researchText(r)).then(() => showText('복사했어.')).catch(fail) },
-        { label: '조사 목록', run: () => studiesCard('') },
+        { label: '조사 목록', run: () => studiesCard('', true) },
       ],
     })
   }
-  function studiesCard(q) {
+  /** 하나만 맞으면 바로 보여 준다. list면 하나여도 목록 (지우기는 목록에 있다) */
+  function studiesCard(q, list = false) {
     const all = studies.all()
     if (!all.length) { close(); showText('아직 조사한 게 없어. "도커 네트워크 자료 조사해줘"처럼 말해 줘.'); return }
     const hits = findResearch(all, q, now())
-    if (hits.length === 1) { studyCard(hits[0]); return }
+    if (hits.length === 1 && !list) { studyCard(hits[0]); return }
     open({
       title: hits.length ? '조사한 것' : '그건 조사한 적이 없어',
       note: hits.length ? '' : '대신 지금까지 조사한 것들이야.',
       items: (hits.length ? hits : findResearch(all, '', now())).map((r) => ({
         id: r.id, label: r.topic, sub: `${timeLabel(r.at)} · 사이트 ${r.sites.length}곳`,
-        actions: [{ label: '보기', run: () => studyCard(r) }, { label: '지우기', run: () => { studies.remove(r.id); studiesCard('') } }],
+        actions: [{ label: '보기', run: () => studyCard(r) }, { label: '지우기', run: () => { studies.remove(r.id); studiesCard('', true) } }],
       })),
     })
   }
@@ -318,25 +327,11 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   const start = (cmd) => act(async () => { close(); await run(cmd) })()
 
   function toolsCard() {
-    const go = (type, extra) => () => start({ type, ...extra })
-    open({
-      title: '뭐 도와줄까?',
-      actions: [
-        { label: '오늘 브리핑', run: go('briefing') },
-        { label: '이어하기', run: go('resume') },
-        { label: '조사한 것', run: go('research_list') },
-        focus.get() ? { label: `집중 끝내기 (${focus.leftMin()}분)`, run: go('focus_stop') } : { label: `${opts().focusMin}분 집중`, run: go('focus_start', { min: null }) },
-        { label: '할 일 보기', run: go('memo_list') },
-        { label: '이 창 나중에', run: go('memo_add', { text: '' }) },
-        { label: '화면 오류 설명', run: go('error_help') },
-        { label: '복사한 글', run: go('clip', { task: null, style: '' }) },
-        { label: '보던 글 요약', run: go('summarize') },
-        { label: '주간 회고', run: go('weekly') },
-        { label: 'PC 상태', run: go('resource') },
-        { label: '다운로드 정리', run: go('downloads') },
-        { label: '우리 사이', run: go('growth') },
-      ],
-    })
+    const btn = ([label, cmd]) => ({ label, run: () => start(cmd) })
+    const timer = focus.get()
+      ? [`집중 끝내기 (${focus.leftMin()}분)`, { type: 'focus_stop' }]
+      : [`${opts().focusMin}분 집중`, { type: 'focus_start', min: null }]
+    open({ title: '뭐 도와줄까?', actions: [...TOOLS.slice(0, 3), timer, ...TOOLS.slice(3)].map(btn) })
   }
 
   // ── 5초마다 ───────────────────────────────────────────────

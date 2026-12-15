@@ -51,8 +51,9 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 .heart { position: absolute; left: 50%; top: 10px; color: #ff4f8b; font-size: 18px; animation: hearts 1.2s ease-out forwards; pointer-events: none; }
 @keyframes hearts { to { transform: translate(-50%, -50px); opacity: 0; } }
 
+/* 카드(6)나 설명서(7)가 떠 있을 때 오른쪽 클릭해도 보이게 그 위로 */
 .menu {
-  position: absolute; right: 6px; top: 80px; display: flex; flex-direction: column;
+  position: absolute; z-index: 8; right: 6px; top: 80px; display: flex; flex-direction: column;
   background: #fff; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.25); overflow: hidden;
 }
 .menu button { border: 0; background: none; padding: 8px 14px; font-size: 12px; text-align: left; cursor: pointer; }
@@ -82,6 +83,8 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 .card-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
 .card-x { border: 0; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; color: #555; }
 .card-note { min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; color: #444; }
+/* 목록이 길면 설명이 눌려 안 보인다: 설명은 제 높이를 지키고 목록이 줄어든다 */
+.card-note:has(+ .card-list) { flex-shrink: 0; max-height: 90px; }
 .card-list { list-style: none; margin: 0; padding: 0; min-height: 60px; overflow-y: auto; }
 .card-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; border-top: 1px solid #eee; }
 .card-list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
