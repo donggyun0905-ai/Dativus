@@ -63,7 +63,11 @@ export function localCommand(q, t = Date.now()) {
   if (/^주간\s*회고/.test(s) || /(이번\s*주|지난\s*7일|한\s*주).{0,12}(회고|뭐\s*(했|하)|요약|정리|활동)/.test(s)) return { type: 'weekly' }
   if (/^(이|저|화면|지금|방금|에러|오류)/.test(s) && /에러|오류/.test(s) && /(봐\s*줘|봐\s*줄래|뭐야|왜\s*(이래|나|떠)|도와|설명)/.test(s)) return { type: 'error_help' }
   if (/복사한|클립보드/.test(s)) {
-    return { type: 'clip', mode: /번역/.test(s) ? 'translate' : /공손|존댓|말투/.test(s) ? 'polite' : /요약|정리/.test(s) ? 'summary' : null }
+    // 말투만 말하고 어떤 말투인지 없으면 null → 고르는 칸을 띄운다
+    const style = /영어로/.test(s) ? '영어' : /일본어로/.test(s) ? '일본어' : /한국어로|한글로/.test(s) ? '한국어' : /번역/.test(s) ? 'auto'
+      : /공손|존댓|정중/.test(s) ? '존댓말' : /반말/.test(s) ? '반말' : /업무|회사/.test(s) ? '업무용' : /맞춤법|띄어쓰기/.test(s) ? '맞춤법' : ''
+    if (style) return { type: 'clip', task: 'rewrite', style }
+    return { type: 'clip', task: /요약|정리/.test(s) ? 'summary' : null, style: '' }
   }
   if (/(이|지금|보고\s*있는)\s*(글|탭|페이지|문서|기사|사이트).{0,8}(요약|정리|세\s*줄)/.test(s)) return { type: 'summarize' }
   if (/다운로드.{0,8}(정리|청소|비워)/.test(s)) return { type: 'downloads' }

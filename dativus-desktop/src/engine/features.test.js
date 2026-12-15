@@ -7,7 +7,7 @@ import { resumeItems } from './resume.js'
 import { weekly, weeklyDue } from './weekly.js'
 import { createMood, createGrowth } from './mood.js'
 import { createResourceWatch } from './resource.js'
-import { errorLines, maskSecrets, buildPrompt } from './assist.js'
+import { CHOICES, errorLines, maskSecrets, buildPrompt, numbersChanged, translateStyle } from './assist.js'
 import { localCommand, isPastLookup } from './commands.js'
 import { createTimeline, keepUrl, matchWords, parseTimeQuery, searchTimeline } from './timeline.js'
 
@@ -152,7 +152,24 @@ test('오류 글 고르기와 비밀값 가리기', () => {
     '$ npm run dev\nError: Cannot find module x\nat main.js:3')
   assert.equal(errorLines('평범한 글\n날씨 맑음'), '')
   assert.doesNotMatch(maskSecrets('password=abc1 ghp_abcdefghijklmnop1234 eyJhbGciOi.eyJzdWIi.abc'), /abc1|ghp_|eyJ/)
-  assert.match(buildPrompt('summary', '본문'), /<글>\n본문/)
+  for (const c of CHOICES) assert.match(buildPrompt(c, '본문'), /^아래 글을 (?!undefined).*<글>\n본문/s, c.label)
+  assert.deepEqual(CHOICES.map((c) => c.style), ['', '영어', '한국어', '일본어', '존댓말', '반말', '업무용', '맞춤법'])   // 서버와 같은 이름
+  assert.equal(translateStyle('Docker로 배포했어요'), '영어')
+  assert.equal(translateStyle('Please read the docs'), '한국어')
+})
+
+test('모델이 시간·숫자를 바꾸면 알아챈다', () => {
+  const polite = { task: 'rewrite', style: '존댓말' }
+  const changed = (a, b, j = polite) => numbersChanged(a, b, j)
+  assert.ok(changed('내일 회의는 세시야', '내일 회의는 오후 두 시이십니다.'))
+  assert.ok(changed('내일 회의는 세시야', '내일 회의 14시입니다.'))
+  assert.ok(changed('3개 보내줘', '보내 주세요'), '사라져도')
+  assert.ok(!changed('내일 회의는 세시야', '내일 회의는 3시입니다.'))
+  assert.ok(!changed('오후 3시', '15시'))
+  assert.ok(!changed('다섯시까지 3개 보내면 돼', '다섯 시까지 세 개를 보내 주시면 됩니다.'))
+  assert.ok(!changed('한번 시작해 보자', '한 번 시작해 봅시다'))
+  assert.ok(!changed('1,200원이고 세 시에 봐', '세 줄 요약: 1200원', { task: 'summary' }), '요약은 빠질 수 있다')
+  assert.ok(!changed('회의는 세 시', 'The meeting is at three', { task: 'rewrite', style: '영어' }))
 })
 
 test('말 알아듣기', () => {
@@ -173,7 +190,11 @@ test('말 알아듣기', () => {
   assert.equal(cmd('어제 하던 거 이어서 열어줘').type, 'resume')
   assert.equal(cmd('이번 주 뭐 했어?').type, 'weekly')
   assert.equal(cmd('이 오류 봐줘').type, 'error_help')
-  assert.deepEqual(cmd('복사한 글 번역해줘'), { type: 'clip', mode: 'translate' })
+  assert.deepEqual(cmd('복사한 글 번역해줘'), { type: 'clip', task: 'rewrite', style: 'auto' })
+  assert.deepEqual(cmd('복사한 글 일본어로 번역해줘'), { type: 'clip', task: 'rewrite', style: '일본어' })
+  assert.deepEqual(cmd('복사한 글 맞춤법 고쳐줘'), { type: 'clip', task: 'rewrite', style: '맞춤법' })
+  assert.deepEqual(cmd('복사한 글 정리해줘'), { type: 'clip', task: 'summary', style: '' })
+  assert.deepEqual(cmd('복사한 글'), { type: 'clip', task: null, style: '' })
   assert.equal(cmd('이 글 요약해줘').type, 'summarize')
   assert.equal(cmd('다운로드 폴더 정리해줘').type, 'downloads')
   assert.equal(cmd('컴퓨터 왜 이렇게 느려').type, 'resource')

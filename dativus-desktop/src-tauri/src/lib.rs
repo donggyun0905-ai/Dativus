@@ -231,6 +231,7 @@ pub fn run() {
             helper::dativus_chat,
             helper::dativus_observe,
             helper::dativus_screen,
+            helper::dati_assist,
             helper::server_status,
             helper::voice_status,
             helper::voice_speak,

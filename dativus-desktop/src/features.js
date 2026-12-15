@@ -6,7 +6,7 @@ import { canReopen, resumeItems } from './engine/resume.js'
 import { weeklyDue, weeklyText } from './engine/weekly.js'
 import { createGrowth, createMood } from './engine/mood.js'
 import { createResourceWatch, usageText } from './engine/resource.js'
-import { MODE_LABEL, buildPrompt, errorLines } from './engine/assist.js'
+import { CHOICES, buildPrompt, errorLines, maskSecrets, numbersChanged, translateStyle } from './engine/assist.js'
 import { keepUrl } from './engine/timeline.js'
 
 const RESOURCE_EVERY_MS = 30_000
@@ -104,7 +104,8 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     })
   }
 
-  // ── 글 정리·오류 설명: 이 PC의 모델 먼저 ───────────────────
+  // ── 글 정리·오류 설명: 서버의 로컬 qwen(/api/v1/dati/assist), 안 되면 이 PC의 모델 ──
+  // 화면·탭·복사한 글은 바깥 AI로 보내지 않는다. 그래서 일반 대화(dativus_chat)로는 넘기지 않는다
   function answerCard(title, text) {
     open({
       title, note: text,
@@ -114,25 +115,24 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
       ],
     })
   }
-  async function runModel(mode, text, title) {
-    const prompt = buildPrompt(mode, text)
+  async function assist(job, raw, title) {
+    const text = maskSecrets(raw)
     close()
-    showText('이 PC의 모델로 보는 중... 처음에는 1~2분 걸려.', 0)
-    const answer = await call('local_llm', { prompt })
-    if (answer) { showText('다 됐어!', 3_000); answerCard(title, answer); return }
-    showText('', 1)
-    open({
-      title: '서버로 보내도 될까?',
-      note: '이 PC에 쓸 모델이 없어. Dativus 서버로 보내면 바깥 AI가 읽고, 대화 기록에도 남아.',
-      actions: [
-        { label: '보내기', main: true, run: act(async () => {
-          close()
-          const r = await call('dativus_chat', { query: prompt, prevQuery: null, prevAgent: null })
-          answerCard(title, r.answer || '답이 비어 있어.')
-        }) },
-        { label: '그만', run: close },
-      ],
-    })
+    showText('읽어 보는 중... 조금 걸릴 수 있어.', 0)
+    let answer = null
+    try {
+      const r = await call('dati_assist', { task: job.task, text, style: job.style || '' })
+      answer = r?.result && r.result + (r.clipped ? '\n\n(글이 길어서 앞과 뒤만 봤어)' : '')
+    } catch { /* 서버가 꺼져 있거나 아직 이 기능이 없음 → 이 PC의 모델 */ }
+    if (!answer) {
+      showText('서버 모델이 답이 없어서 이 PC 모델로 하는 중... 처음에는 1~2분 걸려.', 0)
+      answer = await call('local_llm', { prompt: buildPrompt(job, text) })
+    }
+    if (!answer) { showText('지금은 쓸 수 있는 모델이 없어... 서버가 켜지면 다시 해 줘.'); return }
+    if (job.task !== 'error' && numbersChanged(text, answer, job)) {
+      showText('숫자나 시간이 원문과 달라진 것 같아. 보내기 전에 꼭 확인해!', 15_000, 'sad')
+    } else showText('다 됐어!', 3_000)
+    answerCard(title, answer)
   }
   /** 복사했거나 끌어다 놓은 글 */
   function textCard(text) {
@@ -140,14 +140,15 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     if (!t) { showText('복사한 글이 없어. 글을 먼저 복사해 줘.'); return }
     open({
       title: '이 글로 뭐 할까?',
-      note: t.length > 160 ? t.slice(0, 160) + '…' : t,
-      actions: Object.entries(MODE_LABEL).map(([mode, label]) => ({ label, run: act(() => runModel(mode, t, label)) })),
+      note: t.length > 120 ? t.slice(0, 120) + '…' : t,
+      actions: CHOICES.map((c) => ({ label: c.label, run: act(() => assist(c, t, c.label)) })),
     })
   }
-  async function clip(mode) {
+  async function clip({ task, style }) {
     const t = (await call('clipboard_text')).trim()
-    if (!mode || !t) { textCard(t); return }
-    await runModel(mode, t, MODE_LABEL[mode])
+    if (!task || !t) { textCard(t); return }
+    const job = { task, style: style === 'auto' ? translateStyle(t) : style }
+    await assist(job, t, CHOICES.find((c) => c.task === job.task && c.style === job.style).label)
   }
   async function errorHelp() {
     close()
@@ -158,7 +159,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     open({
       title: '이 오류 맞아?',
       note: lines,
-      actions: [{ label: '설명해 줘', main: true, run: act(() => runModel('error', lines, '오류 설명')) }, { label: '아니야', run: close }],
+      actions: [{ label: '설명해 줘', main: true, run: act(() => assist({ task: 'error' }, lines, '오류 설명')) }, { label: '아니야', run: close }],
     })
   }
   async function summarizeTab() {
@@ -167,7 +168,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     let text = await call('browser_read', { client: tab.client, tabId: tab.tabId }).catch(() => null)
     if (text == null) text = (await call('browser_tabs').catch(() => [])).find((t) => t.client === tab.client && t.tabId === tab.tabId)?.text
     if (!text || text.length < 200) { showText('이 페이지는 글을 읽을 수 없거나 너무 짧아.'); return }
-    await runModel('summary', text, '세 줄 요약')
+    await assist({ task: 'summary' }, text, '세 줄 요약')
   }
 
   // ── PC 관리 ───────────────────────────────────────────────
@@ -208,7 +209,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     resume: () => resumeCard(),
     weekly: () => weeklyCard(),
     error_help: errorHelp,
-    clip: (c) => clip(c.mode),
+    clip,
     summarize: summarizeTab,
     downloads: downloadsCard,
     resource: async () => showText(usageText(await call('resource_usage'))),
@@ -226,7 +227,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
         { label: '할 일 보기', run: go('memo_list') },
         { label: '이 창 나중에', run: go('memo_add', { text: '' }) },
         { label: '화면 오류 설명', run: go('error_help') },
-        { label: '복사한 글', run: go('clip', { mode: null }) },
+        { label: '복사한 글', run: go('clip') },
         { label: '보던 글 요약', run: go('summarize') },
         { label: '주간 회고', run: go('weekly') },
         { label: 'PC 상태', run: go('resource') },
