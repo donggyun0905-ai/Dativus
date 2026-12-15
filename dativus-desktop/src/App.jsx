@@ -24,7 +24,8 @@ const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 �
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
 
-const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
+// 설정 '목소리 테스트'용: 이 캐릭터가 실제로 소리 내는 대사만
+const voiceTestIds = (look) => Object.keys(TRIGGERS).filter((k) => TRIGGERS[k].voice && (look.moods || TRIGGERS[k].tone === 'default'))
 // 확장이 보낸 탭을 뜻으로 고르기 좋게 한 줄로: 제목 · 프로필 · 사이트 · 본문 앞부분
 function browserTabLabel(t) {
   let host = ''
@@ -729,7 +730,7 @@ export default function App() {
   }
   const DO = {
     reset: () => { for (const [k, v] of Object.entries(SETTING_DEFAULTS)) change(k, v); note('처음 값으로 되돌렸어요.') },
-    voice_test: () => { react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) },
+    voice_test: () => { const ids = voiceTestIds(lookNow.current); react(ids[Math.floor(Math.random() * ids.length)]) },
     clear_timeline: () => { timeline.clear(); store.set('timeline_outbox', []); note('본 창과 탭 기록을 지웠어요.') },
     clear_memos: () => { features.clear('memos'); note('할 일과 알림을 지웠어요.') },
     clear_research: () => { features.clear('research'); note('조사한 것을 지웠어요.') },
