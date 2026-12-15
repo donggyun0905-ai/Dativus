@@ -72,10 +72,36 @@ def clean_output(text: str) -> str:
     return t
 
 
+# 같은 한국어 안에서 말투만 바꾸는 것: 숫자·시각이 그대로여야 한다
+SAME_LANG_STYLES = {"존댓말", "반말", "업무용", "맞춤법"}
+_HOUR_WORDS = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8,
+               "아홉": 9, "열": 10, "열한": 11, "열두": 12}
+_HOUR_RE = re.compile(r"(열한|열두|다섯|여섯|일곱|여덟|아홉|한|두|세|네|열)\s*시(?![작간험키])")
+
+
+def numbers_in(text: str) -> list[int]:
+    """글 속 숫자와 '세 시' 같은 시각 말. 오후 14시처럼 24시 표기는 12를 빼서 같은 시각으로 본다"""
+    t = text or ""
+    nums = [int(n) for n in re.findall(r"\d+", t)]
+    nums += [_HOUR_WORDS[w] for w in _HOUR_RE.findall(t)]
+    return sorted(n - 12 if 13 <= n <= 23 and re.search(rf"{n}\s*시", t) else n for n in nums)
+
+
+def numbers_changed(src: str, out: str) -> bool:
+    return numbers_in(src) != numbers_in(out)
+
+
 def run(task: str, text: str, style: str, llm) -> dict:
-    """llm: 로컬 모델 (ChatOllama). 외부 모델을 넘기지 말 것."""
+    """llm: 로컬 모델 (ChatOllama). 외부 모델을 넘기지 말 것.
+    말투만 바꾸는 작업에서 숫자·시각이 바뀌면 한 번 다시 시키고, 그래도 다르면 check_numbers=True"""
     prompt = build_prompt(task, text, style)
-    out = llm.invoke(prompt)
-    content = getattr(out, "content", out)
-    return {"task": task, "style": style or None, "result": clean_output(str(content)),
-            "clipped": len((text or "").strip()) > MAX_INPUT}
+    result = clean_output(str(getattr(llm.invoke(prompt), "content", "")))
+    check = False
+    if task == "rewrite" and style in SAME_LANG_STYLES and numbers_changed(text, result):
+        retry = clean_output(str(getattr(llm.invoke(prompt), "content", "")))
+        if not numbers_changed(text, retry):
+            result = retry
+        else:
+            check = True
+    return {"task": task, "style": style or None, "result": result,
+            "clipped": len((text or "").strip()) > MAX_INPUT, "check_numbers": check}
