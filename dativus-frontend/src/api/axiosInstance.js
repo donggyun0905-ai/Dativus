@@ -18,6 +18,10 @@ async function tryRefreshToken() {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     if (isRefreshRejection(response.status, body)) {
+      // 다른 탭이 그사이 갱신했으면(보낸 refresh_token이 이미 바뀜) 그 탭이 받은 새 토큰을 쓴다
+      if (localStorage.getItem('refresh_token') !== refreshToken && localStorage.getItem('token')) {
+        return localStorage.getItem('token');
+      }
       // 토큰이 정말 거절됨 → 다시 로그인
       localStorage.removeItem('token');
       localStorage.removeItem('refresh_token');
