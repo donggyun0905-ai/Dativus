@@ -12,7 +12,7 @@ import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
-import { isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds, onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical, focusSelf } from './platform.js'
+import { isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds, onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical, focusSelf, setPenCovered } from './platform.js'
 import './App.css'
 
 const WIN_W = 260
@@ -255,6 +255,13 @@ export default function App() {
     onMood: setMoodLevel,
   }), [timeline, showText, pointAt])
   useEffect(() => { setMoodLevel(features.moodLevel()) }, [features])
+
+  // 메뉴·카드·설명서가 깃펜 자리를 덮으면 깃펜 대신 그쪽이 눌리게
+  const covered = !!(menu || card || guide)
+  useEffect(() => { setPenCovered(covered).catch(() => {}) }, [covered])
+  // 답이 끝나면 입력 칸에 바로 이어서 쓸 수 있게 (기다리는 동안 잠겨서 초점이 풀린다)
+  const chatInput = useRef(null)
+  useEffect(() => { if (!thinking && chatOpen) chatInput.current?.focus() }, [thinking, chatOpen])
 
   // 기다리는 동안 깃펜이 글씨 쓰는 동작으로 로딩을 가린다 (목소리 첫 소리가 날 때까지 포함)
   useEffect(() => { emitAll('pen-busy', thinking || voiceWaiting) }, [thinking, voiceWaiting])
@@ -661,7 +668,7 @@ export default function App() {
       )}
       {chatOpen && (
         <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
-          <input autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
+          <input ref={chatInput} autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
             onChange={(e) => setChatText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') setChatOpen(false) }} />
         </form>

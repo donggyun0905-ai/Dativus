@@ -238,6 +238,7 @@ pub fn run() {
             helper::voice_status,
             helper::voice_speak,
             penhit::pen_clickable,
+            penhit::pen_covered,
             locate_on_screen,
             refine_point,
             list_windows,
