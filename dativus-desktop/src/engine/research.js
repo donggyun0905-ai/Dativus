@@ -3,7 +3,6 @@
 import { parseTimeQuery } from './timeline.js'
 
 const DAY = 86_400_000
-export const SITES = 4            // 여는 사이트 수
 export const MIN_TEXT = 300       // 이보다 짧으면 본문을 못 읽은 것으로 본다 (스크립트로만 그리는 페이지 등)
 const KEEP = 50
 
@@ -25,7 +24,7 @@ export function pickSites(results, max = 8) {
 }
 
 /** 본문을 읽은 사이트를 먼저, 모자라면 못 읽은 것도 (열어는 준다) */
-export function chooseSites(pages, n = SITES) {
+export function chooseSites(pages, n) {
   const ok = pages.filter((p) => p.text.length >= MIN_TEXT)
   return [...ok, ...pages.filter((p) => p.text.length < MIN_TEXT)].slice(0, n)
 }

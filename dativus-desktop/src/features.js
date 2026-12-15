@@ -8,8 +8,9 @@ import { createGrowth, createMood } from './engine/mood.js'
 import { createResourceWatch, usageText } from './engine/resource.js'
 import { CHOICES, buildPrompt, errorLines, maskSecrets, numbersChanged, translateStyle } from './engine/assist.js'
 import { keepUrl } from './engine/timeline.js'
+import { DEFAULTS, isQuiet } from './engine/settings.js'
 import { briefing, todoLabel } from './engine/briefing.js'
-import { MIN_TEXT, SITES, chooseSites, compareLines, comparePrompt, createResearch, findResearch, pickSites, researchText, searchUrl } from './engine/research.js'
+import { MIN_TEXT, chooseSites, compareLines, comparePrompt, createResearch, findResearch, pickSites, researchText, searchUrl } from './engine/research.js'
 import { decodePage, pageText, parseResults } from './webtext.js'
 
 const RESOURCE_EVERY_MS = 30_000
@@ -28,9 +29,10 @@ const MOOD_TEXT = { happy: '기분 최고야', normal: '그냥 그래', sad: '�
  * @param {(rect:number[]|null,label:string)=>void} d.point  깃펜으로 가리키기
  * @param {(level:string)=>void} d.onMood
  * @param {(t:number)=>string} d.dayKey
+ * @param {()=>object} d.opts  지금 설정 (engine/settings.js)
  */
-export function createFeatures({ store, timeline, call, showText, setCard, busy, point, onMood, dayKey, now = Date.now }) {
-  const focus = createFocus({ store, now })
+export function createFeatures({ store, timeline, call, showText, setCard, busy, point, onMood, dayKey, opts = () => DEFAULTS, now = Date.now }) {
+  const focus = createFocus({ store, now, breakMin: () => opts().breakMin })
   const memos = createMemos({ store, now })
   const mood = createMood({ store, now })
   const growth = createGrowth({ store, now })
@@ -143,7 +145,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   }
   /** 답 또는 null(쓸 모델이 없음). onLocal: 이 PC의 모델로 넘어갈 때 */
   async function model(job, text, onLocal) {
-    try {
+    if (!opts().localOnly) try {
       const r = await call('dati_assist', { task: job.task, text, style: job.style || '' })
       if (r?.result) return r.result + (r.clipped ? '\n\n(글이 길어서 앞과 뒤만 봤어)' : '')
     } catch { /* 서버가 꺼져 있거나 아직 이 기능이 없음 → 이 PC의 모델 */ }
@@ -154,7 +156,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     const text = maskSecrets(raw)
     close()
     showText('읽어 보는 중... 조금 걸릴 수 있어.', 0)
-    const answer = await model(job, text, () => showText('서버 모델이 답이 없어서 이 PC 모델로 하는 중... 처음에는 1~2분 걸려.', 0))
+    const answer = await model(job, text, () => showText(opts().localOnly ? '이 PC 모델로 읽는 중... 처음에는 1~2분 걸려.' : '서버 모델이 답이 없어서 이 PC 모델로 하는 중... 처음에는 1~2분 걸려.', 0))
     if (!answer) { showText('지금은 쓸 수 있는 모델이 없어... 서버가 켜지면 다시 해 줘.'); return }
     if (job.task !== 'error' && numbersChanged(text, answer, job)) {
       showText('숫자나 시간이 원문과 달라진 것 같아. 보내기 전에 꼭 확인해!', 15_000, 'sad')
@@ -211,7 +213,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
       return
     }
     const pages = await Promise.all(found.map(async (s) => ({ ...s, text: await readPage(s.url).then(pageText).catch(() => '') })))
-    const sites = chooseSites(pages, SITES)
+    const sites = chooseSites(pages, opts().sites)
     const tab = timeline.latest()?.tab
     for (const s of sites) { await openTab(s.url, tab).catch(() => {}); await wait(400) }
 
@@ -286,7 +288,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   }
 
   function startFocus(min) {
-    const f = focus.start(min)
+    const f = focus.start(min ?? opts().focusMin)
     close()
     showText(`${f.min}분 집중 시작! 딴짓하면 나 삐질 거야.`)
   }
@@ -323,7 +325,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
         { label: '오늘 브리핑', run: go('briefing') },
         { label: '이어하기', run: go('resume') },
         { label: '조사한 것', run: go('research_list') },
-        focus.get() ? { label: `집중 끝내기 (${focus.leftMin()}분)`, run: go('focus_stop') } : { label: '50분 집중', run: go('focus_start', { min: 50 }) },
+        focus.get() ? { label: `집중 끝내기 (${focus.leftMin()}분)`, run: go('focus_stop') } : { label: `${opts().focusMin}분 집중`, run: go('focus_start', { min: null }) },
         { label: '할 일 보기', run: go('memo_list') },
         { label: '이 창 나중에', run: go('memo_add', { text: '' }) },
         { label: '화면 오류 설명', run: go('error_help') },
@@ -357,26 +359,29 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     if (f?.type === 'warn') { feel('focus_warn'); showText(`집중한다며... ${focus.leftMin()}분 남았어.`, 8_000, 'sad') }
     else if (f?.type === 'done') {
       feel('focus_done')
-      showText(f.late ? `${f.min}분 집중, 내가 꺼져 있는 동안 끝났어.` : `${f.min}분 끝! ${f.warned ? `딴짓 ${f.warned}번은 봐줄게. ` : '한 번도 딴짓 안 했네! '}10분 쉬자.`, 15_000)
+      showText(f.late ? `${f.min}분 집중, 내가 꺼져 있는 동안 끝났어.` : `${f.min}분 끝! ${f.warned ? `딴짓 ${f.warned}번은 봐줄게. ` : '한 번도 딴짓 안 했네! '}${opts().breakMin}분 쉬자.`, 15_000)
     } else if (f?.type === 'break_over') showText('쉬는 시간 끝! 다시 해 볼까?', 10_000)
 
     if (s.away) return
     const up = growth.tick(gap)
     if (up) showText(`우리 같이 보낸 시간이 ${up.hours}시간이 됐어. 이제 ${up.name}야!\n${up.lines[0]}`, 15_000)
 
-    if (s.w && !s.w.own) {
+    // 여기부터는 Dati가 먼저 거는 말: 설정에서 끄거나 조용한 시간이면 하지 않는다
+    const o = opts()
+    if (isQuiet(o, t)) return
+    if (o.sayMemo && s.w && !s.w.own) {
       const m = memos.onWindow({ app: s.w.app, title: s.tab?.title || s.w.title, url: s.tab ? keepUrl(s.tab.url) : '' })
       if (m) showText(`여기서 하려던 거 있잖아: ${memoLabel(m).slice(0, 60)}`, 12_000)
     }
 
     const day = dayKey(t)
-    if (store.get('briefed') !== day && !cardOpen) {
+    if (o.sayBriefing && store.get('briefed') !== day && !cardOpen) {
       store.set('briefed', day)
       briefingCard()
     }
-    if (!cardOpen && weeklyDue(store, t)) weeklyCard('이번 주 수고했어!')
+    if (o.sayWeekly && !cardOpen && weeklyDue(store, t)) weeklyCard('이번 주 수고했어!')
 
-    if (t - lastResource >= RESOURCE_EVERY_MS) {
+    if (o.sayPc && t - lastResource >= RESOURCE_EVERY_MS) {
       lastResource = t
       call('resource_usage').then((u) => { const r = resource.tick(u); if (r) showText(r.text, 12_000) }).catch(() => {})
     }
@@ -388,5 +393,9 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     return l[Math.floor(rng() * l.length)]
   }
 
-  return { run, start, tick, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
+  /** 설정창: 몇 개 있는지, 모두 지우기 */
+  const counts = () => ({ memos: memos.all().length, research: studies.all().length })
+  const clear = (what) => { close(); store.set(what, []) }
+
+  return { run, start, tick, counts, clear, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
 }

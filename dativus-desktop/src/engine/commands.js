@@ -63,7 +63,7 @@ export function localCommand(q, t = Date.now()) {
     if (/집중\s*(?:타이머|모드)?\s*(?:을|를)?\s*(그만|취소|중지|꺼|끝|멈춰)/.test(s)) return { type: 'focus_stop' }
     m = s.match(/(\d+|한|두|세)\s*(시간|분)\s*(반)?\s*(?:동안|만)?\s*집중/) || s.match(/집중\s*(?:타이머|모드)?\s*(\d+|한|두|세)\s*(시간|분)\s*(반)?/)
     if (m) return { type: 'focus_start', min: n(m[1]) * (m[2] === '시간' ? 60 : 1) + (m[2] === '시간' && m[3] ? 30 : 0) }
-    if (/^집중\s*(타이머|모드)?\s*(을|를)?\s*(시작|켜|할래|하자|할게)?\s*(해\s*)?(줘)?[.!]*$/.test(s)) return { type: 'focus_start', min: 50 }
+    if (/^집중\s*(타이머|모드)?\s*(을|를)?\s*(시작|켜|할래|하자|할게)?\s*(해\s*)?(줘)?[.!]*$/.test(s)) return { type: 'focus_start', min: null }
   }
 
   if (/^(할\s*일|메모|알림)\s*(목록|리스트)?\s*(좀\s*)?(보여\s*줘?|알려\s*줘|목록|뭐\s*있(어|지))[.!?]*$/.test(s)) return { type: 'memo_list' }

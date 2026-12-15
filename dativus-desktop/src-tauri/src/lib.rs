@@ -137,6 +137,35 @@ fn handle_links(app: &tauri::AppHandle, urls: Vec<String>) {
     }
 }
 
+/// 설정창. 이미 떠 있으면 앞으로 가져온다 (창 모양은 tauri.conf.json의 "settings")
+#[tauri::command]
+async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let conf = app.config().app.windows.iter().find(|w| w.label == "settings").cloned().ok_or("설정창 정보가 없어요")?;
+    tauri::WebviewWindowBuilder::from_config(&app, &conf)
+        .and_then(|b| b.build())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Dati 크기(1 = 260x420)와 항상 위. 그림 크기는 화면 쪽(CSS zoom)이 맞춘다
+#[tauri::command]
+async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool) -> Result<(), String> {
+    use tauri::Manager;
+    let scale = scale.clamp(0.5, 2.0);
+    let main = app.get_webview_window("main").ok_or("Dati 창이 없어요")?;
+    main.set_size(tauri::LogicalSize::new(260.0 * scale, 420.0 * scale)).map_err(|e| e.to_string())?;
+    for w in [Some(main), app.get_webview_window("pen")].into_iter().flatten() {
+        w.set_always_on_top(on_top).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// 지금 로그인 상태 (화면 표시용: 토큰은 넘기지 않는다)
 #[tauri::command]
 fn session_info() -> serde_json::Value {
@@ -255,6 +284,9 @@ pub fn run() {
             pcinfo::open_url,
             pcinfo::launch_app,
             pcinfo::local_llm,
+            pcinfo::about_info,
+            open_settings,
+            set_look,
             research::research_fetch,
             autostart::autostart_get,
             autostart::autostart_set,

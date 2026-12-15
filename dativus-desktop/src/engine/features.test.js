@@ -179,7 +179,7 @@ test('말 알아듣기', () => {
   const cmd = (q) => localCommand(q, t)
   assert.deepEqual(cmd('50분 집중'), { type: 'focus_start', min: 50 })
   assert.deepEqual(cmd('한 시간 반 집중할게'), { type: 'focus_start', min: 90 })
-  assert.deepEqual(cmd('집중 시작'), { type: 'focus_start', min: 50 })
+  assert.deepEqual(cmd('집중 시작'), { type: 'focus_start', min: null })
   assert.deepEqual(cmd('집중 그만'), { type: 'focus_stop' })
   assert.deepEqual(cmd('이거 나중에 해야 돼'), { type: 'memo_add', text: '' })
   assert.deepEqual(cmd('이거 나중에 리뷰해야 돼'), { type: 'memo_add', text: '리뷰해야 돼' })

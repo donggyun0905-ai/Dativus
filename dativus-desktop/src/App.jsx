@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createEngine, dayKey } from './engine/engine.js'
+import { createEngine, dayKey, DEFAULTS as ENGINE_DEFAULTS } from './engine/engine.js'
 import { BROWSERS, appKey, classify, createActivityTracker } from './engine/activity.js'
 import { createTimeline, daySummaryText, matchWords, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
 import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
 import { localCommand, isPastLookup } from './engine/commands.js'
 import { canReopen } from './engine/resume.js'
 import { createFeatures } from './features.js'
+import { DEFAULTS as SETTING_DEFAULTS, isQuiet, loadSettings, valid } from './engine/settings.js'
 import Card from './Card.jsx'
 import Guide from './Guide.jsx'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
@@ -76,22 +77,23 @@ const store = {
 }
 
 export default function App() {
-  const [settings, setSettings] = useState(() => ({
-    muted: store.get('muted') ?? false,
-    yandere: store.get('yandere') ?? true,
-    voice: store.get('voice') ?? true,     // 답을 Dati 목소리로 읽기 (서버가 이 계정에 허락했을 때만 보임)
-  }))
+  const [settings, setSettings] = useState(() => loadSettings(store))
+  const opts = useRef(settings)           // 오래 사는 함수(타이머, 기록)가 지금 설정을 읽는 곳
+  opts.current = settings
   const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
   // 창 찾기 2: 맨 앞 창·탭 기록 (PC에 7일). 끝난 구간은 Dativus → Brain_Data로 (제목·사이트 이름만)
   const timeline = useMemo(() => createTimeline({
     load: () => store.get('timeline') ?? [],
     save: (list) => store.set('timeline', list),
-    onClose: (seg) => { enqueueSegment(seg); flushTimeline() },
+    onClose: (seg) => { if (opts.current.send) { enqueueSegment(seg); flushTimeline() } },
   }), [])
   const lastTabLookup = useRef({ title: null, tab: null })
   const lastSnapshot = useRef(0)
-  const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
-  useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
+  const engine = useMemo(() => createEngine({ store }), [])
+  useEffect(() => {
+    engine.settings.yandere = settings.yandere
+    engine.settings.longWorkChance = settings.sayRest ? ENGINE_DEFAULTS.longWorkChance : 0
+  }, [engine, settings.yandere, settings.sayRest])
   const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
   const [asleep, setAsleep] = useState(false)
   const [switching, setSwitching] = useState(false)
@@ -124,6 +126,7 @@ export default function App() {
       setSay({ id, text: t.text, tone: t.tone })
       if (!t.voice) { playing.current = { id, audio: null }; setTimeout(done, 4_000); return }
       const audio = new Audio('voices/' + encodeURIComponent(t.voice))
+      audio.volume = opts.current.volume / 100
       playing.current = { id, audio }
       let fallback = setTimeout(done, 4_000)       // 음성 파일이 없으면 말풍선만 4초
       if (settings.muted) return
@@ -162,10 +165,11 @@ export default function App() {
       setUpdate(u)
       if (u && told !== u.version) {
         told = u.version
-        showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "업데이트"를 눌러 줘.`, 12_000)
+        showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "설정"에서 업데이트해 줘.`, 12_000)
       }
+      return u
     }).catch((e) => setUpdateError(String(e).slice(0, 80))) }   // 메뉴에 보이고 dati.log에도 남는다. 다음에 다시 본다
-    checkUpdateRef.current = () => { if (Date.now() - last > 60_000) check() }
+    checkUpdateRef.current = (force) => (force || Date.now() - last > 60_000 ? check() : Promise.resolve())
     const first = setTimeout(check, 20_000)
     const every = setInterval(check, 6 * 60 * 60 * 1000)
     return () => { clearTimeout(first); clearInterval(every) }
@@ -185,11 +189,27 @@ export default function App() {
   // ── 깃펜 창에 위치/인격 알리기 ──────────────────────────
   const moveDati = useCallback((x, y) => {
     setWindowPos(x, y)
-    emitAll('dati-home', { x: x + PEN_OFFSET.x, y: y + PEN_OFFSET.y })
+    const k = opts.current.size
+    emitAll('dati-home', { x: x + PEN_OFFSET.x * k, y: y + PEN_OFFSET.y * k })
   }, [])
+  // 크기와 '항상 위'. 크기를 바꾸면 발끝(아래 가운데)을 제자리에 두고 화면 밖으로 안 나가게 한다
+  const shownSize = useRef(null)
   useEffect(() => {
-    getWindowPos().then((p) => emitAll('dati-home', { x: p.x + PEN_OFFSET.x, y: p.y + PEN_OFFSET.y }))
-  }, [])
+    let off = false
+    const k = settings.size
+    const run = async () => {
+      if (isTauri) await call('set_look', { scale: k, onTop: settings.onTop })
+      const [p, b] = await Promise.all([getWindowPos(), getBounds()])
+      if (off) return
+      const d = (shownSize.current ?? 1) - k
+      shownSize.current = k
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+      if (d) moveDati(clamp(p.x + WIN_W * d / 2, b.x, b.x + b.w - WIN_W * k), clamp(p.y + WIN_H * d, b.y, b.y + b.h - WIN_H * k))
+      else emitAll('dati-home', { x: p.x + PEN_OFFSET.x * k, y: p.y + PEN_OFFSET.y * k })
+    }
+    run().catch(() => {})
+    return () => { off = true }
+  }, [settings.size, settings.onTop, moveDati])
 
   // ── 채팅 칸: 깃펜을 클릭하면 열림 (Pen.jsx → 'pen-click') ─────
   const [chatOpen, setChatOpen] = useState(false)
@@ -224,6 +244,7 @@ export default function App() {
     return () => offs.forEach((u) => u())
   }, [player])
   useEffect(() => { if (settings.muted || !settings.voice) player.stop() }, [settings.muted, settings.voice, player])
+  useEffect(() => { player.setVolume(settings.volume / 100) }, [settings.volume, player])
   const voiceReady = isTauri && voiceAvail && settings.voice && !settings.muted
   const speak = useCallback((text, tone) => {
     const t = speakableText(text)
@@ -249,7 +270,7 @@ export default function App() {
     emitAll('pen-goto', { x: p.x, y: p.y, label: (label || '').slice(0, 30) })
   }, [])
   const features = useMemo(() => createFeatures({
-    store, timeline, call, showText, setCard, dayKey,
+    store, timeline, call, showText, setCard, dayKey, opts: () => opts.current,
     point: pointAt,
     busy: async (fn) => { setThinking(true); try { return await fn() } finally { setThinking(false) } },
     onMood: setMoodLevel,
@@ -385,7 +406,7 @@ export default function App() {
           showText(`화면에서 '${target}'은 못 찾았어...`)
         }
         // 기억으로 보내기: 글자만 (이미지는 PC에 7일만 남고 보내지 않음). 실패해도 무시.
-        call('dativus_observe', {
+        if (opts.current.send) call('dativus_observe', {
           kind: 'screen_find', query: q,
           result: r.found ? `화면에서 '${r.label}'을(를) 찾음 (${r.via === 'uia' ? '앱 정보' : r.via === 'ocr' ? '화면 글자' : '뜻으로 고름'})` : `화면에서 '${target}'을(를) 못 찾음`,
           screenText: (r.screen_text || '').slice(0, 1500),
@@ -415,13 +436,19 @@ export default function App() {
     const timer = setTimeout(() => {
       call('autostart_set', { on: true }).then((on) => {
         store.set('autostartAsked', true)
-        if (on) showText('이제 컴퓨터를 켜면 나도 같이 켜질게. 싫으면 오른쪽 클릭 메뉴에서 꺼 줘.', 12_000)
+        if (on) showText('이제 컴퓨터를 켜면 나도 같이 켜질게. 싫으면 오른쪽 클릭 → 설정에서 꺼 줘.', 12_000)
       }).catch(() => {})
     }, 12_000)
     return () => clearTimeout(timer)
   }, [showText])
 
-  const emit = useCallback((ev) => react(engine.handle(ev)), [engine, react])
+  // 먼저 거는 말(인사, 잔소리)은 조용한 시간이면 하지 않는다. 엔진에는 알려서 나중에 몰아서 말하지 않게 한다
+  const emit = useCallback((ev) => {
+    if (ev.type === 'activity' && !opts.current.saySlack) return Promise.resolve()
+    const id = engine.handle(ev)
+    const self = ev.type === 'activity' || ev.type === 'idle_tick'
+    return self && isQuiet(opts.current) ? Promise.resolve() : react(id)
+  }, [engine, react])
   const emitRef = useRef(emit)
   useEffect(() => { emitRef.current = emit }, [emit])
 
@@ -452,10 +479,10 @@ export default function App() {
           }
         }
         const tab = w && BROWSERS.includes(appKey(w.app)) ? lastTabLookup.current.tab : null
-        timeline.observe(w ? { app: w.app, title: w.title, path: w.path, own: w.own, category: category || 'other', tab } : null)
+        timeline.observe(w && opts.current.record ? { app: w.app, title: w.title, path: w.path, own: w.own, category: category || 'other', tab } : null)
         features.tick({ w, tab, category, streakSec, away })
         // 한 창에 오래 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 보낸다 (같은 구간은 서버에서 마지막 것만 남음)
-        if (Date.now() - lastSnapshot.current > 5 * 60_000) {
+        if (opts.current.send && Date.now() - lastSnapshot.current > 5 * 60_000) {
           lastSnapshot.current = Date.now()
           const snap = timeline.snapshot()
           if (snap) { enqueueSegment(snap); flushTimeline() }
@@ -575,8 +602,8 @@ export default function App() {
       vy += 2200 * dt                       // 중력
       vx *= 0.985; vy *= 0.985              // 공기 저항
       x += vx * dt; y += vy * dt
-      const minX = bounds.x, maxX = bounds.x + bounds.w - WIN_W
-      const minY = bounds.y, maxY = bounds.y + bounds.h - WIN_H
+      const minX = bounds.x, maxX = bounds.x + bounds.w - WIN_W * opts.current.size
+      const minY = bounds.y, maxY = bounds.y + bounds.h - WIN_H * opts.current.size
       if (x < minX) { x = minX; vx = -vx * 0.5 }
       if (x > maxX) { x = maxX; vx = -vx * 0.5 }
       if (y < minY) { y = minY; vy = -vy * 0.5 }
@@ -621,8 +648,60 @@ export default function App() {
     p.travel += Math.abs(dx)
   }
 
-  // ── 설정 메뉴 (우클릭) ───────────────────────────────────
-  const toggle = (k) => setSettings((s) => { const n = { ...s, [k]: !s[k] }; store.set(k, n[k]); return n })
+  // ── 설정창 (Settings.jsx): 값은 여기서만 바꾸고 저장한다 ──────
+  const logout = async () => {
+    await call('logout').catch(() => {})
+    setLogin({ loggedIn: false })
+    showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
+  }
+  const refreshStatus = () => {
+    if (!isTauri) return
+    call('session_info').then(setLogin).catch(() => setLogin(null))
+    call('autostart_get').then(setAutostart).catch(() => {})   // 작업 관리자에서 바꿨을 수도 있다
+    checkVoice()
+  }
+  const note = (text) => emitAll('settings-note', text)
+  const change = (k, v) => {
+    if (k === 'autostart') {
+      store.set('autostartAsked', true)
+      call('autostart_set', { on: !!v }).then(setAutostart).catch((e) => note(String(e?.message ?? e)))
+      return
+    }
+    if (!valid(k, v)) return
+    store.set(k, v)
+    // 기록이나 보내기를 끄면 아직 안 보낸 것도 보내지 않는다
+    if (k === 'record' && !v) timeline.observe(null)
+    if ((k === 'send' || k === 'record') && !v) store.set('timeline_outbox', [])
+    setSettings((s) => ({ ...s, [k]: v }))
+  }
+  const DO = {
+    reset: () => { for (const [k, v] of Object.entries(SETTING_DEFAULTS)) change(k, v); note('처음 값으로 되돌렸어요.') },
+    voice_test: () => { react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) },
+    clear_timeline: () => { timeline.clear(); store.set('timeline_outbox', []); note('본 창과 탭 기록을 지웠어요.') },
+    clear_memos: () => { features.clear('memos'); note('할 일과 알림을 지웠어요.') },
+    clear_research: () => { features.clear('research'); note('조사한 것을 지웠어요.') },
+    logout,
+    check_update: () => checkUpdateRef.current?.(true).then((u) => u !== undefined && note(u ? `새 버전 ${u.version}이 있어요.` : '최신 버전이에요.')),
+    install_update: installUpdate,
+  }
+  const sendState = () => emitAll('settings-state', {
+    settings, autostart, login, server, voiceAvail, update, updating, updateError,
+    counts: { timeline: timeline.all().length, ...features.counts() },
+  })
+  const desk = useRef({})
+  desk.current = {
+    hello: () => { refreshStatus(); sendState() },
+    set: ({ k, v }) => change(k, v),
+    do: (name) => { if (Object.hasOwn(DO, name)) Promise.resolve(DO[name]()).then(() => desk.current.send()) },
+    send: sendState,
+  }
+  useEffect(() => {
+    const offs = []
+    let alive = true
+    for (const k of ['hello', 'set', 'do']) listenAll(`settings-${k}`, (p) => desk.current[k](p)).then((u) => (alive ? offs.push(u) : u()))
+    return () => { alive = false; offs.forEach((u) => u()) }
+  }, [])
+  useEffect(() => { desk.current.send() }, [settings, autostart, login, server, voiceAvail, update, updating, updateError])
 
   // 특별한 말투가 아닐 때는 기분을 따른다 (오래 안 놀아 주면 슬픈 표정)
   const tone = say && say.tone !== 'default' ? say.tone : moodLevel === 'sad' ? 'sad' : 'default'
@@ -648,13 +727,11 @@ export default function App() {
     paused={asleep} width={CHAR_W} height={CHAR_H} />
 
   return (
-    <div className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => {
+    <div style={settings.size === 1 ? undefined : { zoom: settings.size }} className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => {
       e.preventDefault()
       setMenu((m) => !m)
-      if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
-      if (isTauri) call('autostart_get').then(setAutostart).catch(() => {})   // 작업 관리자에서 바꿨을 수도 있다
+      refreshStatus()
       checkUpdateRef.current?.()
-      if (isTauri) checkVoice()
     }}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
       onDrop={(e) => { e.preventDefault(); features.textCard(e.dataTransfer.getData('text/plain')) }}>
@@ -694,34 +771,10 @@ export default function App() {
           )}
           <button onClick={() => { setMenu(false); setGuide(false); features.toolsCard() }}>도와줘</button>
           <button onClick={() => { setMenu(false); setChatOpen(false); features.close(); setGuide(true) }}>설명서</button>
-          {isTauri && autostart != null && (
-            <button onClick={() => {
-              setMenu(false)
-              call('autostart_set', { on: !autostart })
-                .then((on) => { setAutostart(on); showText(on ? '이제 컴퓨터를 켜면 나도 같이 켜질게.' : '이제 혼자 켜지지 않을게. 보고 싶으면 불러 줘...') })
-                .catch((e) => showText(String(e?.message ?? e)))
-            }}>컴퓨터 켤 때 같이 켜기: {autostart ? '켜짐' : '꺼짐'}</button>
-          )}
-          <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
-          <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
-          <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
-          {voiceAvail && (
-            <button onClick={() => toggle('voice')}>목소리로 읽기 {settings.voice ? '끄기' : '켜기'}</button>
-          )}
+          {isTauri && <button onClick={() => { setMenu(false); call('open_settings').catch((e) => showText(String(e?.message ?? e))) }}>설정{update ? ' (새 버전 있음)' : ''}</button>}
           {isTauri && login?.loggedIn && (
-            <button onClick={async () => {
-              setMenu(false)
-              await call('logout').catch(() => {})
-              setLogin({ loggedIn: false })
-              showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
-            }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
-          )}
-          {isTauri && update && (
-            <button disabled={updating} onClick={installUpdate}>업데이트 ({update.version})</button>
-          )}
-          {isTauri && !update && updateError && (
-            <div className="menu-status" title={updateError}>업데이트 확인 실패</div>
+            <button onClick={() => { setMenu(false); logout() }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
           )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>

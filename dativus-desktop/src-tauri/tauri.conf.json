@@ -40,6 +40,18 @@
         "focus": false,
         "focusable": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
+      },
+      {
+        "label": "settings",
+        "title": "Dati 설정",
+        "url": "index.html#settings",
+        "create": false,
+        "width": 720,
+        "height": 560,
+        "minWidth": 600,
+        "minHeight": 420,
+        "center": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

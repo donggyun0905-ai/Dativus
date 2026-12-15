@@ -4,7 +4,8 @@
   "description": "Dati 창과 깃펜 창이 쓰는 권한: 창 이동, 위치/모니터 조회, 클릭 통과, 창 사이 이벤트, 닫기",
   "windows": [
     "main",
-    "pen"
+    "pen",
+    "settings"
   ],
   "permissions": [
     "core:default",

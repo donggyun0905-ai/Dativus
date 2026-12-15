@@ -36,7 +36,14 @@ pub fn pen_covered(on: bool) {
 #[cfg(windows)]
 mod z {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, SetWindowPos, GW_HWNDPREV, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GetWindowLongW, SetWindowPos, GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+    };
+
+    fn topmost(h: HWND) -> bool {
+        let style = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
+        style & WS_EX_TOPMOST.0 != 0
+    }
 
     /// a가 b보다 위에 있는지
     pub fn above(a: HWND, b: HWND) -> bool {
@@ -50,10 +57,16 @@ mod z {
         false
     }
 
-    /// a를 b보다 위로. 초점은 건드리지 않는다
+    /// a를 b 바로 위로. 초점은 건드리지 않는다.
+    /// 맨 위가 아니라 바로 위: '항상 위'를 끈 Dati가 다른 창에 가려 있을 때 깃펜만 튀어나오지 않게
     pub fn raise(a: HWND, b: HWND) {
         if !above(a, b) {
-            let _ = unsafe { SetWindowPos(a, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            let after = match unsafe { GetWindow(b, GW_HWNDPREV) } {
+                Ok(p) if topmost(p) && !topmost(b) => HWND_NOTOPMOST,
+                Ok(p) => p,
+                Err(_) => HWND_TOP,
+            };
+            let _ = unsafe { SetWindowPos(a, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
         }
     }
 }

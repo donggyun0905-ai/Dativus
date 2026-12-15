@@ -97,6 +97,8 @@ export function b64ToBytes(s) {
 // Web Audio 재생기. start(id) → chunk(id, bytes)... → end(id). 첫 소리가 나면 onFirstSound, 다 끝나면 onDone
 export function createVoicePlayer({ onFirstSound, onDone } = {}) {
   let ctx = null
+  let gain = null
+  let volume = 1
   let cur = null   // { id, stream, next, sources, ended, started }
   const finish = (c) => {
     if (cur !== c) return
@@ -110,6 +112,8 @@ export function createVoicePlayer({ onFirstSound, onDone } = {}) {
     start(id) {
       this.stop()
       ctx = ctx || new (window.AudioContext || window.webkitAudioContext)()
+      if (!gain) { gain = ctx.createGain(); gain.connect(ctx.destination) }
+      gain.gain.value = volume
       ctx.resume?.()
       cur = { id, stream: createWavStream(), next: 0, sources: new Set(), ended: false, started: false }
     },
@@ -123,7 +127,7 @@ export function createVoicePlayer({ onFirstSound, onDone } = {}) {
       ab.copyToChannel(samples, 0)
       const src = ctx.createBufferSource()
       src.buffer = ab
-      src.connect(ctx.destination)
+      src.connect(gain)
       const at = Math.max(ctx.currentTime + 0.05, c.next)
       src.start(at)
       c.next = at + ab.duration
@@ -144,6 +148,8 @@ export function createVoicePlayer({ onFirstSound, onDone } = {}) {
       for (const s of c.sources) { try { s.stop() } catch { /* 이미 끝남 */ } }
       onDone?.(c.id)
     },
+    /** 0~1 */
+    setVolume(v) { volume = v; if (gain) gain.gain.value = v },
     get playingId() { return cur?.id ?? null },
   }
 }

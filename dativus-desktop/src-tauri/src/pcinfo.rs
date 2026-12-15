@@ -178,6 +178,16 @@ pub async fn local_llm(prompt: String) -> Result<Option<String>, String> {
     Ok(Some(v["message"]["content"].as_str().unwrap_or("").trim().to_string()))
 }
 
+/// 설정창의 '연결과 업데이트'
+#[tauri::command]
+pub async fn about_info(app: tauri::AppHandle) -> serde_json::Value {
+    serde_json::json!({
+        "version": app.package_info().version.to_string(),
+        "model": local_model().await,
+        "browsers": crate::tabsbridge::connected(),
+    })
+}
+
 #[cfg(windows)]
 mod win {
     use super::{Top, Usage};

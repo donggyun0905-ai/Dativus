@@ -117,7 +117,10 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
   /** Dati를 누르기 직전까지 보던 창 (메모를 붙일 창). 없으면 null */
   const latest = () => (current ? { ...current } : null)
 
-  return { observe, close, all, snapshot, latest }
+  /** 기록을 모두 지운다 (설정창) */
+  function clear() { segments = []; current = null; save(segments) }
+
+  return { observe, close, all, snapshot, latest, clear }
 }
 
 // ── 시간 표현 읽기 ───────────────────────────────────────────────
