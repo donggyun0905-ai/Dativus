@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
+from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
 from database.postgres import get_user_persona
 from database.graph_store import (
@@ -335,31 +336,39 @@ def _needs_clarification_precheck(query: str, history_list: list = None) -> bool
 
 
 def _check_and_generate_clarification(query: str, history_str: str) -> dict | None:
-    """모호한 질문인지 로컬 LLM으로 판단. 모호하면 역질문+선택지 반환, 아니면 None."""
-    prompt = f"""You must output valid JSON only. No explanation, no markdown.
+    """모호한 질문인지 로컬 LLM으로 판단. 모호하면 역질문+선택지 반환, 아니면 None.
 
-Task: Decide if the user question is ambiguous and needs clarification.
+    대상(무엇에 대한 질문인지)이 빠졌을 때만 되묻는다. 답이 여러 개일 수 있거나 조건이 덜 적혔다는
+    이유로는 되묻지 않는다. 먼저 대상을 적게 한 뒤(subject) 판단시켜야 분명한 질문을 되묻지 않는다.
+    """
+    prompt = f"""사용자 질문에 "무엇에 대한 질문인지"가 적혀 있는지 판단하고 JSON만 출력하세요.
 
-Previous conversation: {history_str[:300] if history_str else "none"}
-User question: {query}
+[판단 방법]
+1. 질문이나 이전 대화에서 질문의 대상(제품, 기술, 주제, 할 일)을 찾아 subject에 그대로 옮겨 적습니다.
+   "이거", "그거", "저거", "둘", "좋은 거"처럼 가리키기만 하는 말은 대상이 아닙니다. 대상이 없으면 "".
+2. subject가 있으면 needed는 false입니다. 답이 여러 개일 수 있거나 조건이 덜 적혀 있어도 되묻지 않습니다.
+3. subject가 ""일 때만 needed는 true이고, 빠진 대상을 묻는 질문과 선택지를 만듭니다.
 
-Rules:
-- If the question has pronouns (이거/그거/이것 etc.) with unclear referent → needed: true
-- If the question is too broad and multiple interpretations are possible → needed: true
-- If the question is specific enough to answer directly → needed: false
+[예시]
+질문: 노션이랑 옵시디언 중에 회의록 쓰기엔 뭐가 나아?
+{{"subject": "노션과 옵시디언", "needed": false}}
+질문: 자취생이 쓸 밥솥 추천해줘
+{{"subject": "밥솥", "needed": false}}
+질문: 엑셀에서 빈 행을 한꺼번에 지우려면 어떻게 해?
+{{"subject": "엑셀 빈 행 지우기", "needed": false}}
+질문: 이게 왜 이래?
+{{"subject": "", "needed": true, "question": "무엇이 문제인가요?", "options": ["코드 오류", "프로그램 동작", "문서 내용"], "multi_select": false}}
+질문: 어느 게 좋을까?
+{{"subject": "", "needed": true, "question": "무엇을 고르는 중인가요?", "options": ["기술 선택", "물건 구매", "일정이나 계획"], "multi_select": false}}
 
-Output format (JSON only):
-{{"needed": true, "question": "역질문 (15자 이내 한국어)", "options": ["선택지A", "선택지B", "선택지C"], "multi_select": false}}
-Or if clear:
-{{"needed": false}}
-
-Option rules: 3-4 options, each under 10 Korean characters, completely different categories."""
+[이전 대화] {history_str[:300].strip() if history_str else ""}
+[질문] {query}
+question은 한국어 20자 이내, options는 한국어로 3~4개."""
     try:
         raw = clarify_llm.invoke(prompt).content
         # 중첩 없는 단일 JSON 객체 추출
         m = re.search(r'\{.*?\}', raw, re.DOTALL)
-        result = json.loads(m.group(0)) if m else {}
-        return result if result.get("needed") else None
+        return clean_clarification(json.loads(m.group(0)) if m else {})
     except Exception as e:
         print(f"[Clarification] 모호성 판단 실패: {e}")
         return None
