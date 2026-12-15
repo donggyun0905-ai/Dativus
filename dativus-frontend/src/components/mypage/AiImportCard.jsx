@@ -1,6 +1,6 @@
 // 다른 AI(ChatGPT·Claude)와 나눈 대화를 Dati 기억으로 가져오기 (P5)
 import { useEffect, useRef, useState } from 'react';
-import { fetchWithAuth } from '../../api/axiosInstance';
+import { authFetch } from '../../api/axiosInstance';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
@@ -25,7 +25,7 @@ export default function AiImportCard() {
   const watch = (id) => {
     poll.current = setTimeout(async () => {
       try {
-        const res = await fetchWithAuth(`${AI_BASE_URL}/api/v1/memory/import/${id}`);
+        const res = await authFetch(`${AI_BASE_URL}/api/v1/memory/import/${id}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || '상태를 못 읽었어요');
         setJob(data);
@@ -43,7 +43,7 @@ export default function AiImportCard() {
     const form = new FormData();
     form.append('file', file);
     try {
-      const res = await fetchWithAuth(`${AI_BASE_URL}/api/v1/memory/import`, { method: 'POST', body: form });
+      const res = await authFetch(`${AI_BASE_URL}/api/v1/memory/import`, { method: 'POST', body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || '올리지 못했어요');
       setJob({ state: 'queued' });
@@ -58,7 +58,7 @@ export default function AiImportCard() {
   const forget = async (source) => {
     const name = source === 'chatgpt' ? 'ChatGPT' : 'Claude';
     if (!window.confirm(`가져온 ${name} 대화 조각을 지울까요? 이미 기억한 사실은 남아요.`)) return;
-    const res = await fetchWithAuth(`${AI_BASE_URL}/api/v1/memory/import?source=${source}`, { method: 'DELETE' });
+    const res = await authFetch(`${AI_BASE_URL}/api/v1/memory/import?source=${source}`, { method: 'DELETE' });
     setError(res.ok ? '' : '지우지 못했어요');
     if (res.ok) setJob({ state: 'forgot', source: name });
   };

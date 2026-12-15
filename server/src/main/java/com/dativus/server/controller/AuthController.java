@@ -59,6 +59,15 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("status", authService.desktopCodeStatus(code, auth.getName())));
     }
 
+    /** 웹: 이 계정에 Dati가 연결돼 있는지 {connected, lastSeenMinutes} */
+    @GetMapping("/desktop/status")
+    public ResponseEntity<?> desktopStatus(org.springframework.security.core.Authentication auth) {
+        if (auth == null || auth.getName() == null) {
+            return ResponseEntity.status(401).body(Map.of("error", "로그인이 필요합니다."));
+        }
+        return ResponseEntity.ok(authService.desktopStatus(auth.getName()));
+    }
+
     /** Dati 앱: 일회용 코드를 토큰으로 바꾼다 (로그인 없이 부르는 곳) */
     @PostMapping("/desktop-exchange")
     public ResponseEntity<?> desktopExchange(@RequestBody Map<String, String> request) {

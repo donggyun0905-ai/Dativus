@@ -1,0 +1,10 @@
+[Unit]
+Description=Dativus 자동 반영 5분마다
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

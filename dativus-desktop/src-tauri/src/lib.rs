@@ -1,8 +1,10 @@
+mod diag;
 mod helper;
 mod locate;
 mod winctl;
 mod tabsbridge;
 mod session;
+mod updater;
 
 use serde::Serialize;
 use user_idle::UserIdle;
@@ -24,6 +26,8 @@ struct ActiveWindow {
     title: String,
     /// 실행 파일 경로 (Steam 게임 판별용: ...\steamapps\common\...)
     path: String,
+    /// Dati 자기 창(본체·깃펜)인지. 활동 기록에서 뺀다
+    own: bool,
 }
 
 /// 지금 맨 앞에 있는 창의 앱 이름과 제목. 스크린샷은 찍지 않는다.
@@ -36,6 +40,7 @@ fn active_window() -> Result<Option<ActiveWindow>, String> {
             app: w.app_name,
             title: w.title,
             path: w.process_path.to_string_lossy().into_owned(),
+            own: w.process_id as u32 == std::process::id(),
         }})),
         Err(()) => Ok(None),
     }
@@ -121,7 +126,13 @@ async fn logout() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // 서명 공개키를 넣고 빌드했을 때만 자동 업데이트를 켠다 (updater.rs)
+    if let Some(key) = updater::pubkey() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
+    }
+    builder
+        .manage(updater::Pending::default())
         // 이미 켜져 있을 때 링크를 누르면 새로 뜨지 않고 켜진 Dati가 받는다 (deep-link보다 먼저 등록)
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             handle_links(app, argv.into_iter().filter(|a| a.starts_with("dativus://")).collect());
@@ -132,6 +143,7 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
             if let Ok(dir) = app.path().app_local_data_dir() {
+                diag::init(&dir);
                 session::init(&dir);
             }
             // 개발 중에는 설치 과정이 없으니 실행할 때 dativus:// 를 이 실행 파일에 연결한다
@@ -145,12 +157,55 @@ pub fn run() {
             app.deep_link().on_open_url(move |ev| handle_links(&handle, ev.urls().into_iter().map(|u| u.to_string()).collect()));
             Ok(())
         })
+        // 캐릭터 창(main)을 사용자가 닫으면(Alt+F4, 메뉴 '종료') 프로그램 전체를 끈다.
+        // 안 그러면 보이지 않는 깃펜 창만 남아 '이미 켜져 있음'이 된다 (2026-12-13).
+        // 사용자가 닫지 않았는데 창이 없어지면(WebView 오류, 전체 화면 게임 등) 끄지 않고 다시 띄운다.
+        // 0.2.1에서 게임 중 Dati가 혼자 꺼진 일 (2026-12-13). 이유는 dati.log에 남는다.
+        .on_window_event(|window, event| {
+            use std::sync::atomic::Ordering;
+            use tauri::Manager;
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    diag::log("사용자가 캐릭터 창 닫기 요청");
+                    diag::USER_CLOSE.store(true, Ordering::SeqCst);
+                }
+                tauri::WindowEvent::Destroyed => {
+                    let app = window.app_handle().clone();
+                    if diag::USER_CLOSE.load(Ordering::SeqCst) {
+                        diag::log("캐릭터 창 닫힘 → 종료");
+                        app.exit(0);
+                    } else if diag::may_recreate(diag::now_secs()) {
+                        diag::log("캐릭터 창이 저절로 없어짐 → 다시 띄움");
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(500));
+                            let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned();
+                            let ok = conf
+                                .and_then(|c| tauri::WebviewWindowBuilder::from_config(&app, &c).ok())
+                                .map(|b| b.build().is_ok())
+                                .unwrap_or(false);
+                            if !ok {
+                                diag::log("다시 띄우기 실패 → 종료");
+                                app.exit(1);
+                            }
+                        });
+                    } else {
+                        diag::log("10분 안에 세 번 넘게 없어짐 → 종료");
+                        app.exit(1);
+                    }
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             idle_seconds,
             active_window,
             helper::dativus_chat,
             helper::dativus_observe,
             helper::dativus_screen,
+            helper::server_status,
             locate_on_screen,
             refine_point,
             list_windows,
@@ -158,8 +213,15 @@ pub fn run() {
             browser_tabs,
             browser_activate,
             session_info,
-            logout
+            logout,
+            updater::check_update,
+            updater::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dati");
+        .build(tauri::generate_context!())
+        .expect("error while running Dati")
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { code, .. } => diag::log(&format!("종료 요청 (code {code:?})")),
+            tauri::RunEvent::Exit => diag::log("종료"),
+            _ => {}
+        });
 }

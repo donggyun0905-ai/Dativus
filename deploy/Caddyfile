@@ -1,0 +1,10 @@
+# 도메인 하나로 받아 frontend(nginx)로 넘긴다. nginx가 /api, /ai, /ws, /download를 나눈다
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy frontend:80 {
+		flush_interval -1
+	}
+	request_body {
+		max_size 1GB
+	}
+}

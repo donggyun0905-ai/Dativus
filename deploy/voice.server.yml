@@ -1,0 +1,10 @@
+# Dati 목소리 덧씌우기 (개인용). docs/voice-server.md 참고
+#   docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml -f deploy/voice.server.yml ... up -d
+# - 목소리 컨테이너(dati-voice)는 따로 띄우고 Dativus 네트워크(dativus_default)에 'dati-voice'라는 이름으로 붙는다
+# - 목소리 모델·기준 음성은 공개 저장소에 넣지 않는다
+services:
+  fastapi:
+    environment:
+      VOICE_URL: ${VOICE_URL:-http://dati-voice:9880}
+      VOICE_CACHE_DIR: /app/data/voice_cache
+      VOICE_MODEL_TAG: ${VOICE_MODEL_TAG:-v1}

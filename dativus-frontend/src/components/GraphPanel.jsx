@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { authFetch } from '../api/axiosInstance';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
@@ -94,10 +95,7 @@ export default function GraphPanel({ isOpen, width = 380, onClose, hitNodes = []
     setLoading(true);
     setError(null);
     try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${AI_BASE_URL}/api/v1/graph/data`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/data`);
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
       setGraphData(data);

@@ -78,9 +78,10 @@ class DashboardResponse(BaseModel):
 # ==========================================
 model = SentenceTransformer('BAAI/bge-m3')
 _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-local_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=1500, base_url=_ollama_url)
+_local_model = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b")  # GPU 없는 서버는 qwen2.5:7b 등으로
+local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
-clarify_llm = ChatOllama(model="qwen2.5:14b", temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, format="json", base_url=_ollama_url)
 # Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
 # 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
 GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
@@ -504,7 +505,7 @@ def supervisor_node(state):
     _VALID_AGENTS = {"general_agent", "expert_agent", "coding_math_agent"}
     force = state.get("force_agent", "")
     if force == "local_test":
-        print(f"[Supervisor] 로컬 테스트 모드 → general_agent (Groq 없이 qwen2.5:14b 전담)")
+        print(f"[Supervisor] 로컬 테스트 모드 → general_agent (Groq 없이 로컬 {_local_model} 전담)")
         return {"target_agent_name": "general_agent", "fallback_mode": True}
     if force in _VALID_AGENTS:
         print(f"[Supervisor] 수동 선택 감지 → {force} 직행")
@@ -1212,7 +1213,9 @@ def coding_math_agent_node(state: AgentState):
 # ==========================================
 # 📊 6. 대시보드 및 융합
 # ==========================================
-_DASHBOARD_KEYWORDS = ['목표', '계획', '로드맵', '비교', '분석', '추천', '장단점', '진행', '현황', '지표', '일정', '단계', '기술', '방법', '옵션']
+# 대시보드는 사용자가 '눈으로 보는 정리'를 바랄 때만 만든다.
+# (예전엔 '방법·기술·단계' 같은 흔한 말에도 매번 Groq를 한 번 더 불러 느리고, 없는 숫자를 지어냈다)
+_DASHBOARD_KEYWORDS = ['대시보드', '차트', '그래프', '시각화', '한눈에', '비교표', '현황판', '지표', '로드맵']
 
 
 def _clean_json_from_draft(text: str) -> str:
@@ -1276,7 +1279,7 @@ def dashboard_select_node(state: AgentState):
 Question: {query}
 Conversation History: {history_str}
 Uploaded Documents: {search_ctx[:600]}
-Context: {draft[:400]}
+Context (the answer the user will read): {draft[:2000]}
 {existing_hint}
 
 If a visual dashboard is useful, output:
@@ -1297,6 +1300,8 @@ Rules:
 - bar: value=number, no color
 - scorecard: value=string like "3개월","5명","1500만원"
 - All titles and names in Korean, 2-4 charts max
+- NEVER invent numbers. Every number must appear in Context, Uploaded Documents or Conversation History.
+  If there are no real numbers, use scorecard with short text values, or output {{"needed": false}}
 
 JSON:"""
 

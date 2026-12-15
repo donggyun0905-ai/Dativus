@@ -30,6 +30,7 @@ from database.memory_store import (
     CONSOLIDATE_THRESHOLD,
 )
 from database.graph_store import (
+    load_daily_activity,
     consolidate_to_semantic,
     load_semantic_facts,
     load_semantic_facts_for_query,
@@ -108,6 +109,27 @@ def record_exchange(
     return ep
 
 
+def days_in_query(query: str, today=None) -> list[str]:
+    """질문에 날짜를 가리키는 말이 있으면 그 날짜들 (YYYY-MM-DD). 하루 활동 요약을 꺼낼 때 쓴다.
+    오늘 / 어제 / 그제·그저께 / N일 전 / 이번 주·요즘(최근 7일)"""
+    import datetime as _dt
+    import re as _re
+    q = query or ""
+    today = today or _dt.date.today()
+    days: list[_dt.date] = []
+    if "오늘" in q:
+        days.append(today)
+    if "어제" in q:
+        days.append(today - _dt.timedelta(days=1))
+    if _re.search(r"그제|그저께", q):
+        days.append(today - _dt.timedelta(days=2))
+    for m in _re.finditer(r"(\d+)\s*일\s*전", q):
+        days.append(today - _dt.timedelta(days=int(m.group(1))))
+    if _re.search(r"이번\s*주|요즘|최근|지난\s*며칠", q):
+        days.extend(today - _dt.timedelta(days=i) for i in range(7))
+    return sorted({d.isoformat() for d in days})
+
+
 def recall(workspace_id: str, query: str | None = None, model=None,
            *, episodic_limit: int = 5, semantic_limit: int = 6,
            min_score: float | None = None, min_margin: float | None = None) -> tuple[str, str]:
@@ -120,6 +142,16 @@ def recall(workspace_id: str, query: str | None = None, model=None,
                                                  min_score=min_score, min_margin=min_margin)
     else:
         semantic = load_semantic_facts(workspace_id, limit=semantic_limit)
+    # "어제 뭐 했지?"처럼 날짜를 물으면 그날 활동 요약(Brain_Data 밤 정리)을 같이 넣는다
+    days = days_in_query(query or "")
+    if days:
+        try:
+            daily = load_daily_activity(workspace_id, days)
+        except Exception as e:  # Neo4j가 잠깐 안 돼도 대화는 계속
+            print(f"🧠 [DailyActivity] 읽기 실패: {e}")
+            daily = ""
+        if daily:
+            semantic = f"{semantic}\n{daily}".strip()
     return episodic, semantic
 
 

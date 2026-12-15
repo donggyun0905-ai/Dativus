@@ -158,6 +158,7 @@ pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<ser
         "intent" => "/api/v1/screen/intent",
         "feedback" => "/api/v1/feedback",
         "pick" => "/api/v1/screen/pick",
+        "activity" => "/api/v1/activity/segments",
         _ => return Err("알 수 없는 요청".into()),
     };
     let (base, token) = auth().await?;
@@ -189,5 +190,45 @@ mod tests {
         let t = dativus_token().unwrap();
         assert_eq!(t.split('.').count(), 3);
         println!("TOKEN={t}");
+    }
+}
+
+/// 서버 연결 상태 (Dati 화면의 작은 점, 메뉴 표시용). 토큰은 넘기지 않는다.
+/// state: "online" | "offline" | "logged_out", host: 붙어 있는 서버 이름
+#[tauri::command]
+pub async fn server_status() -> serde_json::Value {
+    let base = match auth().await {
+        Ok((base, _)) => base,
+        // 토큰 갱신이 실패해도(서버가 꺼졌을 때) 로그인 기록이 있으면 '끊김'으로 본다
+        Err(_) => match crate::session::load() {
+            Some(s) => s.ai,
+            None => return serde_json::json!({ "state": "logged_out" }),
+        },
+    };
+    let host = host_label(&base);
+    let ok = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build() {
+        Ok(c) => c
+            .get(format!("{}/", base.trim_end_matches('/')))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false),
+        Err(_) => false,
+    };
+    serde_json::json!({ "state": if ok { "online" } else { "offline" }, "host": host })
+}
+
+/// "https://dativus.donggyun.app/ai" → "dativus.donggyun.app"
+pub fn host_label(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest).to_string()
+}
+
+#[cfg(test)]
+mod status_tests {
+    #[test]
+    fn host_label_strips_scheme_and_path() {
+        assert_eq!(super::host_label("https://dativus.donggyun.app/ai"), "dativus.donggyun.app");
+        assert_eq!(super::host_label("http://localhost:8000"), "localhost:8000");
     }
 }

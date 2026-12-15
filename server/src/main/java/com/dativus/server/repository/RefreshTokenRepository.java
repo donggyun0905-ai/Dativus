@@ -11,4 +11,5 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
     void deleteByUserId(UUID userId);
     void deleteByUserIdAndDevice(UUID userId, String device);
     void deleteByUserIdAndDeviceIsNull(UUID userId);
+    Optional<RefreshToken> findFirstByUserIdAndDeviceOrderByCreatedAtDesc(UUID userId, String device);
 }

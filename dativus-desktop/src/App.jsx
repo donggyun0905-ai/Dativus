@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine, dayKey } from './engine/engine.js'
-import { classify, createActivityTracker, summarize } from './engine/activity.js'
+import { BROWSERS, appKey, classify, createActivityTracker } from './engine/activity.js'
+import { createTimeline, daySummaryText, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
 import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
@@ -30,6 +31,39 @@ function browserTabLabel(t) {
   return [t.title, who && `(${who})`, host, (t.text || '').slice(0, 160)].filter(Boolean).join(' · ').slice(0, 400)
 }
 
+// 보낼 구간을 쌓는다. 같은 구간(앱 + 시작 시각)은 마지막 모습만 (진행 중 구간 중간 보고)
+function enqueueSegment(seg) {
+  const queue = (store.get('timeline_outbox') ?? []).filter((s) => !(s.app === seg.app && s.start === seg.start))
+  store.set('timeline_outbox', [...queue, seg].slice(-200))
+}
+
+// 보내지 못한 구간은 다음에 다시 (로그인 전이거나 서버가 꺼져 있을 때)
+async function flushTimeline() {
+  const queue = store.get('timeline_outbox') ?? []
+  if (!queue.length) return
+  const body = {
+    segments: queue.map((s) => ({
+      app: s.app, title: s.title, host: s.host, category: s.category,
+      profile: s.tab?.profile || '', browser: s.tab?.browser || '',
+      start_ms: s.start, end_ms: s.end,
+    })),
+  }
+  try {
+    await call('dativus_screen', { kind: 'activity', body })
+    store.set('timeline_outbox', [])
+  } catch { /* 다음에 */ }
+}
+
+// 맨 앞 브라우저 창 제목과 확장이 알려 준 '각 창의 활성 탭' 제목을 맞춰 본다
+function foregroundTab(windowTitle, tabs) {
+  const wt = (windowTitle || '').trim()
+  return tabs
+    .filter((t) => t.active && t.title && wt.startsWith(t.title.trim()))
+    .sort((a, b) => b.title.length - a.title.length)[0] || null
+}
+
+const TODAY_RE = /오늘\s*(?:하루\s*)?(?:뭐|무엇|뭘|무얼)\s*(?:했|하|봤)|오늘\s*(?:활동|한\s*일|하루)\s*(?:알려|정리|요약|보여)|오늘\s*(?:나|내가)\s*(?:뭐|뭘)/
+
 const AI_URL = import.meta.env.VITE_AI_URL || 'http://localhost:8000'
 
 // localStorage 래퍼 (엔진 영속 상태 + 설정)
@@ -44,6 +78,14 @@ export default function App() {
     yandere: store.get('yandere') ?? true,
   }))
   const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
+  // 창 찾기 2: 맨 앞 창·탭 기록 (PC에 7일). 끝난 구간은 Dativus → Brain_Data로 (제목·사이트 이름만)
+  const timeline = useMemo(() => createTimeline({
+    load: () => store.get('timeline') ?? [],
+    save: (list) => store.set('timeline', list),
+    onClose: (seg) => { enqueueSegment(seg); flushTimeline() },
+  }), [])
+  const lastTabLookup = useRef({ title: null, tab: null })
+  const lastSnapshot = useRef(0)
   const engine = useMemo(() => createEngine({ store, settings: { yandere: store.get('yandere') ?? true } }), [])
   useEffect(() => { engine.settings.yandere = settings.yandere }, [engine, settings.yandere])
   const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
@@ -54,6 +96,7 @@ export default function App() {
   const [say, setSay] = useState(null)            // { id, text, tone }
   const [hearts, setHearts] = useState([])
   const [menu, setMenu] = useState(false)
+  const [server, setServer] = useState(null)   // { state: online|offline|logged_out, host } — 1분마다
   const [login, setLogin] = useState(null)   // { loggedIn, username } — 메뉴를 열 때 읽는다
   const playing = useRef(null)                    // { id, audio }
   const blockedAudio = useRef(null)               // 자동재생이 막힌 소리 → 다음 클릭 때 재생
@@ -101,6 +144,35 @@ export default function App() {
     if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
   }, [])
 
+  // ── 자동 업데이트: 켤 때와 6시간마다 서버의 새 버전 확인 (src-tauri/src/updater.rs) ──
+  const [update, setUpdate] = useState(null)   // { version, current, notes }
+  const [updating, setUpdating] = useState(false)
+  useEffect(() => {
+    if (!isTauri) return
+    let told = ''
+    const check = () => call('check_update').then((u) => {
+      setUpdate(u)
+      if (u && told !== u.version) {
+        told = u.version
+        showText(`새 버전 ${u.version}이 나왔어. 오른쪽 클릭 → "업데이트"를 눌러 줘.`, 12_000)
+      }
+    }).catch(() => {})   // 서버가 잠깐 안 돼도 다음에 다시 본다
+    const first = setTimeout(check, 20_000)
+    const every = setInterval(check, 6 * 60 * 60 * 1000)
+    return () => { clearTimeout(first); clearInterval(every) }
+  }, [showText])
+  const installUpdate = useCallback(async () => {
+    setMenu(false)
+    setUpdating(true)
+    showText(`${update?.version ?? '새 버전'} 받는 중… 설치 창이 뜨고 끝나면 다시 켜질 거야.`, 0)
+    try {
+      await call('install_update')
+    } catch (e) {
+      setUpdating(false)
+      showText(`업데이트 실패: ${e}`)
+    }
+  }, [update, showText])
+
   // ── 깃펜 창에 위치/인격 알리기 ──────────────────────────
   const moveDati = useCallback((x, y) => {
     setWindowPos(x, y)
@@ -117,9 +189,45 @@ export default function App() {
   const lastTurn = useRef(null)    // P2: { query, agent, at, rewarded } — 다음 말·행동으로 만족도를 매김
 
   // "유튜브 틀어져 있는 웹 띄워줘": 창·탭 이름 목록에서 뜻으로 골라 앞으로 가져온다 (화면 캡처 없음)
+  // 창 찾기 2: "30분 전에 보던 탭", "오늘 오래 작업하던 클로드" → PC에 쌓인 기록에서 고른다
+  const openFromTimeline = async (q, tq) => {
+    const groups = searchTimeline(timeline.all(), tq).slice(0, 20)
+    if (!groups.length) { showText('그때 기록이 없어... 내가 켜져 있던 시간만 기억해.'); return }
+    let g = groups[0]
+    const what = timelineTarget(tq.rest)
+    if (what && groups.length > 1) {
+      // 뭘 봤는지 말했으면(클로드, 유튜브…) 그 시간대 후보 중에서 뜻으로 고른다
+      try {
+        const pk = await call('dativus_screen', { kind: 'pick', body: { query: q, target: what, candidates: groups.map((x) => segmentLabel(x)) } })
+        if (pk.index >= 0 && groups[pk.index]) g = groups[pk.index]
+      } catch { /* 서버가 꺼져 있으면 시간으로 가장 맞는 것 */ }
+    }
+    // 아직 열려 있으면 그 탭/창을 앞으로
+    let rect = null
+    if (g.tab) {
+      rect = await call('browser_activate', { client: g.tab.client, tabId: g.tab.tabId, windowId: g.tab.windowId }).catch(() => null)
+      if (!rect) {
+        const tabs = await call('browser_tabs').catch(() => [])
+        const same = tabs.find((t) => t.title === g.title)
+        if (same) rect = await call('browser_activate', { client: same.client, tabId: same.tabId, windowId: same.windowId }).catch(() => null)
+      }
+    } else {
+      const wins = await call('list_windows').catch(() => [])
+      const it = wins.find((x) => x.raw === g.title || x.window === g.title || x.name === g.title)
+      if (it) rect = await call('activate_window', { item: it }).catch(() => null)
+    }
+    if (!rect) { showText(`그때 본 건 '${g.title.slice(0, 40)}'인데 지금은 닫혀 있어...`); return }
+    const [l, t, r, b] = rect
+    const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
+    emitAll('pen-goto', { x: p.x, y: p.y, label: g.title.slice(0, 30) })
+    showText(`이거지? ${g.title.slice(0, 40)}`)
+  }
+
   const openWindow = async (q) => {
     showText('창을 찾아볼게...', 0)
     setChatOpen(false)
+    const tq = parseTimeQuery(q)
+    if (tq) { await openFromTimeline(q, tq); return }
     // 브라우저 확장이 붙어 있으면 숨은 탭까지 제목·주소·본문 앞부분으로, 아니면 창·탭 이름만
     const [btabs, wins] = await Promise.all([call('browser_tabs').catch(() => []), call('list_windows').catch(() => [])])
     const BROWSER_TITLE = /(Google Chrome|Microsoft.{0,3}Edge|Mozilla Firefox)\s*$/
@@ -152,6 +260,8 @@ export default function App() {
     setChatText(''); setThinking(true)
     try {
       // 찾기/띄우기/대화: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
+      // "오늘 뭐 했어?" → PC에 쌓인 오늘 기록으로 바로 답한다 (서버로 보내지 않음)
+      if (TODAY_RE.test(q)) { setChatOpen(false); showText(daySummaryText(timeline.all())); return }
       let kind = OPEN_RE.test(q) ? 'open' : FIND_RE.test(q) ? 'find' : 'chat'
       try { kind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).kind || kind } catch { /* 규칙 사용 */ }
       if (kind === 'open') {
@@ -225,7 +335,24 @@ export default function App() {
         emit({ type: 'idle_tick', idleSec })
         // P3: 창 제목으로 활동 분류 (제목은 저장하지 않음)
         const away = idleSec >= SLEEP_AFTER_SEC
-        const { category, streakSec } = activity.tick(away ? null : classify(await activeWindow()), { away })
+        const w = away ? null : await activeWindow()
+        const { category, streakSec } = activity.tick(away ? null : classify(w), { away })
+        // 창 찾기 2: 브라우저면 확장에게 어떤 탭인지 묻는다 (창 제목이 바뀔 때만)
+        if (w && BROWSERS.includes(appKey(w.app))) {
+          const lt = lastTabLookup.current
+          if (lt.title !== w.title) {
+            const tabs = await call('browser_tabs').catch(() => [])
+            lastTabLookup.current = { title: w.title, tab: foregroundTab(w.title, tabs) }
+          }
+        }
+        const tab = w && BROWSERS.includes(appKey(w.app)) ? lastTabLookup.current.tab : null
+        timeline.observe(w ? { app: w.app, title: w.title, own: w.own, category: category || 'other', tab } : null)
+        // 한 창에 오래 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 보낸다 (같은 구간은 서버에서 마지막 것만 남음)
+        if (Date.now() - lastSnapshot.current > 5 * 60_000) {
+          lastSnapshot.current = Date.now()
+          const snap = timeline.snapshot()
+          if (snap) { enqueueSegment(snap); flushTimeline() }
+        }
         if (category) emit({ type: 'activity', category, streakSec })
         // P2: 답을 받은 뒤 더 묻지 않고 작업 창에서 10분 넘게 일하면 '아마 만족'
         const lt = lastTurn.current
@@ -240,15 +367,25 @@ export default function App() {
     window.addEventListener('error', onErr)
     window.addEventListener('unhandledrejection', onErr)
 
-    // AI 서버가 살아 있다가 죽으면 에러 반응 (처음부터 꺼져 있으면 조용히)
+    // 서버 연결 상태: 로그인한 서버(배포판) 또는 개발용 주소. 살아 있다가 끊기면 에러 반응 + 말풍선,
+    // 다시 붙으면 알려 준다 (처음부터 꺼져 있으면 조용히)
     let wasUp = false
     const ping = async () => {
-      try {
-        const r = await fetch(AI_URL + '/', { signal: AbortSignal.timeout(5_000) })
-        if (r.ok) { wasUp = true; return }
-        throw new Error(String(r.status))
-      } catch {
-        if (wasUp) { wasUp = false; emit({ type: 'error' }) }
+      let st
+      if (isTauri) {
+        st = await call('server_status').catch(() => ({ state: 'offline' }))
+      } else {
+        const ok = await fetch(AI_URL + '/', { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok).catch(() => false)
+        st = { state: ok ? 'online' : 'offline', host: AI_URL.replace(/^https?:\/\//, '') }
+      }
+      setServer(st)
+      if (st.state === 'online') {
+        if (wasUp === 'lost') showText('서버랑 다시 연결됐어.')
+        wasUp = true
+      } else if (st.state === 'offline' && wasUp === true) {
+        wasUp = 'lost'
+        emit({ type: 'error' })
+        showText('서버랑 연결이 끊겼어. 다시 붙으면 알려 줄게.')
       }
     }
     ping()
@@ -277,12 +414,15 @@ export default function App() {
     if (blockedAudio.current) { blockedAudio.current.play().catch(() => {}); blockedAudio.current = null }
     cancelAnimationFrame(flight.current)
     e.currentTarget.setPointerCapture(e.pointerId)
-    const pos = await getWindowPos()
-    drag.current = {
-      offX: e.screenX - pos.x, offY: e.screenY - pos.y,
+    // 아주 빠른 클릭도 놓치지 않게 먼저 만들고, 창 위치(드래그 기준점)는 받아 오는 대로 채운다
+    const d = {
+      offX: null, offY: null,
       startX: e.screenX, startY: e.screenY, moved: false,
       samples: [{ x: e.screenX, y: e.screenY, t: performance.now() }],
     }
+    drag.current = d
+    const pos = await getWindowPos()
+    d.offX = e.screenX - pos.x; d.offY = e.screenY - pos.y
   }
 
   const onPointerMove = (e) => {
@@ -292,7 +432,7 @@ export default function App() {
       if (!d.moved) return
       d.samples.push({ x: e.screenX, y: e.screenY, t: performance.now() })
       if (d.samples.length > 8) d.samples.shift()
-      moveDati(e.screenX - d.offX, e.screenY - d.offY)
+      if (d.offX != null) moveDati(e.screenX - d.offX, e.screenY - d.offY)
       const n = d.samples.length
       if (n > 1) canvasRef.current?.nudge((d.samples[n - 1].x - d.samples[n - 2].x) * 60)
       return
@@ -400,6 +540,13 @@ export default function App() {
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
     }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
+      {server && (
+        <span className={`status-dot ${server.state}`}
+          title={server.state === 'online' ? `${server.host} 연결됨` : server.state === 'offline' ? `${server.host ?? '서버'} 연결 끊김` : '로그인 안 됨 (웹에서 Dati 켜기)'} />
+      )}
+      {update && !updating && (
+        <button className="update-badge" title={`새 버전 ${update.version} 설치`} onClick={installUpdate}>↑</button>
+      )}
       {chatOpen && (
         <form className="chat" onSubmit={(e) => { e.preventDefault(); ask(chatText) }}>
           <input autoFocus value={chatText} disabled={thinking} placeholder="물어보기 / '...찾아줘'"
@@ -419,8 +566,13 @@ export default function App() {
       </div>
       {menu && (
         <div className="menu">
+          {server && (
+            <div className="menu-status">
+              {server.state === 'online' ? `● ${server.host} 연결됨` : server.state === 'offline' ? `○ ${server.host ?? '서버'} 끊김` : '○ 로그인 안 됨'}
+            </div>
+          )}
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
-          <button onClick={() => { setMenu(false); showText(summarize(activity.today())) }}>오늘 활동</button>
+          <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
           <button onClick={() => toggle('yandere')}>얀데레 대사 {settings.yandere ? '끄기' : '켜기'}</button>
           {isTauri && login?.loggedIn && (
@@ -430,6 +582,9 @@ export default function App() {
               setLogin({ loggedIn: false })
               showText('로그아웃했어. 다시 쓰려면 웹에서 "Dati 켜기"를 눌러 줘.')
             }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
+          )}
+          {isTauri && update && (
+            <button disabled={updating} onClick={installUpdate}>업데이트 ({update.version})</button>
           )}
           {isTauri && <button onClick={() => quit()}>종료</button>}
         </div>

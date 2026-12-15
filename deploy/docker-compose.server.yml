@@ -1,0 +1,72 @@
+# 서버 배포용 덧씌우기. docs/deploy-server.md 참고
+#   docker compose -p dativus -f docker-compose.yml -f deploy/docker-compose.server.yml up -d --build
+# - 밖으로 여는 포트는 Caddy의 80/443뿐이다. 나머지는 127.0.0.1에만 묶는다
+#   (Docker가 연 포트는 ufw 방화벽을 거치지 않으므로 방화벽만 믿으면 안 된다)
+# - 공개 방식은 둘 중 하나를 --profile로 고른다
+#     --profile caddy  : 서버가 80/443을 직접 받고 Caddy가 HTTPS 인증서를 자동으로 받는다 (.env의 DOMAIN)
+#     --profile tunnel : 포트를 하나도 열지 않고 Cloudflare Tunnel로 공개 (.env의 CLOUDFLARE_TUNNEL_TOKEN)
+# - fastapi는 Brain_Data Kafka 네트워크(.env의 BRAIN_NETWORK)에 같이 붙는다. Brain_Data를 먼저 띄운다
+# - qwen2.5:14b는 서버의 Ollama를 쓴다 (리눅스에서는 host.docker.internal을 직접 이어 줘야 한다)
+services:
+  db:
+    ports: !reset []
+  neo4j:
+    ports: !override
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+  spring:
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    environment:
+      CORS_ALLOWED_ORIGINS: https://${DOMAIN},http://localhost
+  fastapi:
+    ports: !override
+      - "127.0.0.1:8000:8000"   # 밤 작업(Brain_Data make memory-night)이 서버 안에서 부른다
+    environment:
+      ALLOWED_ORIGINS: https://${DOMAIN},http://localhost
+      BRAIN_KAFKA_BOOTSTRAP: ${BRAIN_KAFKA_BOOTSTRAP:-kafka:9092}
+      MEMORY_CONSOLIDATION: ${MEMORY_CONSOLIDATION:-sleep}
+      BRAIN_CLICKHOUSE_URL: ${BRAIN_CLICKHOUSE_URL:-http://clickhouse:8123}   # 작업 대시보드 (Brain_Data 네트워크)
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - fastapi_data:/app/data
+    networks: [ default, brain ]
+  frontend:
+    ports: !reset []
+  caddy:
+    image: caddy:2-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0   # 버전 고정 (2026-12-13 최신, arm64 포함). 올릴 때 직접 바꾼다
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - frontend
+
+networks:
+  brain:
+    external: true
+    name: ${BRAIN_NETWORK:-data-brain_default}
+
+volumes:
+  fastapi_data:
+  caddy_data:
+  caddy_config:

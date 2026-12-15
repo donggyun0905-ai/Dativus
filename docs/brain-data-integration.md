@@ -36,6 +36,21 @@ workspace_id \t event_id \t event_ms \t ingest_ms \t {본문 JSON}
 | `ts` | 에피소드 저장 시각 (초, float) |
 | `user` / `ai` | 사용자 질문과 AI 답 (각 400자까지) |
 
+## 토픽 `dativus.activity` (창 찾기 2)
+
+Dati 데스크톱 앱이 맨 앞 창·탭을 쓴 구간이 끝날 때마다 `POST /api/v1/activity/segments`로 보내고,
+Dativus가 이 토픽으로 발행한다. 15초보다 짧게 스친 창은 앱에서 버린다.
+오래 같은 창에 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 같은 event_id로 보낸다.
+
+- key = workspace_id, value = 머리말 5칸 + 본문 JSON (episodes와 같은 wire 형식)
+- event_ms = 구간이 끝난 시각(`end_ms`), event_id = `uuid5(workspace|app|start_ms)` (재시도·진행 중 구간 중간 보고에도 같음 → 마지막 것만 남음)
+- 본문 v=1: `{v, workspace_id, user_id, app, title, host, category, profile, browser, start_ms, end_ms}`
+  - `category`: work | ai_chat | video | game | other
+  - 주소는 사이트 이름(`host`)만, 페이지 본문은 보내지 않는다
+- 설정: `BRAIN_ACTIVITY_TOPIC` (기본 `dativus.activity`). `BRAIN_KAFKA_BOOTSTRAP`이 비어 있으면 발행하지 않는다.
+- Dati는 같은 기록을 PC(localStorage)에 7일 가지고 있고, "30분 전에 보던 탭"은 그 기록으로 바로 찾는다.
+  Brain_Data는 이 구간을 쌓아 하루 단위로 정리(어떤 일에 몇 분)하는 쪽을 맡는다.
+
 ## 설정
 
 | 환경 변수 | 기본값 | 뜻 |
@@ -72,3 +87,13 @@ Brain_Data의 밤 배치(`databrain.memory.sleep_main`)가 워크스페이스마
 3. (완료) Brain_Data: `dativus.episodes` 토픽 생성, 기억할 가치 판단, ClickHouse 저장
 4. (완료) Brain_Data 수면 재생 → Dativus 장기 기억 통합 API. 돌려 보고 나면 `MEMORY_CONSOLIDATION=sleep` 전환
 5. 2027년 3월 이후 git subtree로 모노레포
+
+## 작업 대시보드가 읽는 표 (2026-12-13)
+
+Dativus AI 서버는 "오늘 작업 대시보드", "이번 주 활동 현황" 같은 질문에 Brain_Data ClickHouse의
+`databrain.activity_segments`를 **읽기만** 한다 (`ai_core/work_dashboard.py`).
+
+- 쓰는 열: `user_id, app, title, host, category, start_at, seconds` (`FINAL`로 같은 구간을 하나만)
+- 주소: `BRAIN_CLICKHOUSE_URL` (서버 덧씌우기 기본 `http://clickhouse:8123`), 비우면 기능이 꺼진다
+- 숫자는 기록에서 직접 센다. LLM을 쓰지 않으므로 창 제목이 외부로 나가지 않는다
+- Brain_Data 쪽에서 이 열 이름을 바꾸면 이 기능도 같이 고쳐야 한다

@@ -27,6 +27,7 @@ from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
 from database.memory import record_exchange as _record_exchange
+from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
 _graph_ensure()
 from fastapi.middleware.cors import CORSMiddleware
@@ -140,6 +141,16 @@ async def chat_with_ai(
         _feedback.STATS.add(body.prev_agent or "", followup)
         if followup != "neutral":
             print(f"👍 [Feedback] 직전 답({body.prev_agent}) → {followup}")
+
+    # 작업 대시보드 (Dati에서 물어볼 때): 그래프는 웹에서 보이므로 글로 요약만
+    if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
+        dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+        if dash:
+            text += " 그래프는 웹 Dativus 채팅에서 같은 말을 하면 볼 수 있어요."
+        _remember_exchange(workspace_id, user_id, body.query, text, "work_dashboard")
+        return {"status": "success", "query": body.query, "answer": text, "need_clarification": False,
+                "clarify_options": [], "latency": round(time.time() - start_time, 2), "tokens": 0,
+                "agent": "work_dashboard", "followup": followup, "reaction": None, "dashboard": dash}
 
     inputs = {
         "query": body.query,
@@ -299,6 +310,21 @@ async def chat_with_ai_stream(
                         yield f"data: {text}\n\n"
             except Exception as e:
                 yield f"data: [LOG]오류: {str(e)}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+
+        # ── 작업 대시보드: Dati 창·탭 기록으로 바로 센다 (LLM 없이, 창 제목은 외부로 안 나감) ──
+        if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
+            import json as _json
+            yield "data: [LOG]📊 [작업 대시보드] Dati 작업 기록을 세는 중...\n\n"
+            dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+            if dash:
+                yield f"data: [DASHBOARD]{_json.dumps(dash, ensure_ascii=False)}\n\n"
+                await asyncio.sleep(0.01)
+            async for chunk in _stream_answer(text):
+                yield chunk
+            _remember_exchange(workspace_id, user_id, body.query, text, "work_dashboard")
+            yield "data: [LOG]📊 [작업 대시보드] 완료.\n\n"
             yield "data: [DONE]\n\n"
             return
 
@@ -935,6 +961,96 @@ async def answer_feedback(body: FeedbackRequest, token_payload: dict = Depends(v
     _feedback.STATS.add(body.agent, body.signal)
     print(f"👍 [Feedback] {body.agent} ← {body.signal} ({body.source})")
     return {"status": "ok", "rate": round(_feedback.STATS.rate(body.agent), 3)}
+
+
+# ── 창 찾기 2: Dati가 본 창·탭 구간 → Brain_Data ────────────────────────
+from database import brain_bus as _brain_bus
+
+
+class ActivitySegments(BaseModel):
+    segments: list[dict]
+
+
+@app.post("/api/v1/activity/segments")
+async def activity_segments(body: ActivitySegments, token_payload: dict = Depends(verify_token)):
+    """끝난 창·탭 사용 구간(제목·사이트 이름·시각)을 Brain_Data(Kafka dativus.activity)로 보낸다.
+    Brain이 꺼져 있으면 받기만 하고 버린다 (Dati는 PC에 7일 기록을 따로 갖고 있다)."""
+    ws = token_payload.get("workspace_id")
+    if not ws:
+        raise HTTPException(status_code=400, detail="토큰에 workspace_id가 없습니다.")
+    segs = [s for s in (_brain_bus.clean_segment(x) for x in body.segments[:500]) if s]
+    sent = _brain_bus.publish_activity(ws, segs, user_id=token_payload.get("user_id") or "")
+    return {"status": "ok", "received": len(segs), "published": sent}
+
+
+
+# ── Brain_Data 밤 정리: 하루 활동 요약 → 장기 기억 ─────────────────────────
+from database.graph_store import save_daily_activity as _save_daily_activity
+
+
+class DayActivityRequest(BaseModel):
+    workspace_id: str
+    day: str          # YYYY-MM-DD
+    summary: str      # 예: "작업 3시간 10분, AI 대화 1시간 · 오래 본 것: …"
+
+
+@app.post("/api/v1/memory/day")
+async def memory_day(req: DayActivityRequest, request: Request):
+    """Brain_Data가 밤마다 보내는 하루 활동 요약을 날짜당 하나의 SemanticFact(daily_activity)로 저장한다.
+    "어제 뭐 했지?" 같은 질문에서 그날 요약이 기억으로 들어간다."""
+    _verify_brain_token(request)
+    import datetime as _dt
+    try:
+        day = _dt.date.fromisoformat(req.day).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="day는 YYYY-MM-DD")
+    if not req.summary.strip():
+        return {"status": "skipped"}
+    await asyncio.to_thread(_save_daily_activity, req.workspace_id, day, req.summary[:800])
+    print(f"🌙 [DailyActivity] ws={req.workspace_id[:8]}… {day} 저장")
+    return {"status": "success", "day": day}
+
+
+
+# ── Dati 목소리 (개인용, 허락된 계정만) ─────────────────────────────────────
+from ai_core import voice as _voice
+
+
+class VoiceRequest(BaseModel):
+    text: str
+    tone: Optional[str] = None
+
+
+@app.get("/api/v1/voice/status")
+async def voice_status(token_payload: dict = Depends(verify_token)):
+    """Dati가 목소리 메뉴를 보여 줄지 정한다. 허락된 계정이 아니면 enabled=false."""
+    return _voice.status(str(token_payload.get("user_id") or ""))
+
+
+@app.post("/api/v1/voice/speak")
+async def voice_speak(req: VoiceRequest, token_payload: dict = Depends(verify_token)):
+    """글을 Dati 목소리(wav)로 흘려 보낸다. 만들면서 바로 보내서 첫 소리가 빨리 나온다."""
+    if not _voice.is_allowed(str(token_payload.get("user_id") or "")):
+        raise HTTPException(status_code=403, detail="이 계정은 목소리를 쓸 수 없습니다.")
+    if not _voice.voice_url():
+        raise HTTPException(status_code=503, detail="목소리 서버가 꺼져 있습니다.")
+    text = _voice.clean_text(req.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="읽을 글이 없습니다.")
+    gen = _voice.stream(text, _voice.pick_emotion(req.tone))
+    try:
+        first = await gen.__anext__()   # 목소리 서버 오류는 여기서 잡아 502로 돌려준다
+    except StopAsyncIteration:
+        raise HTTPException(status_code=502, detail="목소리 서버가 빈 소리를 보냈습니다.")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"목소리를 만들지 못했습니다: {e}")
+
+    async def body():
+        yield first
+        async for c in gen:
+            yield c
+
+    return StreamingResponse(body(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # ── P5: 다른 AI(ChatGPT·Claude)와 나눈 대화 가져오기 ─────────────────────
