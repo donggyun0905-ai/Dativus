@@ -4,6 +4,7 @@
 
 const URL_ = 'ws://127.0.0.1:47321'
 const TEXT_MAX = 1500
+const READ_MAX = 8000
 // 본문을 읽지 않는 주소 (제목과 주소만 보냄). 옵션에서 더 넣을 수 있다.
 const DEFAULT_SKIP = ['bank', 'banking', 'pay', 'wallet', 'login', 'signin', 'accounts.google.com', 'password', 'checkout']
 
@@ -41,14 +42,14 @@ function pageText(max) {
   return t.slice(0, max)
 }
 
-async function readText(tab, skip) {
+async function readText(tab, skip, max = TEXT_MAX) {
   const url = tab.url || ''
   if (!/^https?:/.test(url) || tab.discarded || tab.status !== 'complete') return ''
   const low = url.toLowerCase()
   if (skip.some((k) => k && low.includes(k.toLowerCase()))) return ''
   try {
     const [r] = await Promise.race([
-      chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageText, args: [TEXT_MAX] }),
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageText, args: [max] }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 800)),
     ])
     return r?.result || ''
@@ -71,12 +72,28 @@ async function activate(tabId, windowId) {
   return { title: tab.title || '', windowState: w?.state }
 }
 
+// 이어하기: 닫힌 탭을 새 탭으로 다시 연다
+async function openTab(url) {
+  if (!/^https?:\/\//.test(url || '')) return { ok: false }
+  const tab = await chrome.tabs.create({ url, active: true })
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {})
+  return { ok: true }
+}
+
+// 긴 글 요약: 사용자가 시킨 탭 하나의 본문만
+async function readOne(tabId) {
+  const { skip } = await settings()
+  return { text: await readText(await chrome.tabs.get(tabId), skip, READ_MAX) }
+}
+
 async function handle(msg) {
   if (!msg?.req) return
   let data
   try {
     if (msg.type === 'list') data = await listTabs()
     else if (msg.type === 'activate') data = await activate(msg.tabId, msg.windowId)
+    else if (msg.type === 'open') data = await openTab(msg.url)
+    else if (msg.type === 'read') data = await readOne(msg.tabId)
     else data = { error: 'unknown' }
   } catch (e) { data = { error: String(e?.message || e) } }
   ws?.send(JSON.stringify({ type: 'reply', req: msg.req, data }))

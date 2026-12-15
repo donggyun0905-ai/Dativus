@@ -14,6 +14,7 @@
       {
         "label": "main",
         "title": "Dati",
+        "dragDropEnabled": false,
         "width": 260,
         "height": 420,
         "resizable": false,

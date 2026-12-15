@@ -287,6 +287,17 @@ mod imp {
         }
     }
 
+    /// 주 모니터의 글자 전부. 이미지는 저장하지 않는다
+    pub fn all_text() -> Result<String, String> {
+        let m = xcap::Monitor::all()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|m| m.is_primary().unwrap_or(false))
+            .ok_or("주 모니터를 찾지 못했어요")?;
+        let (lines, _) = recognize(m.capture_image().map_err(|e| e.to_string())?)?;
+        Ok(lines.into_iter().map(|(t, _)| t).collect::<Vec<_>>().join("\n"))
+    }
+
     /// 주 모니터 한 장을 Windows OCR로 읽어 target이 있는 줄을 찾는다
     pub fn by_ocr(target: &str, save_dir: Option<&Path>) -> Result<Located, String> {
 
@@ -361,6 +372,18 @@ mod imp {
             Some((x, y, text)) => Located { found: true, x, y, label: text.chars().take(40).collect(), via: "ocr".into(), screen_text, image_path, candidates: vec![] },
             None => Located { found: false, via: "ocr".into(), screen_text, image_path, candidates: ocr_cands, ..Default::default() },
         })
+    }
+}
+
+/// 화면 글자 전부 (오류 도우미)
+pub fn all_text() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        imp::all_text()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("화면 읽기는 Windows에서만 돼요".into())
     }
 }
 

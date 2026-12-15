@@ -1,6 +1,7 @@
 mod diag;
 mod helper;
 mod locate;
+mod pcinfo;
 mod penhit;
 mod winctl;
 mod tabsbridge;
@@ -100,6 +101,18 @@ async fn browser_activate(client: u64, tab_id: i64, window_id: i64) -> Result<Op
     let title = tabsbridge::activate(client, tab_id, window_id).await?;
     tokio::time::sleep(std::time::Duration::from_millis(150)).await; // 창 제목이 새 탭으로 바뀔 시간
     Ok(tauri::async_runtime::spawn_blocking(move || winctl::front_by_title(&title)).await.ok().flatten())
+}
+
+/// 같은 프로필의 브라우저에 새 탭으로 연다. 확장이 없거나 옛 버전이면 false → 기본 브라우저로 연다.
+#[tauri::command]
+async fn browser_open(url: String, profile: String, browser: String) -> bool {
+    tabsbridge::open(&url, &profile, &browser).await
+}
+
+/// 지금 보는 탭의 본문 (긴 글 요약). 확장이 옛 버전이면 None
+#[tauri::command]
+async fn browser_read(client: u64, tab_id: i64) -> Option<String> {
+    tabsbridge::read(client, tab_id).await
 }
 
 /// dativus://login?... 링크를 받았을 때: 코드를 토큰으로 바꾸고 화면에 알린다
@@ -228,6 +241,16 @@ pub fn run() {
             activate_window,
             browser_tabs,
             browser_activate,
+            browser_open,
+            browser_read,
+            pcinfo::resource_usage,
+            pcinfo::downloads_old,
+            pcinfo::downloads_trash,
+            pcinfo::clipboard_text,
+            pcinfo::screen_text,
+            pcinfo::open_url,
+            pcinfo::launch_app,
+            pcinfo::local_llm,
             session_info,
             logout,
             updater::check_update,

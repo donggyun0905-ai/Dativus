@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createEngine, dayKey } from './engine/engine.js'
 import { BROWSERS, appKey, classify, createActivityTracker } from './engine/activity.js'
-import { createTimeline, daySummaryText, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
+import { createTimeline, daySummaryText, matchWords, parseTimeQuery, searchTimeline, segmentLabel, timelineTarget } from './engine/timeline.js'
 import { FIND_RE, OPEN_RE, PLAYING_RE, extractTarget, extractOpenTarget } from './engine/find.js'
+import { localCommand, isPastLookup } from './engine/commands.js'
+import { canReopen } from './engine/resume.js'
+import { createFeatures } from './features.js'
+import Card from './Card.jsx'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
@@ -136,9 +140,9 @@ export default function App() {
 
   // 반응이 아닌 짧은 안내 말풍선 (예: 오늘 활동 요약)
   const infoTimer = useRef(0)
-  const showText = useCallback((text, ms) => {
+  const showText = useCallback((text, ms, tone = 'default') => {
     clearTimeout(infoTimer.current)
-    setSay({ id: 'info', text, tone: 'default' })
+    setSay(text ? { id: 'info', text, tone } : null)
     const dur = ms ?? Math.min(30_000, Math.max(5_000, text.length * 120))
     if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
   }, [])
@@ -232,16 +236,36 @@ export default function App() {
     return true
   }, [voiceReady, player])
 
+  // ── 부가 기능 (이어하기, 집중, 할 일, 글 정리, PC 관리, 기분·성장: features.js) ──
+  const [card, setCard] = useState(null)
+  const [moodLevel, setMoodLevel] = useState('normal')
+  const pointAt = useCallback(async (rect, label) => {
+    if (!rect) return
+    const [l, t, r, b] = rect
+    const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
+    emitAll('pen-goto', { x: p.x, y: p.y, label: (label || '').slice(0, 30) })
+  }, [])
+  const features = useMemo(() => createFeatures({
+    store, timeline, call, showText, setCard, dayKey,
+    point: pointAt,
+    busy: async (fn) => { setThinking(true); try { return await fn() } finally { setThinking(false) } },
+    onMood: setMoodLevel,
+  }), [timeline, showText, pointAt])
+  useEffect(() => { setMoodLevel(features.moodLevel()) }, [features])
+
   // 기다리는 동안 깃펜이 글씨 쓰는 동작으로 로딩을 가린다 (목소리 첫 소리가 날 때까지 포함)
   useEffect(() => { emitAll('pen-busy', thinking || voiceWaiting) }, [thinking, voiceWaiting])
 
   // "유튜브 틀어져 있는 웹 띄워줘": 창·탭 이름 목록에서 뜻으로 골라 앞으로 가져온다 (화면 캡처 없음)
   // 창 찾기 2: "30분 전에 보던 탭", "오늘 오래 작업하던 클로드" → PC에 쌓인 기록에서 고른다
   const openFromTimeline = async (q, tq) => {
-    const groups = searchTimeline(timeline.all(), tq).slice(0, 20)
+    const all = searchTimeline(timeline.all(), tq)
+    const what = timelineTarget(tq.rest)
+    // 제목에 그 말이 있으면 그것부터 (서버가 꺼져 있어도 된다), 없으면 뜻으로 고른다
+    const named = matchWords(all, what)
+    const groups = (named.length ? named : all).slice(0, 20)
     if (!groups.length) { showText('그때 기록이 없어... 내가 켜져 있던 시간만 기억해.'); return }
     let g = groups[0]
-    const what = timelineTarget(tq.rest)
     if (what && groups.length > 1) {
       // 뭘 봤는지 말했으면(클로드, 유튜브…) 그 시간대 후보 중에서 뜻으로 고른다
       try {
@@ -263,10 +287,16 @@ export default function App() {
       const it = wins.find((x) => x.raw === g.title || x.window === g.title || x.name === g.title)
       if (it) rect = await call('activate_window', { item: it }).catch(() => null)
     }
-    if (!rect) { showText(`그때 본 건 '${g.title.slice(0, 40)}'인데 지금은 닫혀 있어...`); return }
-    const [l, t, r, b] = rect
-    const p = await physicalToLogical((l + r) / 2, t + Math.min(60, (b - t) / 2))
-    emitAll('pen-goto', { x: p.x, y: p.y, label: g.title.slice(0, 30) })
+    if (!rect) {
+      if (!canReopen(g)) { showText(`그때 본 건 '${g.title.slice(0, 40)}'인데 지금은 닫혀 있어...`); return }
+      showText('', 1)
+      features.open({
+        title: '이거였지? 지금은 닫혀 있어', note: g.title,
+        actions: [{ label: '다시 열기', main: true, run: features.act(async () => { features.close(); await features.reopen(g) }) }, { label: '아니야', run: features.close }],
+      })
+      return
+    }
+    pointAt(rect, g.title)
     showText(`이거지? ${g.title.slice(0, 40)}`)
   }
 
@@ -308,6 +338,9 @@ export default function App() {
     try {
       // 찾기/띄우기/대화: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
       // "오늘 뭐 했어?" → PC에 쌓인 오늘 기록으로 바로 답한다 (서버로 보내지 않음)
+      const local = localCommand(q)
+      if (local) { setChatOpen(false); await features.run(local); return }
+      if (isPastLookup(q) && parseTimeQuery(q)) { await openWindow(q); return }   // "지난주에 본 도커 글"
       if (TODAY_RE.test(q)) { setChatOpen(false); showText(daySummaryText(timeline.all())); return }
       let kind = OPEN_RE.test(q) ? 'open' : FIND_RE.test(q) ? 'find' : 'chat'
       try { kind = (await call('dativus_screen', { kind: 'intent', body: { query: q } })).kind || kind } catch { /* 규칙 사용 */ }
@@ -356,6 +389,7 @@ export default function App() {
         // 목소리로 읽을 때는 반응 음성(mp3)을 겹쳐 틀지 않는다
         if (!voiceReady) react(rid)
         showText(r.answer || '음... 대답이 비어 있어.')
+        features.feel('chat')
         if (r.answer) speak(r.answer, TRIGGERS[rid]?.tone ?? 'default')
       }
     } catch (e) {
@@ -396,7 +430,8 @@ export default function App() {
           }
         }
         const tab = w && BROWSERS.includes(appKey(w.app)) ? lastTabLookup.current.tab : null
-        timeline.observe(w ? { app: w.app, title: w.title, own: w.own, category: category || 'other', tab } : null)
+        timeline.observe(w ? { app: w.app, title: w.title, path: w.path, own: w.own, category: category || 'other', tab } : null)
+        features.tick({ w, tab, category, streakSec, away })
         // 한 창에 오래 있으면 하루 정리가 늦지 않게 5분마다 진행 중 구간도 보낸다 (같은 구간은 서버에서 마지막 것만 남음)
         if (Date.now() - lastSnapshot.current > 5 * 60_000) {
           lastSnapshot.current = Date.now()
@@ -494,7 +529,7 @@ export default function App() {
     const d = drag.current
     drag.current = null
     setPose('default')
-    if (d && !d.moved) { emit({ type: 'pat' }); setPose('petted'); setTimeout(() => setPose('default'), 350); return }   // 캐릭터 클릭 = 반응만 (입력은 깃펜)
+    if (d && !d.moved) { emit({ type: 'pat' }); patted(); setPose('petted'); setTimeout(() => setPose('default'), 350); return }   // 캐릭터 클릭 = 반응만 (입력은 깃펜)
     if (!d?.moved) return
     const now = performance.now()
     const recent = d.samples.filter((s) => now - s.t < 120)
@@ -504,6 +539,7 @@ export default function App() {
     const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt
     const speed = Math.hypot(vx, vy)
     emit({ type: 'thrown', speed })
+    if (speed >= engine.settings.throwSpeed) features.feel('thrown')
     if (speed > 600) fling(vx, vy)
   }
 
@@ -530,6 +566,10 @@ export default function App() {
   }
 
   // ── 쓰다듬기: 머리 위에서 좌우로 문지르면 한 번 ──────────
+  const patted = () => {
+    features.feel('pat')
+    if (!say && engine.pats % 8 === 4) showText(features.chatter(), 4_000)
+  }
   const pat = useRef({ dir: 0, lastX: null, travel: 0, timer: null })
   const trackPat = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -544,6 +584,7 @@ export default function App() {
     if (dir !== p.dir) {
       if (p.travel >= 12) {
         emit({ type: 'pat' })
+        patted()
         setPose('petted')
         clearTimeout(p.timer)
         p.timer = setTimeout(() => setPose('default'), 600)
@@ -561,7 +602,8 @@ export default function App() {
   // ── 설정 메뉴 (우클릭) ───────────────────────────────────
   const toggle = (k) => setSettings((s) => { const n = { ...s, [k]: !s[k] }; store.set(k, n[k]); return n })
 
-  const tone = say?.tone ?? 'default'
+  // 특별한 말투가 아닐 때는 기분을 따른다 (오래 안 놀아 주면 슬픈 표정)
+  const tone = say && say.tone !== 'default' ? say.tone : moodLevel === 'sad' ? 'sad' : 'default'
 
   // 인격이 바뀌는 순간 짧게 번쩍
   const prevTone = useRef(tone)
@@ -590,7 +632,9 @@ export default function App() {
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
       checkUpdateRef.current?.()
       if (isTauri) checkVoice()
-    }}>
+    }}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
+      onDrop={(e) => { e.preventDefault(); features.textCard(e.dataTransfer.getData('text/plain')) }}>
       <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {server && (
         <span className={`status-dot ${server.state}`}
@@ -616,6 +660,7 @@ export default function App() {
         {body}
         {hearts.map((h) => <span key={h} className="heart">♥</span>)}
       </div>
+      {card && <Card key={card.title + (card.items?.length ?? '')} card={card} onClose={features.close} />}
       {menu && (
         <div className="menu">
           {server && (
@@ -623,6 +668,7 @@ export default function App() {
               {server.state === 'online' ? `● ${server.host} 연결됨` : server.state === 'offline' ? `○ ${server.host ?? '서버'} 끊김` : '○ 로그인 안 됨'}
             </div>
           )}
+          <button onClick={() => { setMenu(false); features.toolsCard() }}>도와줘</button>
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>

@@ -9,6 +9,8 @@
 //!                {type:"ping"}                      서비스 워커가 잠들지 않게 20초마다
 //!   Dati → 확장 : {type:"list", req}                 모든 탭: 제목, 주소, 본문 앞부분
 //!                {type:"activate", req, tabId, windowId}
+//!                {type:"open", req, url}           새 탭으로 열기 (확장 0.2.0부터)
+//!                {type:"read", req, tabId}         그 탭 본문 (확장 0.2.0부터)
 //!
 //! 탭 본문은 요청할 때만 읽고, Dati는 저장하지 않는다.
 
@@ -198,6 +200,30 @@ pub async fn activate(client: u64, tab_id: i64, window_id: i64) -> Result<String
     Ok(r.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string())
 }
 
+/// 같은 프로필(없으면 같은 브라우저)에서 새 탭으로 연다
+pub async fn open(url: &str, profile: &str, browser: &str) -> bool {
+    let id = {
+        let c = bridge().clients.lock().unwrap();
+        c.iter()
+            .find(|(_, c)| c.profile == profile && c.browser == browser)
+            .or_else(|| c.iter().find(|(_, c)| c.browser == browser))
+            .map(|(id, _)| *id)
+    };
+    let Some(id) = id else { return false };
+    request(id, serde_json::json!({ "type": "open", "url": url }), Duration::from_secs(2))
+        .await
+        .is_some_and(|r| r.get("ok").and_then(|o| o.as_bool()) == Some(true))
+}
+
+/// 그 탭의 본문 글자
+pub async fn read(client: u64, tab_id: i64) -> Option<String> {
+    request(client, serde_json::json!({ "type": "read", "tabId": tab_id }), Duration::from_secs(3))
+        .await?
+        .get("text")?
+        .as_str()
+        .map(String::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +272,8 @@ mod tests {
                     let v: serde_json::Value = serde_json::from_str(&t).unwrap();
                     let data = match v["type"].as_str() {
                         Some("list") => serde_json::json!([{ "tabId": 7, "windowId": 1, "title": "유튜브 - YouTube", "url": "https://youtube.com", "audible": true }]),
+                        Some("open") => serde_json::json!({ "ok": v["url"] == "https://a.com" }),
+                        Some("read") => serde_json::json!({ "error": "unknown" }), // 옛 확장
                         _ => serde_json::json!({ "title": "유튜브 - YouTube" }),
                     };
                     let reply = serde_json::json!({ "type": "reply", "req": v["req"], "data": data });
@@ -261,6 +289,10 @@ mod tests {
             assert!(tabs[0].audible);
             let title = activate(tabs[0].client, 7, 1).await.unwrap();
             assert_eq!(title, "유튜브 - YouTube");
+            assert!(open("https://a.com", "회사", "Edge").await);
+            assert!(open("https://a.com", "다른 프로필", "Edge").await, "같은 브라우저면 그쪽으로");
+            assert!(!open("https://a.com", "회사", "Chrome").await, "없는 브라우저");
+            assert_eq!(read(tabs[0].client, 7).await, None, "옛 확장은 본문 읽기를 모른다");
         });
     }
 }

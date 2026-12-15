@@ -13,6 +13,20 @@ export function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
 }
 
+// 주소에 이런 말이 있으면 남기지 않는다 (로그인·결제, 주소에 든 열쇠)
+const PRIVATE_URL = /(bank|wallet|login|signin|sign-in|password|checkout|oauth|accounts\.google\.com|payment|[?&#](token|access_token|code|key|secret|auth|session|sig|signature)=)/i
+
+/** 다시 열기용 주소. 이 PC에만 두고 서버로는 보내지 않는다. 남기면 안 되는 주소는 '' */
+export function keepUrl(url) {
+  try {
+    const u = new URL(url)
+    if (!/^https?:$/.test(u.protocol) || PRIVATE_URL.test(url)) return ''
+    u.username = ''
+    u.password = ''
+    return u.href.length <= 600 ? u.href : ''
+  } catch { return '' }
+}
+
 /** Dati 자신(본체·깃펜 창)인지 */
 export function isOwn(s) {
   if (!s) return false
@@ -62,8 +76,11 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
     if (current && t - current.end > GAP_MS) close()
     if (!sample) { close(); return }
     const key = segmentKey(sample)
-    if (current && current.key === key) {
+    const host = sample.tab ? hostOf(sample.tab.url) : ''
+    // 같은 탭이라도 다른 사이트로 옮기면 새 구간 (아니면 앞 사이트 이름에 뒤 시간이 붙는다)
+    if (current && current.key === key && current.host === host) {
       current.end = t
+      if (sample.tab) current.url = keepUrl(sample.tab.url)
       // 같은 탭에서 제목이 바뀌면(영상 넘김 등) 마지막 제목을 남긴다
       if (sample.tab?.title) current.title = sample.tab.title
       return
@@ -75,7 +92,9 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
       end: t,
       app: sample.app || '',
       title: sample.tab?.title || sample.title || '',
-      host: sample.tab ? hostOf(sample.tab.url) : '',
+      host,
+      url: sample.tab ? keepUrl(sample.tab.url) : '',      // url·path는 이 PC에만 (이어하기, 메모)
+      path: sample.path || '',
       category: sample.category || 'other',
       tab: sample.tab ? {
         client: sample.tab.client, tabId: sample.tab.tabId, windowId: sample.tab.windowId,
@@ -95,7 +114,10 @@ export function createTimeline({ load, save, now = Date.now, onClose }) {
     return current ? [...segments, { ...current }] : [...segments]
   }
 
-  return { observe, close, all, snapshot }
+  /** Dati를 누르기 직전까지 보던 창 (메모를 붙일 창). 없으면 null */
+  const latest = () => (current ? { ...current } : null)
+
+  return { observe, close, all, snapshot, latest }
 }
 
 // ── 시간 표현 읽기 ───────────────────────────────────────────────
@@ -142,6 +164,14 @@ export function parseTimeQuery(q, t = Date.now()) {
     res = { from: t - 10 * MIN, to: t }
   } else if (take(/아까|조금\s*전|좀\s*전/)) {
     res = { from: t - 90 * MIN, to: t - 2 * MIN }
+  } else if (take(/그저께|그제|엊그제/)) {
+    res = { from: startOfDay(t) - 48 * HOUR, to: startOfDay(t) - 24 * HOUR }
+  } else if ((m = take(/([2-7이삼사오육])\s*일\s*전/))) {
+    const i = '이삼사오육'.indexOf(m[1])
+    const d = i >= 0 ? i + 2 : Number(m[1])
+    res = { from: startOfDay(t) - d * 24 * HOUR, to: startOfDay(t) - (d - 1) * 24 * HOUR }
+  } else if (take(/지난\s*주|저번\s*주|며칠\s*전|요\s*며칠|이번\s*주|요즘/)) {
+    res = { from: t - KEEP_DAYS * 24 * HOUR, to: t }       // 기록이 7일뿐이라 그 안을 모두 본다
   } else if (take(/어제/)) {
     res = { from: startOfDay(t) - 24 * HOUR, to: startOfDay(t) }
   } else if (take(/오늘/)) {
@@ -170,7 +200,7 @@ export function searchTimeline(segments, tq) {
       const d = s.start <= tq.at && s.end >= tq.at ? 0 : Math.min(Math.abs(s.start - tq.at), Math.abs(s.end - tq.at))
       g.closest = Math.min(g.closest, d)
     }
-    if (s.end >= g.end) Object.assign(g, { title: s.title, end: s.end, tab: s.tab, host: s.host })
+    if (s.end >= g.end) Object.assign(g, { title: s.title, end: s.end, tab: s.tab, host: s.host, url: s.url, path: s.path })
     groups.set(s.key, g)
   }
   const list = [...groups.values()]
@@ -196,6 +226,18 @@ export function timelineTarget(rest) {
     .replace(/(?:^|\s)(?:에|때|창|탭|웹|거|것)(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/** 제목·사이트에 찾는 말이 든 것만, 많이 맞는 순서로. 하나도 없으면 [] (그때는 뜻으로 고른다) */
+export function matchWords(groups, what) {
+  const words = (what || '').toLowerCase().split(/\s+/)
+    .map((w) => w.replace(/(에서|에|을|를|이|가|은|는|의|글|문서|영상|페이지|사이트|기사)$/u, ''))
+    .filter((w) => w.length >= 2)
+  return groups
+    .map((g) => ({ g, n: words.filter((w) => `${g.title} ${g.host} ${g.app}`.toLowerCase().includes(w)).length }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || b.g.seconds - a.g.seconds)
+    .map((x) => x.g)
 }
 
 /** "오늘 뭐 했어?" 답: 분류별 시간 + 오래 본 것 3개 */
