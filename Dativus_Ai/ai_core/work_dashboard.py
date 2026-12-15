@@ -117,6 +117,9 @@ def is_work_dashboard_query(query: str) -> bool:
 def period_of(query: str, today: dt.date) -> tuple[dt.date, dt.date, str]:
     """질문 속 기간. 말이 없으면 오늘"""
     q = query or ""
+    if re.search(r"지난\s*주|저번\s*주", q):
+        mon = today - dt.timedelta(days=today.weekday() + 7)
+        return mon, mon + dt.timedelta(days=6), "지난주"
     if re.search(r"이번\s*주|요즘|최근|일주일|7일", q):
         return today - dt.timedelta(days=6), today, "최근 7일"
     if "그제" in q or "그저께" in q:
@@ -130,6 +133,12 @@ def period_of(query: str, today: dt.date) -> tuple[dt.date, dt.date, str]:
         d = today - dt.timedelta(days=int(m.group(1)))
         return d, d, f"{m.group(1)}일 전"
     return today, today, "오늘"
+
+
+def previous_period(d0: dt.date, d1: dt.date) -> tuple[dt.date, dt.date]:
+    """비교용 바로 앞 기간 (같은 길이)"""
+    span = (d1 - d0).days + 1
+    return d0 - dt.timedelta(days=span), d0 - dt.timedelta(days=1)
 
 
 def _fmt_min(minutes: float) -> str:
@@ -180,8 +189,65 @@ def _by_hour(start: str, seconds: float) -> dict[int, float]:
     return out
 
 
-def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
-    """(대시보드 JSON, 짧은 설명 글). segments: app, title, host, category, start('YYYY-MM-DD HH:MM:SS' 현지 시각), seconds"""
+FOCUS_GAP = 120        # 작업 창 사이가 이만큼(초) 안 벌어지면 한 번의 집중으로 본다
+BREAK_LIMIT = 60       # 집중 중 쉬는 창(영상·게임·메신저)이 이보다 길면 집중이 끊긴다
+
+
+def _start_dt(seg: dict) -> dt.datetime | None:
+    try:
+        return dt.datetime.strptime(str(seg.get("start") or "")[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def focus_blocks(segs: list[dict]) -> list[dict]:
+    """작업 창이 이어진 구간을 하나의 집중으로 묶는다 (코드 → 문서 → 검색처럼 앱이 바뀌어도).
+    짧은 메신저 확인(1분 이하)은 집중을 끊지 않지만 시간에는 넣지 않는다.
+    돌려주는 값: [{"start", "end", "minutes", "places": {곳: 분}}] (긴 순서)"""
+    timed = sorted((s for s in segs if _start_dt(s)), key=_start_dt)
+    blocks: list[dict] = []
+    cur = None
+    for s in timed:
+        st = _start_dt(s)
+        en = st + dt.timedelta(seconds=s["seconds"])
+        is_work = s.get("kind") in WORK_KINDS
+        if cur and (st - cur["end"]).total_seconds() > FOCUS_GAP:
+            cur = None
+        if not is_work:
+            if s["seconds"] > BREAK_LIMIT:
+                cur = None
+            elif cur:
+                cur["end"] = max(cur["end"], en)
+            continue
+        if cur is None:
+            cur = {"start": st, "end": en, "minutes": 0.0, "places": defaultdict(float)}
+            blocks.append(cur)
+        cur["end"] = max(cur["end"], en)
+        cur["minutes"] += s["seconds"] / 60
+        cur["places"][_place(s)] += s["seconds"] / 60
+    for b in blocks:
+        b["places"] = dict(b["places"])
+    return sorted(blocks, key=lambda b: -b["minutes"])
+
+
+def _delta(now: float, before: float | None) -> str:
+    if before is None:
+        return ""
+    d = int(round(now - before))
+    if d == 0:
+        return " (이전과 같음)"
+    return f" ({'+' if d > 0 else '-'}{_fmt_min(abs(d))})"
+
+
+def _sums(segs: list[dict]) -> tuple[float, float]:
+    work = sum(s["seconds"] for s in segs if s["kind"] in WORK_KINDS) / 60
+    brk = sum(s["seconds"] for s in segs if s["kind"] in BREAK_KINDS) / 60
+    return work, brk
+
+
+def build_dashboard(segments: list[dict], label: str, previous: list[dict] | None = None) -> tuple[dict, str]:
+    """(대시보드 JSON, 짧은 설명 글). segments: app, title, host, category, start('YYYY-MM-DD HH:MM:SS' 현지 시각), seconds
+    previous: 바로 앞 같은 길이 기간의 구간 (있으면 '이전보다 +n분'을 붙인다. 기록이 없으면 비교하지 않는다)"""
     segs = _clean(segments)
     if not segs:
         return {}, f"{label} Dati가 모은 작업 기록이 아직 없어요. Dati를 켜 두고 평소처럼 쓰면 쌓여요."
@@ -209,22 +275,40 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
         title = (s.get("title") or "").strip()
         if title:
             by_title[(title[:60], _place(s))] += m
-    work_segs = [s for s in segs if s["kind"] in WORK_KINDS]
-    longest = max(work_segs or segs, key=lambda s: s["seconds"])
+    blocks = focus_blocks(segs)
+    if blocks:
+        b = blocks[0]
+        main_place = max(b["places"].items(), key=lambda kv: kv[1])[0]
+        focus_min, focus_where = b["minutes"], f"{b['start']:%H:%M}~{b['end']:%H:%M}, {main_place}" + (" 등" if len(b["places"]) > 1 else "")
+    else:
+        longest = max(segs, key=lambda s: s["seconds"])
+        focus_min, focus_where = longest["seconds"] / 60, _place(longest)
     top_place = max(by_place.items(), key=lambda kv: kv[1])
+
+    prev_work = prev_break = None
+    prev = _clean(previous or [])
+    if prev:
+        for s in prev:
+            s["kind"] = kind_of(s)
+        prev_work, prev_break = _sums(prev)
 
     places = sorted(by_place.items(), key=lambda kv: -kv[1])[:TOP_N]
     cats = sorted(by_cat.items(), key=lambda kv: -kv[1])
     cat_total = sum(v for _, v in cats) or 1
     hours = range(min(by_hour), max(by_hour) + 1) if by_hour else []
     per_day = len(days) or 1
+    if prev_work is not None:
+        prev_days = len({str(s.get("start") or "")[:10] for s in prev}) or 1
+        prev_work, prev_break = prev_work / prev_days, prev_break / prev_days
     titles = sorted(by_title.items(), key=lambda kv: -kv[1])[:5]
 
     charts = [
         {"id": "work_score", "chartType": "scorecard", "title": f"{label} 한눈에", "data": [
-            {"name": "작업 시간" if per_day == 1 else "하루 평균 작업", "value": _fmt_min(work_min / per_day)},
-            {"name": "쉬는 시간 (영상·게임·메신저)" if per_day == 1 else "하루 평균 쉬는 시간", "value": _fmt_min(break_min / per_day)},
-            {"name": "가장 긴 집중", "value": f"{_fmt_min(longest['seconds'] / 60)} ({_place(longest)})"},
+            {"name": "작업 시간" if per_day == 1 else "하루 평균 작업",
+             "value": _fmt_min(work_min / per_day) + _delta(work_min / per_day, prev_work)},
+            {"name": "쉬는 시간 (영상·게임·메신저)" if per_day == 1 else "하루 평균 쉬는 시간",
+             "value": _fmt_min(break_min / per_day) + _delta(break_min / per_day, prev_break)},
+            {"name": "가장 긴 집중", "value": f"{_fmt_min(focus_min)} ({focus_where})"},
             {"name": "가장 오래 쓴 곳", "value": top_place[0]},
         ]},
         {"id": "work_places", "chartType": "bar", "title": "앱·사이트별 시간 (분)",
@@ -237,6 +321,17 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
         charts.append({"id": "work_hours", "chartType": "bar",
                        "title": "시간대별 작업 (분, 쉬는 시간 제외)" if per_day == 1 else "시간대별 작업 (분, 기간 합계)",
                        "data": [{"name": f"{h}시", "value": round(by_hour.get(h, 0))} for h in hours]})
+    if per_day > 1:
+        by_day: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+        for s in segs:
+            day = str(s.get("start") or "")[:10]
+            if s["kind"] in WORK_KINDS:
+                by_day[day][0] += s["seconds"] / 60
+            elif s["kind"] in BREAK_KINDS:
+                by_day[day][1] += s["seconds"] / 60
+        charts.append({"id": "work_days", "chartType": "bar", "title": "날짜별 작업 시간 (분)",
+                       "data": [{"name": f"{int(d[5:7])}/{int(d[8:10])}", "value": round(v[0]), "break": round(v[1])}
+                                for d, v in sorted(by_day.items())]})
     if titles:
         charts.append({"id": "work_titles", "chartType": "table", "title": "가장 오래 본 창",
                        "columns": ["창", "곳", "시간"],
@@ -248,9 +343,16 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
                         f"Dati가 기록한 시간은 모두 {_fmt_min(total_min)}이고, Dati가 꺼져 있던 동안은 빠져 있어요."),
         "charts": charts,
     }
+    compare = ""
+    if prev_work is not None:
+        d = int(round(work_min / per_day - prev_work))
+        unit = "" if per_day == 1 else "하루 평균 "
+        compare = (f"바로 전 기간보다 {unit}작업이 {_fmt_min(abs(d))} {'늘었어요' if d > 0 else '줄었어요'}. "
+                   if d else "작업 시간은 바로 전 기간과 비슷해요. ")
     text = (f"{label} 작업은 {_fmt_min(work_min)}, 쉬는 시간(영상·게임·메신저)은 {_fmt_min(break_min)}이에요. "
+            + compare +
             f"가장 오래 쓴 곳은 {top_place[0]}({_fmt_min(top_place[1])})이고, "
-            f"가장 길게 집중한 건 {_place(longest)}에서 {_fmt_min(longest['seconds'] / 60)}이었어요. "
+            f"가장 길게 집중한 건 {focus_where.split(', ', 1)[-1]}에서 {_fmt_min(focus_min)}이었어요. "
             "자세한 건 대시보드에 띄워 뒀어요.")
     return dashboard, text
 
@@ -295,7 +397,13 @@ def make(user_id: str, query: str, today: dt.date | None = None) -> tuple[dict, 
     except Exception as e:  # noqa: BLE001 - 사용자에게는 짧게, 로그에는 자세히
         print(f"[WorkDashboard] ClickHouse 읽기 실패: {e}")
         return {}, "작업 기록을 읽지 못했어요. 잠시 뒤 다시 물어봐 주세요."
-    return build_dashboard(segs, label)
+    try:
+        p0, p1 = previous_period(d0, d1)
+        prev = fetch_segments(user_id, p0, p1)
+    except Exception as e:  # noqa: BLE001 - 비교만 빠지고 대시보드는 그대로
+        print(f"[WorkDashboard] 이전 기간 읽기 실패: {e}")
+        prev = None
+    return build_dashboard(segs, label, prev)
 
 
 def _tzinfo():

@@ -104,3 +104,55 @@ def test_긴_구간은_시간대별로_나눈다():
     d, _ = wd.build_dashboard([seg("Code.exe", "2026-12-13 09:30:00", 7200)], "어제")
     hours = {x["name"]: x["value"] for c in d["charts"] if c["id"] == "work_hours" for x in c["data"]}
     assert hours == {"9시": 30, "10시": 60, "11시": 30}
+
+
+def test_지난주():
+    t = dt.date(2026, 12, 16)  # 수요일
+    d0, d1, label = wd.period_of("지난주 작업 대시보드", t)
+    assert (d0, d1, label) == (dt.date(2026, 12, 7), dt.date(2026, 12, 13), "지난주")
+    assert wd.previous_period(d0, d1) == (dt.date(2026, 11, 30), dt.date(2026, 12, 6))
+    assert wd.previous_period(t, t) == (t - dt.timedelta(days=1), t - dt.timedelta(days=1))
+
+
+def test_집중은_앱이_바뀌어도_이어서_센다():
+    segs = [
+        seg("code", "2026-12-13 09:00:00", 1800, title="App.jsx"),
+        seg("chrome", "2026-12-13 09:30:30", 600, host="stackoverflow.com"),   # 30초 틈 → 이어짐
+        seg("kakaotalk", "2026-12-13 09:40:30", 40),                          # 짧은 메신저 → 안 끊김
+        seg("code", "2026-12-13 09:41:30", 1200, title="App.jsx"),
+        seg("chrome", "2026-12-13 10:05:00", 1800, host="youtube.com"),       # 긴 영상 → 끊김
+        seg("code", "2026-12-13 10:40:00", 900, title="x.py"),
+    ]
+    for s in segs:
+        s["kind"] = wd.kind_of(s)
+    blocks = wd.focus_blocks(segs)
+    assert round(blocks[0]["minutes"]) == 60           # 30 + 10 + 20 (메신저 40초는 빼고)
+    assert blocks[0]["start"].strftime("%H:%M") == "09:00"
+    assert len(blocks) == 2 and round(blocks[1]["minutes"]) == 15
+    d, text = wd.build_dashboard(segs, "오늘")
+    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
+    assert score["가장 긴 집중"].startswith("1시간 (09:00~10:01, ")
+    assert "등)" in score["가장 긴 집중"]
+
+
+def test_이전_기간과_비교():
+    now = [seg("code", "2026-12-13 09:00:00", 3600)]
+    before = [seg("code", "2026-12-12 09:00:00", 1800)]
+    d, text = wd.build_dashboard(now, "오늘", before)
+    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
+    assert score["작업 시간"] == "1시간 (+30분)"
+    assert "30분 늘었어요" in text
+    d2, text2 = wd.build_dashboard(now, "오늘", [])
+    assert {x["name"]: x["value"] for x in d2["charts"][0]["data"]}["작업 시간"] == "1시간"
+    assert "늘었" not in text2
+
+
+def test_여러_날이면_날짜별_차트():
+    segs = [seg("code", "2026-12-12 09:00:00", 3600),
+            seg("code", "2026-12-13 09:00:00", 1800),
+            seg("chrome", "2026-12-13 20:00:00", 1200, host="youtube.com")]
+    d, _ = wd.build_dashboard(segs, "최근 7일")
+    days = {c["id"]: c for c in d["charts"]}["work_days"]["data"]
+    assert days == [{"name": "12/12", "value": 60, "break": 0}, {"name": "12/13", "value": 30, "break": 20}]
+    one, _ = wd.build_dashboard(segs[:1], "오늘")
+    assert "work_days" not in {c["id"] for c in one["charts"]}
