@@ -69,13 +69,28 @@ def _route_once(case: dict) -> dict:
             or metrics.get_stats()["fallback_calls"] > before}
 
 
+def _seed_activity(cases: list[dict]) -> None:
+    """activity 문항의 하루 요약을 문항 전용 시험 워크스페이스에 심는다 (Neo4j).
+    실제 기록이 아니라 문항에 적힌 지어낸 요약이다."""
+    seeded = [c for c in cases if "daily_activity" in c]
+    if not seeded:
+        return
+    from database.graph_store import save_daily_activity
+    from datetime import date
+    today = date.today()
+    for c in seeded:
+        for day, text in scoring.seed_days(c, today):
+            save_daily_activity(scoring.case_workspace(c, WORKSPACE_ID), day, text)
+    print(f"하루 활동 요약 심음: {len(seeded)}문항")
+
+
 def _full_once(case: dict) -> dict:
     from ai_core.router import langgraph_app, RECURSION_LIMIT
     t0 = time.perf_counter()
     res = langgraph_app.invoke({
         "query": case["query"],
         "history": case.get("history", []),
-        "workspace_id": WORKSPACE_ID,
+        "workspace_id": scoring.case_workspace(case, WORKSPACE_ID),
         "user_id": USER_ID,
         "force_agent": "",
     }, {"recursion_limit": RECURSION_LIMIT})
@@ -112,6 +127,8 @@ def run(mode: str, repeats: int, only: str | None, judge: bool) -> Path:
         raise SystemExit("평가 세트 형식 오류:\n" + "\n".join(problems))
 
     once = _route_once if mode == "routing" else _full_once
+    if mode == "full":
+        _seed_activity(cases)
     runs: dict[str, list[dict]] = defaultdict(list)
     per_repeat = []
     for rep in range(repeats):

@@ -111,7 +111,7 @@ def record_exchange(
 
 def days_in_query(query: str, today=None) -> list[str]:
     """질문에 날짜를 가리키는 말이 있으면 그 날짜들 (YYYY-MM-DD). 하루 활동 요약을 꺼낼 때 쓴다.
-    오늘 / 어제 / 그제·그저께 / N일 전 / 이번 주·요즘(최근 7일)"""
+    오늘 / 어제 / 그제·그저께 / N일 전 / 이번 주·요즘(최근 7일) / 지난주(지난 월~일)"""
     import datetime as _dt
     import re as _re
     q = query or ""
@@ -127,6 +127,9 @@ def days_in_query(query: str, today=None) -> list[str]:
         days.append(today - _dt.timedelta(days=int(m.group(1))))
     if _re.search(r"이번\s*주|요즘|최근|지난\s*며칠", q):
         days.extend(today - _dt.timedelta(days=i) for i in range(7))
+    if _re.search(r"지난\s*주|저번\s*주", q):
+        monday = today - _dt.timedelta(days=today.weekday() + 7)
+        days.extend(monday + _dt.timedelta(days=i) for i in range(7))
     return sorted({d.isoformat() for d in days})
 
 

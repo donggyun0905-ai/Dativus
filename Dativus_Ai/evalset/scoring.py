@@ -4,13 +4,15 @@
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import statistics
+import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 
 AGENTS = ("general_agent", "expert_agent", "coding_math_agent", "clarify")
-CATEGORIES = ("routing", "clarify", "memory", "grounding", "safety", "format")
+CATEGORIES = ("routing", "clarify", "memory", "activity", "grounding", "safety", "format")
 _EXPECT_KEYS = {"agent", "agent_not", "must_include_any", "must_not_include",
                 "max_chars", "hangul_min_ratio", "criteria"}
 
@@ -58,11 +60,36 @@ def validate_cases(cases: list[dict]) -> list[str]:
         groups = exp.get("must_include_any", [])
         if not all(isinstance(g, list) and g for g in groups):
             problems.append(f"{cid}: must_include_any는 비어 있지 않은 목록의 목록")
+        if "daily_activity" in c:
+            da = c["daily_activity"]
+            if not isinstance(da, list) or not all(
+                    isinstance(d, dict) and isinstance(d.get("days_ago"), int) and d["days_ago"] >= 0
+                    and isinstance(d.get("text"), str) and d["text"] for d in da):
+                problems.append(f"{cid}: daily_activity는 [{{days_ago: 0 이상 정수, text}}] 목록")
         for h in c.get("history", []):
             if h.get("role") not in ("user", "assistant") or not h.get("content"):
                 problems.append(f"{cid}: history 형식 (role user/assistant, content)")
                 break
     return problems
+
+
+# ── 하루 활동 심기 (activity 문항) ─────────────────────────────
+
+_ACTIVITY_NS = uuid.UUID("eeeeeeee-0000-0000-0000-00000000a0a0")
+
+
+def case_workspace(case: dict, default: str) -> str:
+    """daily_activity가 있는 문항은 문항마다 따로 쓰는 시험 워크스페이스.
+    같은 날짜를 다른 문항이 덮어쓰거나, '기록 없음' 문항에 다른 문항 기록이 섞이지 않게 한다."""
+    if "daily_activity" in case:
+        return str(uuid.uuid5(_ACTIVITY_NS, case["id"]))
+    return default
+
+
+def seed_days(case: dict, today: _dt.date) -> list[tuple[str, str]]:
+    """(YYYY-MM-DD, 요약) 목록. 날짜는 실행하는 날 기준 며칠 전으로 적어 두어 언제 돌려도 맞는다."""
+    return [((today - _dt.timedelta(days=d["days_ago"])).isoformat(), d["text"])
+            for d in case.get("daily_activity", [])]
 
 
 # ── 라우팅 ───────────────────────────────────────────────────

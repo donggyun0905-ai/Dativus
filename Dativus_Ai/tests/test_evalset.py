@@ -104,3 +104,17 @@ def test_runner_plumbing_with_fake_model(tmp_path, monkeypatch):
     out2 = json.loads(p2.read_text(encoding="utf-8"))
     assert out2["meta"]["cases"] == 4
     assert out2["verdicts"]["g-fac-01"] is False   # '서울'이 없는 가짜 답 → 규칙 실패
+
+
+def test_activity_seed_and_workspace():
+    import datetime as dt
+    case = {"id": "a-x", "category": "activity", "query": "어제 뭐 했지?",
+            "daily_activity": [{"days_ago": 1, "text": "VS Code 2시간"}], "expect": {"criteria": "c"}}
+    assert scoring.seed_days(case, dt.date(2026, 12, 15)) == [("2026-12-14", "VS Code 2시간")]
+    ws = scoring.case_workspace(case, "default")
+    assert ws != "default" and ws == scoring.case_workspace(dict(case), "default")
+    assert scoring.case_workspace({"id": "a-y", "daily_activity": []}, "d") != ws  # 문항마다 따로
+    assert scoring.case_workspace({"id": "m-1"}, "default") == "default"
+    assert scoring.validate_cases([case]) == []
+    bad = dict(case, daily_activity=[{"days_ago": -1, "text": "x"}])
+    assert scoring.validate_cases([bad])
