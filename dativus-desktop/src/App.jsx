@@ -78,9 +78,9 @@ export default function App() {
   const [settings, setSettings] = useState(() => loadSettings(store))
   const opts = useRef(settings)           // 오래 사는 함수(타이머, 기록)가 지금 설정을 읽는 곳
   opts.current = settings
-  const [crowReady, setCrowReady] = useState(false)   // 까마귀 그림이 들어 있는지 (없으면 다티로)
+  const [crowReady, setCrowReady] = useState()   // 까마귀 그림이 들어 있는지 (없으면 다티로, 확인 전에는 undefined)
   useEffect(() => { fileExists(crowPath('body')).then(setCrowReady) }, [])
-  const isCrow = settings.look === 'crow' && crowReady
+  const isCrow = settings.look === 'crow' && crowReady !== false
   const look = LOOKS[isCrow ? 'crow' : 'dati']
   const lookNow = useRef(look)
   lookNow.current = look
@@ -780,7 +780,8 @@ export default function App() {
 
   const c = chars?.[tone]
   let body
-  if (isCrow) body = <CrowCanvas ref={canvasRef} pose={pose} talking={speaking || chatting} paused={asleep} width={look.box.w} height={look.box.h} />
+  if (isCrow && !crowReady) body = null   // 확인하는 동안 다티가 잠깐 보이지 않게
+  else if (isCrow) body = <CrowCanvas ref={canvasRef} pose={pose} talking={speaking || chatting} paused={asleep} width={look.box.w} height={look.box.h} />
   else if (chars === undefined) body = null
   else if (!c) body = <img src={PLACEHOLDER} alt="Dati" draggable={false} className="logo" />
   else if (pose === 'held') body = <img src={c.held} alt="Dati" draggable={false} />

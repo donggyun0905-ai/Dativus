@@ -7,7 +7,7 @@ const hour = (v) => Number.isInteger(v) && v >= 0 && v <= 23
 
 /** 이름: [처음 값, 맞는 값인지] */
 const SPEC = {
-  look: ['dati', pick('dati', 'crow')], onTop: [true, bool], size: [1, pick(0.8, 1, 1.25)],
+  look: ['crow', pick('crow', 'dati')], onTop: [true, bool], size: [1, pick(0.8, 1, 1.25)],
   muted: [false, bool], volume: [100, (v) => Number.isInteger(v) && v >= 0 && v <= 100], voice: [true, bool], yandere: [true, bool],
   sayBriefing: [true, bool], sayWeekly: [true, bool], sayMemo: [true, bool], sayPc: [true, bool], saySlack: [true, bool], sayRest: [true, bool],
   quiet: [false, bool], quietFrom: [23, hour], quietTo: [8, hour],

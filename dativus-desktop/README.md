@@ -87,7 +87,7 @@ P2 이후 반응(답변 결과, 화면)은 `triggers.js`에 자리만 잡아 두
 ## 캐릭터 고르기 (설정 → 일반 → 캐릭터)
 
 - 다티: 기본, 슬픔, 얀데레 표정이 있는 그림 여러 장 (`character/DatiCanvas.jsx`).
-- 까마귀: 그림 한 장을 조각내 움직입니다 (`tools/make_crow.py` → `character/CrowCanvas.jsx`, 움직임은 `looks.js`의 `crowPose`). 슬픔·얀데레 표정과 목소리는 없습니다.
+- 까마귀 (처음 값): 그림 한 장을 조각내 움직입니다 (`tools/make_crow.py` → `character/CrowCanvas.jsx`, 움직임은 `looks.js`의 `crowPose`). 슬픔·얀데레 표정과 목소리는 없습니다.
 - 새 캐릭터는 `character/looks.js`의 `LOOKS`에 자리(그림, 정수리, 깃펜)를 적어 더합니다. 그림 파일은 저장소에 올리지 않습니다 (`.gitignore`).
 
 ## 말풍선, 답변 창, 조사 창 (`src-tauri/src/panes.rs`)

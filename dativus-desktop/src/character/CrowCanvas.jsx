@@ -21,14 +21,15 @@ const CrowCanvas = forwardRef(function CrowCanvas({ pose, talking, paused, width
 
   useEffect(() => {
     const g = canvas.current.getContext('2d')
-    let alive = true, raf = 0, last = 0, shut = 0, nextBlink = 2.5
+    let alive = true, raf = 0, last = 0, shut = 0, nextBlink = performance.now() / 1000 + 2.5
     const turn = ([x, y], deg, sx = 1, sy = sx) => { g.translate(x, y); g.rotate(deg * Math.PI / 180); g.scale(sx, sy); g.translate(-x, -y) }
     const draw = (img, ms) => {
       const t = ms / 1000
       const s = swing.current
-      s.v += -s.kick * 0.12; s.v *= 0.86; s.kick = Math.max(-3.5, Math.min(3.5, s.kick + s.v))   // 더 기울면 날개 끝이 그림 자리를 벗어난다
+      s.v += -s.kick * 0.12; s.v *= 0.86; s.kick = Math.max(-2, Math.min(3.5, s.kick + s.v))   // 더 기울면 날개 끝이 그림 자리를 벗어난다
       const m = crowPose(t, { ...now.current, kick: s.kick })
-      if (t > nextBlink) { shut = t + 0.13; nextBlink = t + 2.5 + Math.random() * 3.5 }
+      if (paused) m.jaw = 0.35   // 자는 동안: 눈 감고 부리를 다문 채 멈춘다
+      else if (t > nextBlink) { shut = t + 0.13; nextBlink = t + 2.5 + Math.random() * 3.5 }
       const put = (name) => g.drawImage(img[name], BOX[0], BOX[1], BOX[2], BOX[3])
       const k = canvas.current.width / BOX[2]
       g.setTransform(k, 0, 0, k, -BOX[0] * k, -BOX[1] * k)
@@ -39,7 +40,7 @@ const CrowCanvas = forwardRef(function CrowCanvas({ pose, talking, paused, width
       g.translate(0, m.headY); turn(NECK, m.headTurn)
       put('head')
       g.save(); turn([0, JAW_TOP], 0, 1, m.jaw); put('jaw'); g.restore()
-      const eyes = m.eyes === 'happy' ? 'happy' : t < shut ? 'blink' : null
+      const eyes = m.eyes === 'happy' ? 'happy' : paused || t < shut ? 'blink' : null
       if (eyes) put(eyes)
       put('beak')
     }
