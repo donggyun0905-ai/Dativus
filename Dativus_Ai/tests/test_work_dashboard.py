@@ -163,3 +163,13 @@ def test_예전_이름과_새_이름은_한_줄로_합친다():
                                seg("KakaoTalk(32-bit)", "2026-12-13 11:00:00", 300)], "어제")
     places = {x["name"]: x["value"] for c in d["charts"] if c["id"] == "work_places" for x in c["data"]}
     assert places == {"VS Code": 20, "카카오톡": 5}
+
+
+def test_오늘은_어제도_같은_시각까지만_비교():
+    now = [seg("code", "2026-12-13 09:00:00", 3600)]
+    before = [seg("code", "2026-12-12 09:00:00", 3600), seg("code", "2026-12-12 20:00:00", 3600)]
+    d, text = wd.build_dashboard(now, "오늘", before, prev_until="12:00:00")
+    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
+    assert score["작업 시간"] == "1시간 (이전과 같음)"
+    d2, _ = wd.build_dashboard(now, "오늘", before)
+    assert {x["name"]: x["value"] for x in d2["charts"][0]["data"]}["작업 시간"] == "1시간 (-1시간)"

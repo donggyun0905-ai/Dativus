@@ -254,9 +254,11 @@ def _sums(segs: list[dict]) -> tuple[float, float]:
     return work, brk
 
 
-def build_dashboard(segments: list[dict], label: str, previous: list[dict] | None = None) -> tuple[dict, str]:
+def build_dashboard(segments: list[dict], label: str, previous: list[dict] | None = None,
+                    prev_until: str | None = None) -> tuple[dict, str]:
     """(대시보드 JSON, 짧은 설명 글). segments: app, title, host, category, start('YYYY-MM-DD HH:MM:SS' 현지 시각), seconds
-    previous: 바로 앞 같은 길이 기간의 구간 (있으면 '이전보다 +n분'을 붙인다. 기록이 없으면 비교하지 않는다)"""
+    previous: 바로 앞 같은 길이 기간의 구간 (있으면 '이전보다 +n분'을 붙인다. 기록이 없으면 비교하지 않는다)
+    prev_until: 'HH:MM:SS'. '오늘'처럼 아직 안 끝난 날은 어제도 같은 시각까지만 센다 (안 그러면 저녁 전엔 늘 '줄었어요')"""
     segs = _clean(segments)
     if not segs:
         return {}, f"{label} Dati가 모은 작업 기록이 아직 없어요. Dati를 켜 두고 평소처럼 쓰면 쌓여요."
@@ -296,6 +298,8 @@ def build_dashboard(segments: list[dict], label: str, previous: list[dict] | Non
 
     prev_work = prev_break = None
     prev = _clean(previous or [])
+    if prev_until:
+        prev = [s for s in prev if str(s.get("start") or "")[11:19] < prev_until]
     if prev:
         for s in prev:
             s["kind"] = kind_of(s)
@@ -399,7 +403,8 @@ def make(user_id: str, query: str, today: dt.date | None = None) -> tuple[dict, 
     """질문 → (대시보드, 설명). 꺼져 있거나 실패하면 ({}, 안내 글)"""
     if not is_enabled():
         return {}, "작업 기록 저장소(Brain_Data)가 연결돼 있지 않아서 작업 대시보드를 만들 수 없어요."
-    today = today or dt.datetime.now(_tzinfo()).date()
+    now = dt.datetime.now(_tzinfo())
+    today = today or now.date()
     d0, d1, label = period_of(query, today)
     try:
         segs = fetch_segments(user_id, d0, d1)
@@ -412,7 +417,8 @@ def make(user_id: str, query: str, today: dt.date | None = None) -> tuple[dict, 
     except Exception as e:  # noqa: BLE001 - 비교만 빠지고 대시보드는 그대로
         print(f"[WorkDashboard] 이전 기간 읽기 실패: {e}")
         prev = None
-    return build_dashboard(segs, label, prev)
+    until = now.strftime("%H:%M:%S") if d1 == now.date() else None   # 오늘이 들어간 기간: 같은 시각까지만 비교
+    return build_dashboard(segs, label, prev, until)
 
 
 def _tzinfo():
