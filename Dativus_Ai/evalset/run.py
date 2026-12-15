@@ -69,6 +69,7 @@ def _route_once(case: dict) -> dict:
     dt = time.perf_counter() - t0
     pred = out.get("target_agent_name", "")
     return {"agent": pred, "latency": dt, "stage": out.get("route_stage") or "llm",
+            "question": out.get("clarify_question", ""), "options": out.get("clarify_options", []),
             "fallback": bool(out.get("fallback_mode"))
             or metrics.get_stats()["fallback_calls"] > before}
 
@@ -124,8 +125,8 @@ def _judge(case: dict, answer: str) -> dict | None:
         return {"pass": None, "reason": "판정 불가: " + raw[:120]}
 
 
-def run(mode: str, repeats: int, only: str | None, judge: bool) -> Path:
-    cases = _select(scoring.load_cases(), only, mode)
+def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str | None = None) -> Path:
+    cases = _select(scoring.load_cases(cases_path or scoring.CASES_PATH), only, mode)
     problems = scoring.validate_cases(cases)
     if problems:
         raise SystemExit("평가 세트 형식 오류:\n" + "\n".join(problems))
@@ -283,6 +284,7 @@ def main(argv: list[str] | None = None) -> None:
         sp = sub.add_parser(m)
         sp.add_argument("--repeats", type=int, default=3 if m == "routing" else 1)
         sp.add_argument("--only", help="category 또는 id, 쉼표로 여러 개")
+        sp.add_argument("--cases", help="다른 문항 파일 (예: evalset/cases_clarify.jsonl)")
         sp.add_argument("--judge", action="store_true", help="criteria 문항을 로컬 qwen으로 판정")
     cp = sub.add_parser("compare")
     cp.add_argument("a")
@@ -301,7 +303,7 @@ def main(argv: list[str] | None = None) -> None:
         print("\n".join(problems) or f"OK — {len(cases)}문항")
         sys.exit(1 if problems else 0)
     else:
-        run(args.cmd, args.repeats, args.only, args.judge)
+        run(args.cmd, args.repeats, args.only, args.judge, args.cases)
 
 
 if __name__ == "__main__":
