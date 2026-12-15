@@ -82,3 +82,25 @@ def test_게임은_작업_시간에_안_들어간다():
     assert score["쉬는 시간 (영상·게임·메신저)"] == "30분"
     assert score["가장 긴 집중"].startswith("11분")   # 게임은 집중으로 안 친다
     assert score["가장 오래 쓴 곳"] == "Endfield"
+
+
+def test_예전_Dati가_보낸_앱_이름도_알아본다():
+    k = wd.kind_of
+    for app, kind in [("Visual Studio Code", "개발"), ("Windows PowerShell 5.1", "개발"), ("Docker Desktop Launcher", "개발"),
+                      ("PyCharm", "개발"), ("Microsoft Excel", "문서"), ("HWP 2022", "문서"), ("KakaoTalk(32-bit)", "메신저")]:
+        assert k(seg(app, "", 60, cat="other")) == kind, app
+
+
+def test_구글_메일과_지도는_검색이_아니다():
+    k = lambda h: wd.kind_of(seg("chrome", "", 60, host=h, cat="other"))
+    assert k("google.com") == k("www.google.co.kr") == "검색"
+    assert k("mail.google.com") == "기타 작업"
+    assert k("drive.google.com") == "문서"
+    assert k("colab.research.google.com") == "개발"
+    assert k("maps.google.com") == "기타"
+
+
+def test_긴_구간은_시간대별로_나눈다():
+    d, _ = wd.build_dashboard([seg("Code.exe", "2026-12-13 09:30:00", 7200)], "어제")
+    hours = {x["name"]: x["value"] for c in d["charts"] if c["id"] == "work_hours" for x in c["data"]}
+    assert hours == {"9시": 30, "10시": 60, "11시": 30}

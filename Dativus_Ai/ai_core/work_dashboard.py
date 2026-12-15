@@ -37,18 +37,33 @@ AI_APPS = {"chatgpt", "claude", "gemini"}
 CHAT_APPS = {"kakaotalk", "discord", "telegram", "slack", "line", "whatsapp", "teams", "ms-teams"}
 GAME_APPS = {"endfield", "arknights", "bluearchive", "nikke", "maplestory", "lostark", "leagueclient", "valorant", "overwatch",
              "genshinimpact", "starrail", "zenlesszonezero", "minecraft", "steam", "epicgameslauncher", "hoyoplay", "battle.net"}
-DEV_HOSTS = ("github.com", "gitlab.com", "stackoverflow.com", "localhost", "127.0.0.1", "vercel.com", "hub.docker.com",
+DEV_HOSTS = ("github.com", "colab.research.google.com", "gitlab.com", "stackoverflow.com", "localhost", "127.0.0.1", "vercel.com", "hub.docker.com",
              "pypi.org", "npmjs.com", "developer.mozilla.org", "crates.io")
-DOC_HOSTS = ("notion.so", "docs.google.com", "velog.io", "tistory.com", "wikipedia.org", "medium.com", "readthedocs", "confluence")
-SEARCH_HOSTS = ("google.", "search.naver.com", "bing.com", "search.daum.net", "duckduckgo.com")
+DOC_HOSTS = ("notion.so", "docs.google.com", "drive.google.com", "developers.google.com", "velog.io", "tistory.com", "wikipedia.org", "medium.com", "readthedocs", "confluence")
+SEARCH_HOSTS = ("search.naver.com", "bing.com", "search.daum.net", "duckduckgo.com")
+MAIL_HOSTS = ("mail.google.com", "calendar.google.com", "meet.google.com", "mail.naver.com", "outlook.live.com", "outlook.office.com")
 AI_HOSTS = ("claude.ai", "chatgpt.com", "chat.openai.com", "gemini.google.com", "perplexity.ai", "wrtn.ai", "copilot.microsoft.com")
 VIDEO_HOSTS = ("youtube.com", "netflix.com", "twitch.tv", "chzzk.naver.com", "tving.com", "laftel.net", "sooplive.co.kr")
 CHAT_HOSTS = ("discord.com", "web.whatsapp.com", "web.telegram.org", "app.slack.com")
 
 
+# Dati 0.2.3까지는 앱 이름이 실행 파일 이름이 아니라 설명으로 쌓였다 ("Microsoft Edge", "KakaoTalk(32-bit)", "HWP 2022")
+APP_ALIASES = {"visual studio code": "code", "windows terminal": "windowsterminal", "windows terminal host": "windowsterminal",
+               "windows powershell": "powershell", "windows command processor": "cmd", "intellij idea": "idea",
+               "docker desktop launcher": "docker desktop", "microsoft excel": "excel", "microsoft word": "winword",
+               "microsoft powerpoint": "powerpnt", "microsoft onenote": "onenote", "microsoft teams": "ms-teams",
+               "adobe acrobat": "acrobat", "jetbrains_client64": "idea64"}
+
+
 def _app_key(app: str) -> str:
-    a = (app or "").strip().lower()
-    return a[:-4] if a.endswith(".exe") else a
+    a = (app or "").split("\0")[0].strip().lower()
+    if a.endswith(".exe"):
+        a = a[:-4]
+    if a in APP_ALIASES:
+        return APP_ALIASES[a]
+    a = re.sub(r"\s*\([^)]*\)\s*$", "", a)          # "kakaotalk(32-bit)" → "kakaotalk"
+    a = re.sub(r"\s+\d+(\.\d+)*$", "", a).strip()    # "hwp 2022" → "hwp"
+    return APP_ALIASES.get(a, a)
 
 
 def _host_has(host: str, names: tuple[str, ...]) -> bool:
@@ -72,7 +87,10 @@ def kind_of(seg: dict) -> str:
             return KIND_DEV if _host_has(host, DEV_HOSTS) else KIND_DOC
         if _host_has(host, DOC_HOSTS):
             return KIND_DOC
-        if _host_has(host, SEARCH_HOSTS) or "검색" in title:
+        if _host_has(host, MAIL_HOSTS):
+            return KIND_WORK
+        # 구글은 검색 주소(google.com, www.google.co.kr)만 검색이다. 메일·지도 같은 하위 주소는 아니다
+        if _host_has(host, SEARCH_HOSTS) or re.fullmatch(r"(www\.)?google(\.[a-z]{2,3}){1,2}", host) or "검색" in title:
             return KIND_SEARCH
     if app in GAME_APPS:
         return KIND_GAME
@@ -147,6 +165,21 @@ def _clean(segments: list[dict]) -> list[dict]:
     return out
 
 
+def _by_hour(start: str, seconds: float) -> dict[int, float]:
+    """구간을 시간대별 분으로 나눈다. 9:30부터 2시간이면 9시 30분 + 10시 60분 + 11시 30분"""
+    try:
+        t = dt.datetime.fromisoformat(start[:19])
+    except ValueError:
+        return {}
+    out: dict[int, float] = defaultdict(float)
+    end = t + dt.timedelta(seconds=seconds)
+    while t < end:
+        nxt = min(end, t.replace(minute=0, second=0, microsecond=0) + dt.timedelta(hours=1))
+        out[t.hour] += (nxt - t).total_seconds() / 60
+        t = nxt
+    return out
+
+
 def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
     """(대시보드 JSON, 짧은 설명 글). segments: app, title, host, category, start('YYYY-MM-DD HH:MM:SS' 현지 시각), seconds"""
     segs = _clean(segments)
@@ -168,8 +201,9 @@ def build_dashboard(segments: list[dict], label: str) -> tuple[dict, str]:
         by_place[_place(s)] += m
         by_cat[s["kind"]] += m
         start = str(s.get("start") or "")
-        if len(start) >= 13 and start[11:13].isdigit() and s["kind"] in WORK_KINDS:
-            by_hour[int(start[11:13])] += m
+        if s["kind"] in WORK_KINDS:
+            for h, v in _by_hour(start, s["seconds"]).items():
+                by_hour[h] += v
         if len(start) >= 10:
             days.add(start[:10])
         title = (s.get("title") or "").strip()
