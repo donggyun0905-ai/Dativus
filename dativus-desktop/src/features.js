@@ -217,8 +217,11 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   }
   const run = async (cmd) => { await RUN[cmd.type](cmd) }
 
+  /** 버튼으로 바로 실행 (도와줘, 설명서의 해보기) */
+  const start = (cmd) => act(async () => { close(); await run(cmd) })()
+
   function toolsCard() {
-    const go = (type, extra) => act(async () => { close(); await run({ type, ...extra }) })
+    const go = (type, extra) => () => start({ type, ...extra })
     open({
       title: '뭐 도와줄까?',
       actions: [
@@ -227,7 +230,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
         { label: '할 일 보기', run: go('memo_list') },
         { label: '이 창 나중에', run: go('memo_add', { text: '' }) },
         { label: '화면 오류 설명', run: go('error_help') },
-        { label: '복사한 글', run: go('clip') },
+        { label: '복사한 글', run: go('clip', { task: null, style: '' }) },
         { label: '보던 글 요약', run: go('summarize') },
         { label: '주간 회고', run: go('weekly') },
         { label: 'PC 상태', run: go('resource') },
@@ -288,5 +291,5 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     return l[Math.floor(rng() * l.length)]
   }
 
-  return { run, tick, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
+  return { run, start, tick, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
 }

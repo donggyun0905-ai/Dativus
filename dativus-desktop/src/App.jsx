@@ -7,6 +7,7 @@ import { localCommand, isPastLookup } from './engine/commands.js'
 import { canReopen } from './engine/resume.js'
 import { createFeatures } from './features.js'
 import Card from './Card.jsx'
+import Guide from './Guide.jsx'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
@@ -238,6 +239,7 @@ export default function App() {
 
   // ── 부가 기능 (이어하기, 집중, 할 일, 글 정리, PC 관리, 기분·성장: features.js) ──
   const [card, setCard] = useState(null)
+  const [guide, setGuide] = useState(false)
   const [moodLevel, setMoodLevel] = useState('normal')
   const pointAt = useCallback(async (rect, label) => {
     if (!rect) return
@@ -660,6 +662,7 @@ export default function App() {
         {body}
         {hearts.map((h) => <span key={h} className="heart">♥</span>)}
       </div>
+      {guide && !card && <Guide onClose={() => setGuide(false)} onTry={(cmd) => { setGuide(false); features.start(cmd) }} />}
       {card && <Card key={card.title + (card.items?.length ?? '')} card={card} onClose={features.close} />}
       {menu && (
         <div className="menu">
@@ -668,7 +671,8 @@ export default function App() {
               {server.state === 'online' ? `● ${server.host} 연결됨` : server.state === 'offline' ? `○ ${server.host ?? '서버'} 끊김` : '○ 로그인 안 됨'}
             </div>
           )}
-          <button onClick={() => { setMenu(false); features.toolsCard() }}>도와줘</button>
+          <button onClick={() => { setMenu(false); setGuide(false); features.toolsCard() }}>도와줘</button>
+          <button onClick={() => { setMenu(false); setChatOpen(false); features.close(); setGuide(true) }}>설명서</button>
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>

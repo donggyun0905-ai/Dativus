@@ -92,3 +92,15 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
 .card .card-actions button.main { background: #2563eb; border-color: #2563eb; color: #fff; }
 .card .card-actions button:disabled { opacity: .45; cursor: default; }
+
+/* 설명서 (Guide.jsx): 창 거의 전체를 쓴다 */
+.card.guide { top: 8px; bottom: 8px; max-height: none; z-index: 7; }
+.guide-body { flex: 1; min-height: 0; overflow-y: auto; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.guide-body p { margin: 0 0 8px; }
+.guide-body h3 { margin: 2px 0 6px; font-size: 15px; }
+.guide-body h4 { margin: 10px 0 5px; font-size: 12px; color: #4b5563; }
+.guide-items { display: flex; flex-wrap: wrap; gap: 5px; }
+.guide-say { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.guide-say li { background: #eef2ff; border-radius: 10px 10px 10px 2px; padding: 5px 9px; user-select: text; }
+.guide-note { color: #6b7280; font-size: 11px; }
+.card.guide button.main { background: #2563eb; border-color: #2563eb; color: #fff; }
