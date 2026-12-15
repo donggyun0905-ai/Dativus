@@ -3,7 +3,7 @@ import { searchTimeline } from './timeline.js'
 
 const DAY = 86_400_000
 const YOIL = '일월화수목금토'
-const fmt = (sec) => {
+export const fmt = (sec) => {
   const m = Math.round(sec / 60)
   return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`
 }

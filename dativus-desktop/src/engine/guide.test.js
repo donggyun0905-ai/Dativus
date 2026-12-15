@@ -9,7 +9,7 @@ const items = GUIDE.flatMap((g) => g.items)
 
 test('설명서의 예시 말은 정말 그 기능으로 간다', () => {
   const want = {
-    resume: ['resume'], focus: ['focus_start', 'focus_stop'], memo: ['memo_add', 'memo_list'], remind: ['remind'], error: ['error_help'],
+    briefing: ['briefing'], research: ['research', 'research_list'], resume: ['resume'], focus: ['focus_start', 'focus_stop'], memo: ['memo_add', 'memo_list'], remind: ['remind'], error: ['error_help'],
     clip: ['clip'], summary: ['summarize'], weekly: ['weekly'], resource: ['resource'], downloads: ['downloads'], mood: ['growth'],
   }
   for (const it of items) {

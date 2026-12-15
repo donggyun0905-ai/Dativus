@@ -1,7 +1,9 @@
+mod autostart;
 mod diag;
 mod helper;
 mod locate;
 mod pcinfo;
+mod research;
 mod penhit;
 mod winctl;
 mod tabsbridge;
@@ -252,6 +254,9 @@ pub fn run() {
             pcinfo::open_url,
             pcinfo::launch_app,
             pcinfo::local_llm,
+            research::research_fetch,
+            autostart::autostart_get,
+            autostart::autostart_set,
             session_info,
             logout,
             updater::check_update,

@@ -36,10 +36,28 @@ export function parseReminder(q, t = Date.now()) {
   return { type: 'remind', at, text: text || '알림' }
 }
 
+// 받침이 있는 글자 뒤의 '을'만 조사로 본다 ("마을"은 그대로)
+const dropObj = (s) => s.replace(/를$/, '').replace(/([가-힣])을$/, (m, c) => ((c.charCodeAt(0) - 0xac00) % 28 ? c : m)).trim()
+
+/** "도커 네트워크 자료 조사해줘" → 조사할 말. 조사 부탁이 아니면 null, 무엇인지 없으면 '' */
+function researchTopic(s) {
+  const m = s.match(/^(.*?)\s*(?:에\s*대해서?|에\s*대한|에\s*관한|에\s*관해서?|관련(?:된|해서)?)?\s*(?:자료\s*)?조사\s*(?:좀\s*)?(?:해\s*줘|해\s*줄래|해\s*봐|해\s*주세요|부탁해?)[.!?]*$/)
+    || s.match(/^(?:웹|인터넷)에서\s+(.+?)\s*(?:좀\s*)?찾아\s*(?:줘|봐|줄래)[.!?]*$/)
+    || (!isPastLookup(s) && s.match(/^(.+?)\s*(?:에\s*대한|에\s*관한|관련(?:된)?)?\s*(?:자료|정보)(?:를)?\s*(?:좀\s*)?(?:찾아|모아)\s*(?:줘|봐|줄래)[.!?]*$/))
+  if (!m) return null
+  const t = dropObj(m[1].trim())
+  return /^(자료|좀|이거|이것|그거|정보)?$/.test(t) ? '' : t
+}
+
 export function localCommand(q, t = Date.now()) {
   const s = (q || '').trim()
   if (!s || s.length > 60) return null
   let m
+
+  if (/조사\s*(한|했던|해\s*둔)\s*(.*\s)?(거|것|자료|글|내용|사이트)(들)?\s*(좀\s*)?(다시\s*)?(보여\s*줘?|열어\s*줘?|찾아\s*줘?)?[.?!]*$/.test(s) || /^(자료\s*)?조사\s*(목록|기록)/.test(s)) return { type: 'research_list', q: s }
+  const topic = researchTopic(s)
+  if (topic != null) return { type: 'research', topic }
+  if (/^(아침\s*)?브리핑/.test(s) || /^오늘\s*(은\s*)?(나\s*|내가\s*)?(뭐|뭘|무엇을?)\s*(부터\s*)?(할까|하지|해야\s*(돼|해|하지|할까)|하면\s*(돼|될까|좋아|좋을까))[.?!]*$/.test(s)) return { type: 'briefing' }
 
   if (/집중/.test(s)) {
     if (/집중\s*(?:타이머|모드)?\s*(?:을|를)?\s*(그만|취소|중지|꺼|끝|멈춰)/.test(s)) return { type: 'focus_stop' }

@@ -7,7 +7,7 @@ const SKIP_APPS = ['explorer', 'searchhost', 'shellexperiencehost', 'startmenuex
   'applicationframehost', 'systemsettings', 'textinputhost', 'taskmgr']
 
 /** 하루의 경계는 새벽 5시 */
-function dayStart(t) {
+export function dayStart(t) {
   const d = new Date(t - 5 * HOUR)
   d.setHours(5, 0, 0, 0)
   return d.getTime()
@@ -35,7 +35,7 @@ export function resumeItems(segments, t = Date.now(), { max = 5, minSec = 120 } 
     const g = groups.get(key) ?? { key, seconds: 0, end: 0 }
     g.seconds += (s.end - s.start) / 1000
     if (s.end >= g.end) {
-      Object.assign(g, { title: s.title, url: s.url || '', path: s.path || '', app: s.app, host: s.host, tab: s.tab, end: s.end })
+      Object.assign(g, { title: s.title, url: s.url || '', path: s.path || '', app: s.app, host: s.host, tab: s.tab, category: s.category, end: s.end })
     }
     groups.set(key, g)
   }

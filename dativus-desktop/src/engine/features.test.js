@@ -5,6 +5,8 @@ import { createFocus } from './focus.js'
 import { createMemos } from './memo.js'
 import { resumeItems } from './resume.js'
 import { weekly, weeklyDue } from './weekly.js'
+import { briefing } from './briefing.js'
+import { chooseSites, compareLines, createResearch, findResearch, pickSites } from './research.js'
 import { createMood, createGrowth } from './mood.js'
 import { createResourceWatch } from './resource.js'
 import { CHOICES, errorLines, maskSecrets, buildPrompt, numbersChanged, translateStyle } from './assist.js'
@@ -232,4 +234,70 @@ test('주소: 로그인·열쇠가 든 주소는 남기지 않고, 다른 사이
   assert.equal(tl.latest().url, 'https://github.com/2')
   tl.close()
   assert.deepEqual(closed.map((s) => s.host), ['youtube.com', 'github.com'])
+})
+
+test('아침 브리핑: 지난번 한 일, 오늘 할 일, 먼저 할 것', () => {
+  const seg = (o) => ({ key: o.title, app: 'chrome', host: '', category: 'work', tab: null, ...o })
+  const segs = [
+    seg({ title: 'PR', url: 'https://g.com/1', tab: {}, start: at(14, 21), end: at(14, 21, 30) }),
+    seg({ title: '코드', app: 'Code', path: 'C:\\a\\Code.exe', start: at(14, 22), end: at(14, 23, 30) }),
+    seg({ title: '영상', category: 'video', url: 'https://y.com/1', tab: {}, start: at(14, 23, 30), end: at(15, 0, 10) }),
+    seg({ title: '오늘 것', url: 'https://t.com/', tab: {}, start: at(15, 8), end: at(15, 8, 30) }),
+  ]
+  const memos = [{ id: '1', text: '이력서' }, { id: '2', text: '회의', at: at(15, 15) }, { id: '3', text: '내일 일', at: at(16, 15) }]
+  const b = briefing(segs, memos, at(15, 9), [{ topic: '도커', at: at(14, 22) }])
+  assert.equal(b.title, '좋은 아침!')
+  assert.equal(b.last, '어제: 작업 2시간, 영상·게임 40분\n제일 오래 한 일은 코드 (1시간 30분)\n조사한 것: 도커')
+  assert.deepEqual(b.todos.map((m) => m.id), ['2', '1'])
+  assert.equal(b.next.title, '코드')
+  assert.equal(b.suggestion, '어제 하던 코드부터 어때?')
+  assert.match(briefing(segs, memos, at(15, 14, 20)).suggestion, /회의 먼저/)
+  assert.match(briefing(segs, [], at(18, 9)).last, /^12\/15\(화\): /)
+  assert.equal(briefing([], [], at(15, 9)), null)
+})
+
+test('자료 조사: 사이트 고르기, 기억, 다시 찾기', () => {
+  const r = pickSites([
+    { title: 'a', url: 'https://www.a.com/1' }, { title: 'a2', url: 'https://a.com/2' }, { title: 'yt', url: 'https://www.youtube.com/x' },
+    { title: 'pdf', url: 'https://b.com/x.pdf' }, { title: 'js', url: 'javascript:1' }, { title: 'x 아님', url: 'https://netflix.com/x' },
+  ])
+  assert.deepEqual(r.map((s) => s.host), ['a.com', 'netflix.com'])
+  assert.deepEqual(chooseSites([{ id: 1, text: '' }, { id: 2, text: 'x'.repeat(300) }, { id: 3, text: 'x'.repeat(300) }], 2).map((p) => p.id), [2, 3])
+  let t = at(5, 10)
+  const s = createResearch({ store: memoryStore(), now: () => t })
+  const site = [{ title: '브리지 네트워크', url: 'https://a.com', host: 'a.com', text: '본문은 저장하지 않는다' }]
+  s.add('도커 네트워크', site, '')
+  t = at(14, 10); s.add('리액트 훅', site, ''); t++; s.add('도커 볼륨', site, '')
+  assert.equal(s.all()[0].sites[0].text, undefined)
+  const find = (q) => findResearch(s.all(), q, at(15, 10)).map((x) => x.topic)
+  assert.deepEqual(find('지난주에 조사한 도커 자료'), ['도커 볼륨', '도커 네트워크'])
+  assert.deepEqual(find('어제 조사한 도커 자료 보여줘'), ['도커 볼륨'])
+  assert.deepEqual(find('조사한 거 보여줘'), ['도커 볼륨', '리액트 훅', '도커 네트워크'])
+  assert.deepEqual(find('조사한 파이썬 자료'), [])
+})
+
+test('자료 조사: 다른 점은 요약에 있는 줄에서만 고른다', () => {
+  const sites = [{ host: 'a.com', summary: '- 가\n- 나\n(숫자는 원문에서 확인해)' }, { host: 'b.com', summary: '- 다\n- 라' }]
+  assert.equal(compareLines('1: b\n2: a', sites), 'a.com: 나\nb.com: 다')
+  assert.equal(compareLines('고른 줄\n1번: B\n[2번 글]: a) 다', sites), 'a.com: 나\nb.com: 다')
+  assert.equal(compareLines('1: a\n1: b', sites), '', '같은 번호가 두 번')
+  assert.equal(compareLines('1: a', sites), '', '빠진 번호')
+  assert.equal(compareLines('1: c\n2: a', sites), '', '없는 줄')
+  assert.equal(compareLines(null, sites), '')
+})
+
+test('조사·브리핑 말 알아듣기', () => {
+  const topic = (q) => { const c = localCommand(q); return c?.type === 'research' ? c.topic : c?.type ?? null }
+  assert.equal(topic('도커 네트워크 자료 조사해줘'), '도커 네트워크')
+  assert.equal(topic('도커 볼륨을 조사해줘'), '도커 볼륨')
+  assert.equal(topic('제주 마을 조사해줘'), '제주 마을')
+  assert.equal(topic('카프카에 대해 조사해 줘'), '카프카')
+  assert.equal(topic('카프카 관련 자료 찾아줘'), '카프카')
+  assert.equal(topic('인터넷에서 노트북 추천 찾아줘'), '노트북 추천')
+  assert.equal(topic('자료 조사해줘'), '')
+  assert.equal(topic('지난주에 조사한 도커 자료'), 'research_list')
+  assert.equal(topic('조사한 거 보여줘'), 'research_list')
+  assert.equal(topic('오늘 뭐 할까?'), 'briefing')
+  assert.equal(topic('오늘 뭐부터 하지'), 'briefing')
+  for (const q of ['오늘 뭐 했어?', '저장 버튼 찾아줘', '어제 보던 자료 찾아줘', '경찰이 조사한 사건이 뭐야?', '여론 조사가 뭐야?', '오늘 뭐 하는 날이야?']) assert.equal(topic(q), null, q)
 })

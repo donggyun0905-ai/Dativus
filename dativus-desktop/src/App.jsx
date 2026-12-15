@@ -240,6 +240,7 @@ export default function App() {
   // ── 부가 기능 (이어하기, 집중, 할 일, 글 정리, PC 관리, 기분·성장: features.js) ──
   const [card, setCard] = useState(null)
   const [guide, setGuide] = useState(false)
+  const [autostart, setAutostart] = useState(null)   // 컴퓨터 켤 때 같이 켜기. null: 아직 모름
   const [moodLevel, setMoodLevel] = useState('normal')
   const pointAt = useCallback(async (rect, label) => {
     if (!rect) return
@@ -400,6 +401,18 @@ export default function App() {
       setThinking(false)
     }
   }
+
+  // 컴퓨터 켤 때 같이 켜기: 처음 한 번만 켜고 알려 준다. 그다음은 메뉴에서 바꾼 대로 둔다
+  useEffect(() => {
+    if (!isTauri || store.get('autostartAsked')) return
+    const timer = setTimeout(() => {
+      call('autostart_set', { on: true }).then((on) => {
+        store.set('autostartAsked', true)
+        if (on) showText('이제 컴퓨터를 켜면 나도 같이 켜질게. 싫으면 오른쪽 클릭 메뉴에서 꺼 줘.', 12_000)
+      }).catch(() => {})
+    }, 12_000)
+    return () => clearTimeout(timer)
+  }, [showText])
 
   const emit = useCallback((ev) => react(engine.handle(ev)), [engine, react])
   const emitRef = useRef(emit)
@@ -632,6 +645,7 @@ export default function App() {
       e.preventDefault()
       setMenu((m) => !m)
       if (isTauri) call('session_info').then(setLogin).catch(() => setLogin(null))
+      if (isTauri) call('autostart_get').then(setAutostart).catch(() => {})   // 작업 관리자에서 바꿨을 수도 있다
       checkUpdateRef.current?.()
       if (isTauri) checkVoice()
     }}
@@ -673,6 +687,14 @@ export default function App() {
           )}
           <button onClick={() => { setMenu(false); setGuide(false); features.toolsCard() }}>도와줘</button>
           <button onClick={() => { setMenu(false); setChatOpen(false); features.close(); setGuide(true) }}>설명서</button>
+          {isTauri && autostart != null && (
+            <button onClick={() => {
+              setMenu(false)
+              call('autostart_set', { on: !autostart })
+                .then((on) => { setAutostart(on); showText(on ? '이제 컴퓨터를 켜면 나도 같이 켜질게.' : '이제 혼자 켜지지 않을게. 보고 싶으면 불러 줘...') })
+                .catch((e) => showText(String(e?.message ?? e)))
+            }}>컴퓨터 켤 때 같이 켜기: {autostart ? '켜짐' : '꺼짐'}</button>
+          )}
           <button onClick={() => toggle('muted')}>{settings.muted ? '소리 켜기' : '음소거'}</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
           <button onClick={() => { setMenu(false); react(VOICE_TEST[Math.floor(Math.random() * VOICE_TEST.length)]) }}>목소리 테스트</button>
