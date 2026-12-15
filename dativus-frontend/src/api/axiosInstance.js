@@ -1,3 +1,5 @@
+import { isRefreshRejection } from './refreshRejection.js';
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 // 갱신은 한 번에 하나만 (여러 요청이 동시에 만료를 만나도 refresh는 한 번)
@@ -14,10 +16,16 @@ async function tryRefreshToken() {
   });
 
   if (!response.ok) {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh_token');
-    window.location.href = '/login';
-    throw new Error('토큰 갱신 실패');
+    const body = await response.json().catch(() => null);
+    if (isRefreshRejection(response.status, body)) {
+      // 토큰이 정말 거절됨 → 다시 로그인
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
+      window.location.href = '/login';
+      throw new Error('토큰 갱신 거절');
+    }
+    // 서버 재시작 중 등 잠깐 안 되는 것 → 로그인은 그대로 두고 다음 요청에서 다시 시도
+    throw new Error(`토큰 갱신 잠시 실패 (${response.status})`);
   }
 
   const data = await response.json();
@@ -72,7 +80,7 @@ export async function authFetch(url, options = {}) {
       const newToken = await refreshOnce();
       response = await fetch(url, withToken(newToken));
     } catch {
-      // 갱신 실패 → tryRefreshToken이 로그인 화면으로 보낸다
+      // 거절이면 tryRefreshToken이 로그인 화면으로 보낸다. 잠깐 실패면 원래 응답을 그대로 돌려준다
     }
   }
   return response;
