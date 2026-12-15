@@ -31,6 +31,17 @@ struct ActiveWindow {
     own: bool,
 }
 
+/// 앱 이름은 실행 파일 이름(확장자 없이)으로 통일한다: chrome, msedge, Code ...
+/// 라이브러리의 app_name은 파일 설명("Google Chrome", "Microsoft Edge", "KakaoTalk(32-bit)")이라
+/// activity.js의 목록과 안 맞아서 브라우저를 브라우저로 못 알아봤다 (2026-12-15).
+fn exe_name(path: &std::path::Path, fallback: &str) -> String {
+    match path.file_stem().and_then(|s| s.to_str()) {
+        // 스토어 앱은 껍데기 프로그램 경로가 올 수 있다. 그때는 라이브러리가 찾은 이름을 쓴다
+        Some(s) if !s.is_empty() && !s.eq_ignore_ascii_case("ApplicationFrameHost") => s.to_string(),
+        _ => fallback.split('\0').next().unwrap_or("").trim().to_string(),
+    }
+}
+
 /// 지금 맨 앞에 있는 창의 앱 이름과 제목. 스크린샷은 찍지 않는다.
 #[tauri::command]
 fn active_window() -> Result<Option<ActiveWindow>, String> {
@@ -38,7 +49,7 @@ fn active_window() -> Result<Option<ActiveWindow>, String> {
         Ok(w) => Ok(Some({
             locate::remember_foreground(w.process_id as u32);
             ActiveWindow {
-            app: w.app_name,
+            app: exe_name(&w.process_path, &w.app_name),
             title: w.title,
             path: w.process_path.to_string_lossy().into_owned(),
             own: w.process_id as u32 == std::process::id(),
@@ -229,4 +240,19 @@ pub fn run() {
             tauri::RunEvent::Exit => diag::log("종료"),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod app_name_tests {
+    use super::exe_name;
+    use std::path::Path;
+
+    #[test]
+    fn uses_exe_name_not_description() {
+        let edge = Path::new(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+        assert_eq!(exe_name(edge, "Microsoft Edge"), "msedge");
+        assert_eq!(exe_name(Path::new(r"C:\Kakao\KakaoTalk.exe"), "KakaoTalk(32-bit)"), "KakaoTalk");
+        assert_eq!(exe_name(Path::new(r"C:\Windows\System32\ApplicationFrameHost.exe"), "설정"), "설정");
+        assert_eq!(exe_name(Path::new(""), "NVIDIA App\0\u{18}x"), "NVIDIA App");
+    }
 }
