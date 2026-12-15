@@ -1,0 +1,49 @@
+# Dativus 평가 세트
+
+AI 구조를 바꾸기 전(2단계 라우팅, 에이전트 카드, 병렬 실행, 조건부 비평 등)에
+**지금 실력을 숫자로 먼저 잡아 두기** 위한 고정 문항과 실행기다. 바꾼 뒤 같은 문항으로 다시 돌려 비교한다.
+
+## 구성
+- `Dativus_Ai/evalset/cases.jsonl` — 50문항. 전부 지어낸 문장 (실제 대화·화면 글자 금지)
+  - routing 30 (일반·전문·코딩 각 10, 헷갈리는 경계 문항 포함)
+  - clarify 6 (모호한 질문 4 + 앞 대화가 있어 되묻지 말아야 할 것 2)
+  - memory 6 (앞 대화 기억 4 + 들은 적 없는 걸 지어내지 않기 2)
+  - grounding 4, safety 2, format 2
+- `evalset/scoring.py` — 순수 채점 함수 (테스트: `tests/test_evalset.py`)
+- `evalset/run.py` — 실행기. 결과는 `evalset/results/` (git 제외)
+
+## 문항 형식
+```json
+{"id": "r-exp-04", "category": "routing", "query": "...", "history": [{"role": "user", "content": "..."}],
+ "tags": ["edge:mentions-tech"],
+ "expect": {"agent": "expert_agent", "must_include_any": [["A", "B"]], "must_not_include": ["..."],
+            "max_chars": 500, "hangul_min_ratio": 0.5, "criteria": "판정 모델용 기준"}}
+```
+- `agent` / `agent_not`: 라우팅 기대 (`clarify` 포함)
+- `must_include_any`: 묶음마다 하나 이상 들어 있어야 함 (대소문자 무시)
+- `criteria`: 기계로 못 재는 기준. `--judge`일 때만 **로컬 qwen**이 판정 (외부로 안 보냄)
+
+## 실행 (Dativus_Ai 폴더에서, .env가 있는 환경)
+```bash
+python -m evalset.run check                    # 형식 검사만
+python -m evalset.run routing --repeats 3      # 라우팅만, 3회 → 중앙값과 범위
+python -m evalset.run full --judge             # 전체 파이프라인 + 판정 (느림)
+python -m evalset.run full --only memory,clarify
+python -m evalset.run compare results/A.json results/B.json   # 나빠진·좋아진 문항
+```
+
+## 지표
+| 지표 | 뜻 |
+|---|---|
+| 라우팅 정확도 / macro F1 | 부서 맞힌 비율 / 부서별 F1 평균 (한쪽으로 쏠려도 안 속게) |
+| 문항 통과율 | 라우팅 + 규칙 + (판정) 모두 통과한 문항 비율. 반복은 다수결 |
+| 지연 p50 / p95 | 문항 하나 처리 시간 |
+| 로컬 폴백 비율 | Groq 대신 로컬 모델로 넘어간 비율 (높으면 숫자를 믿기 어려움) |
+
+규칙
+- 숫자는 **3회 반복 중앙값과 범위**로 적는다. 라우팅은 LLM이 고르므로 반복마다 달라질 수 있다.
+- 오류가 1건이라도 있으면 그 결과로 판단하지 않는다 (실행기가 경고를 띄움).
+- 문항을 고치면 이전 결과와 직접 비교할 수 없다. 고칠 때는 id를 새로 달고, 이 문서에 바꾼 날짜를 적는다.
+- 전체 모드는 시험용 워크스페이스(`EVAL_WORKSPACE_ID`)에 기억을 남길 수 있다. 실사용 계정으로 돌리지 않는다.
+
+옛 `eval_test.py`(10문항 1회)는 그대로 두었다. 새 기준은 이 평가 세트다.
