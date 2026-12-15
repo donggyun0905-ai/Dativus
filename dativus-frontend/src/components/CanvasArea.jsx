@@ -60,7 +60,26 @@ function PieChartCard({ chart }) {
   );
 }
 
+// 이름이 길면(사이트 주소, 앱 이름) 가로 막대로 그린다. 세로 막대는 자리가 모자라 이름을 건너뛴다
 function BarChartCard({ chart }) {
+  const wide = chart.data.some(d => String(d.name).length > 5) && chart.data.length > 3;
+  if (wide) {
+    return (
+      <ChartWrapper accentColor={PALETTE[2]} title={chart.title}>
+        <ResponsiveContainer width="100%" height={chart.data.length * 30 + 30}>
+          <BarChart data={chart.data} layout="vertical" margin={{ top: 0, right: 34, left: 0, bottom: 0 }}>
+            <XAxis type="number" hide />
+            <YAxis type="category" dataKey="name" width={118} interval={0} axisLine={false} tickLine={false}
+              tick={{ fontSize: 11, fill: '#666' }}
+              tickFormatter={n => (String(n).length > 17 ? `${String(n).slice(0, 16)}…` : n)} />
+            <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', fontSize: '12px' }} />
+            <Bar dataKey="value" radius={[0, 5, 5, 0]} barSize={16} fill={PALETTE[0]}
+              label={{ position: 'right', fontSize: 11, fill: '#555' }} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartWrapper>
+    );
+  }
   return (
     <ChartWrapper accentColor={PALETTE[2]} title={chart.title}>
       <ResponsiveContainer width="100%" height={200}>
@@ -105,7 +124,7 @@ function ProgressCard({ chart }) {
 function ScorecardCard({ chart }) {
   return (
     <ChartWrapper accentColor={`linear-gradient(90deg, ${PALETTE[0]}, ${PALETTE[2]})`} title={chart.title}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '10px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px' }}>
         {chart.data.map((item, i) => {
           const color = PALETTE[i % PALETTE.length];
           return (
@@ -114,7 +133,7 @@ function ScorecardCard({ chart }) {
               background: `linear-gradient(135deg, ${color}10, ${color}06)`,
               border: `1px solid ${color}25`,
             }}>
-              <div style={{ fontSize: String(item.value).length > 8 ? '14px' : '22px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.2, wordBreak: 'break-all' }}>{item.value}</div>
+              <div style={{ fontSize: String(item.value).length > 8 ? '15px' : '21px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.2, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{item.value}</div>
               <div style={{ fontSize: '11px', color: '#888', marginTop: '5px', fontWeight: '500' }}>{item.name}</div>
             </div>
           );

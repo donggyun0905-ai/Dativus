@@ -39,7 +39,7 @@ def test_숫자는_기록에서_센다():
     assert score["작업 시간"] == "1시간 40분"          # github 40분 + code 60분
     assert score["쉬는 시간 (영상·게임·메신저)"] == "20분"   # youtube
     places = {x["name"]: x["value"] for x in charts["work_places"]["data"]}
-    assert places == {"code": 60, "github.com": 40, "youtube.com": 20}
+    assert places == {"VS Code": 60, "github.com": 40, "youtube.com": 20}
     kinds = {x["name"]: x["value"] for x in charts["work_kinds"]["data"]}
     assert kinds == {"개발": 83, "영상": 17}
     hours = [x["name"] for x in charts["work_hours"]["data"]]
@@ -156,3 +156,10 @@ def test_여러_날이면_날짜별_차트():
     assert days == [{"name": "12/12", "value": 60, "break": 0}, {"name": "12/13", "value": 30, "break": 20}]
     one, _ = wd.build_dashboard(segs[:1], "오늘")
     assert "work_days" not in {c["id"] for c in one["charts"]}
+
+
+def test_예전_이름과_새_이름은_한_줄로_합친다():
+    d, _ = wd.build_dashboard([seg("Visual Studio Code", "2026-12-13 09:00:00", 600), seg("Code", "2026-12-13 10:00:00", 600),
+                               seg("KakaoTalk(32-bit)", "2026-12-13 11:00:00", 300)], "어제")
+    places = {x["name"]: x["value"] for c in d["charts"] if c["id"] == "work_places" for x in c["data"]}
+    assert places == {"VS Code": 20, "카카오톡": 5}

@@ -149,12 +149,21 @@ def _fmt_min(minutes: float) -> str:
     return f"{h}시간 {r}분" if r else f"{h}시간"
 
 
+# 화면에 보일 이름. 예전 기록("Visual Studio Code")과 새 기록("Code")이 한 줄로 합쳐진다
+APP_LABELS = {"code": "VS Code", "pycharm64": "PyCharm", "pycharm": "PyCharm", "idea64": "IntelliJ", "idea": "IntelliJ",
+              "windowsterminal": "터미널", "powershell": "PowerShell", "docker desktop": "Docker Desktop",
+              "excel": "엑셀", "winword": "워드", "powerpnt": "파워포인트", "onenote": "OneNote", "hwp": "한글", "acrobat": "Acrobat",
+              "kakaotalk": "카카오톡", "chrome": "Chrome", "google chrome": "Chrome", "msedge": "Edge", "microsoft edge": "Edge",
+              "explorer": "파일 탐색기", "windows 탐색기": "파일 탐색기", "ms-teams": "Teams"}
+
+
 def _place(seg: dict) -> str:
     """앱·사이트 이름: 브라우저면 사이트(host), 아니면 앱"""
     host = (seg.get("host") or "").strip()
     if host:
         return host[4:] if host.startswith("www.") else host
-    return (seg.get("app") or "기타").strip() or "기타"
+    app = (seg.get("app") or "").split("\0")[0].strip()
+    return APP_LABELS.get(_app_key(app)) or app or "기타"
 
 
 def _clean(segments: list[dict]) -> list[dict]:
