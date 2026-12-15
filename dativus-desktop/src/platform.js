@@ -108,9 +108,10 @@ export async function focusSelf() {
   if (t) await t.current.setFocus().catch(() => {})
 }
 
-export async function setClickThrough(on) {
+// 깃펜을 누를 수 있는지. 켜도 깃펜 그림 위에서만 클릭을 받고 빈 곳은 통과한다 (src-tauri/src/penhit.rs)
+export async function setPenClickable(on) {
   const t = await api()
-  if (t) await t.current.setIgnoreCursorEvents(on)
+  if (t) await t.core.invoke('pen_clickable', { on })
 }
 
 // 물리 픽셀 좌표 → 논리 픽셀 (창 위치에 쓰는 단위). 주 모니터 배율 기준.

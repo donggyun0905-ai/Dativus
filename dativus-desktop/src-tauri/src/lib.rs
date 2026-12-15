@@ -1,6 +1,7 @@
 mod diag;
 mod helper;
 mod locate;
+mod penhit;
 mod winctl;
 mod tabsbridge;
 mod session;
@@ -141,6 +142,7 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             use tauri_plugin_deep_link::DeepLinkExt;
+            penhit::start(app.handle().clone()); // 깃펜 그림 위에서만 클릭 받기
             tabsbridge::start(); // 브라우저 확장 연결 창구 (127.0.0.1만)
             if let Ok(dir) = app.path().app_local_data_dir() {
                 diag::init(&dir, &app.package_info().version.to_string());
@@ -208,6 +210,7 @@ pub fn run() {
             helper::server_status,
             helper::voice_status,
             helper::voice_speak,
+            penhit::pen_clickable,
             locate_on_screen,
             refine_point,
             list_windows,

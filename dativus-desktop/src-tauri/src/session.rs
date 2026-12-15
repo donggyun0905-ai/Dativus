@@ -192,10 +192,16 @@ async fn post(url: &str, body: serde_json::Value) -> Result<LoginResponse, Strin
     post_classified(url, body).await.map_err(|e| e.message)
 }
 
-/// 실패 이유. rejected = 서버가 토큰을 거절(4xx). 아니면 서버가 잠깐 안 되는 것(연결 실패, 5xx, 재시작 중 HTML)
+/// 실패 이유. rejected = 서버가 토큰을 거절(아래 is_rejection). 아니면 서버가 잠깐 안 되는 것(연결 실패, 5xx, 429, 중간 서버의 HTML)
 struct PostError {
     rejected: bool,
     message: String,
+}
+
+/// 서버가 "이 토큰은 안 된다"고 직접 답했을 때만 거절로 본다: 400·401이고 본문이 우리 서버의 {"error": ...}.
+/// 429(너무 잦음)나 터널·방화벽이 내는 403 같은 것에 로그인을 지우면 안 된다.
+fn is_rejection(status: u16, body: Option<&serde_json::Value>) -> bool {
+    matches!(status, 400 | 401) && body.is_some_and(|v| v.get("error").is_some_and(|e| e.is_string()))
 }
 
 async fn post_classified(url: &str, body: serde_json::Value) -> Result<LoginResponse, PostError> {
@@ -207,14 +213,13 @@ async fn post_classified(url: &str, body: serde_json::Value) -> Result<LoginResp
         .await
         .map_err(|e| PostError { rejected: false, message: format!("Dativus 서버에 연결할 수 없어요: {e}") })?;
     let status = res.status();
-    let rejected = status.is_client_error();
     let v: serde_json::Value = res
         .json()
         .await
-        .map_err(|e| PostError { rejected, message: format!("서버 응답을 읽지 못했어요 ({status}): {e}") })?;
+        .map_err(|e| PostError { rejected: false, message: format!("서버 응답을 읽지 못했어요 ({status}): {e}") })?;
     if !status.is_success() {
         let message = v.get("error").and_then(|e| e.as_str()).unwrap_or("로그인 실패").to_string();
-        return Err(PostError { rejected, message });
+        return Err(PostError { rejected: is_rejection(status.as_u16(), Some(&v)), message });
     }
     serde_json::from_value(v).map_err(|e| PostError { rejected: false, message: e.to_string() })
 }
@@ -308,6 +313,18 @@ mod tests {
         assert!(parse_link("dativus://login?api=http%3A%2F%2Fa&ai=http%3A%2F%2Fb").is_none(), "코드 없음");
         assert!(parse_link("dativus://login?code=x&api=file%3A%2F%2F%2Fc&ai=http%3A%2F%2Fb").is_none(), "http(s)만");
         assert!(parse_link("https://login?code=x").is_none());
+    }
+
+    #[test]
+    fn only_clear_rejections_end_login() {
+        let err = serde_json::json!({ "error": "유효하지 않은 Refresh Token입니다." });
+        assert!(is_rejection(401, Some(&err)));
+        assert!(is_rejection(400, Some(&err)));
+        for code in [403, 404, 408, 429, 500, 502, 503] {
+            assert!(!is_rejection(code, Some(&err)), "{code}");
+        }
+        assert!(!is_rejection(401, Some(&serde_json::json!({ "message": "x" }))), "우리 서버 형식이 아님");
+        assert!(!is_rejection(401, None));
     }
 
     #[test]

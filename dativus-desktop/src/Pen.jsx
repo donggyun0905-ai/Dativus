@@ -1,10 +1,10 @@
 // 깃펜 창: Dati 옆을 따라다니다가, "찾아줘" 요청이 오면 화면의 그 위치로 날아가 동그라미를 그린다.
-// 따라다닐 때는 누를 수 있다(누르면 Dati 입력 칸이 열림). 날아가거나 표시하는 동안은 마우스 통과(click-through).
+// 따라다닐 때는 깃펜 그림만 누를 수 있다(누르면 Dati 입력 칸이 열림. 빈 곳은 클릭 통과). 날아가거나 표시하는 동안은 마우스 통과(click-through).
 // Dati가 답을 기다리는 동안('pen-busy')은 글씨 쓰는 동작으로 로딩을 가린다.
 // 움직이는 동안에만 requestAnimationFrame을 돌리고, 도착하면 멈춘다.
 
 import { useEffect, useRef, useState } from 'react'
-import { getWindowPos, setWindowPos, listenAll, emitAll, setClickThrough } from './platform.js'
+import { getWindowPos, setWindowPos, listenAll, emitAll, setPenClickable } from './platform.js'
 import { spritePath } from './character/sprites.js'
 import './Pen.css'
 
@@ -41,7 +41,7 @@ export default function Pen() {
 
   useEffect(() => {
     document.documentElement.classList.add('pen-window')
-    setClickThrough(false)
+    setPenClickable(true)
     getWindowPos().then((p) => { pos.current = p })
     const offs = []
     listenAll('pen-tone', setTone).then((u) => offs.push(u))
@@ -52,7 +52,7 @@ export default function Pen() {
     }).then((u) => offs.push(u))
     listenAll('pen-goto', async ({ x, y, label: text }) => {
       busy.current = true
-      setClickThrough(true)
+      setPenClickable(false)
       setLabel(text || '')
       setMode('fly')
       const dist = Math.hypot(x - SIZE / 2 - pos.current.x, y - SIZE / 2 - pos.current.y)
@@ -62,7 +62,7 @@ export default function Pen() {
       setMode('follow')
       busy.current = false
       if (home.current) await moveTo(home.current.x, home.current.y, { ms: 700, arc: 60 })
-      if (!busy.current) setClickThrough(false)
+      if (!busy.current) setPenClickable(true)
     }).then((u) => offs.push(u))
     return () => { offs.forEach((u) => u()); cancelAnimationFrame(raf.current) }
   }, [])
