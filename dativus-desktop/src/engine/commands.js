@@ -16,9 +16,11 @@ export const TOOLS = [
   ['PC 상태', { type: 'resource' }],
   ['다운로드 정리', { type: 'downloads' }],
   ['우리 사이', { type: 'growth' }],
+  ['답변 창 열기', { type: 'panel' }],
 ]
 const squash = (s) => s.replace(/[\s.!?]/g, '').toLowerCase()
-const BY_NAME = new Map([...GUIDE.flatMap((g) => g.items).filter((i) => i.cmd).map((i) => [i.title, i.cmd]), ...TOOLS].map(([k, c]) => [squash(k), c]))
+const BY_NAME = new Map([...GUIDE.flatMap((g) => g.items).filter((i) => i.cmd).map((i) => [i.title, i.cmd]), ...TOOLS,
+  ['답변 창', { type: 'panel' }], ['답변 창 열어줘', { type: 'panel' }]].map(([k, c]) => [squash(k), c]))
 
 const NUM = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 }
 const n = (s) => NUM[s] ?? Number(s)

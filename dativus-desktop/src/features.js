@@ -12,7 +12,7 @@ import { CHOICES, buildPrompt, errorLines, maskSecrets, numbersChanged, translat
 import { keepUrl } from './engine/timeline.js'
 import { DEFAULTS, isQuiet } from './engine/settings.js'
 import { briefing, todoLabel } from './engine/briefing.js'
-import { MIN_TEXT, chooseSites, compareLines, comparePrompt, createResearch, findResearch, pickSites, researchText, searchUrl } from './engine/research.js'
+import { MIN_TEXT, chooseSites, compareLines, comparePrompt, createResearch, findResearch, pickKeep, pickSites, researchText, searchUrl } from './engine/research.js'
 import { decodePage, pageText, parseResults } from './webtext.js'
 
 const RESOURCE_EVERY_MS = 30_000
@@ -26,14 +26,15 @@ const MOOD_TEXT = { happy: '기분 최고야', normal: '그냥 그래', sad: '�
  * @param {{all:Function,latest:Function}} d.timeline
  * @param {(cmd:string,args?:object)=>Promise<any>} d.call
  * @param {(text:string,ms?:number,tone?:string)=>void} d.showText
- * @param {(card:object|null)=>void} d.setCard
+ * @param {(card:object|null)=>string} d.setCard  말풍선이나 답변 창에 보이고 어디인지 돌려준다 ('bubble' | 'panel')
+ * @param {{open:Function,drop:Function,aside:Function}} d.panel  답변 창: 열기, 카드 빼기, 화면을 읽는 동안 치우기
  * @param {(fn:()=>Promise<any>)=>Promise<any>} d.busy       기다리는 동안 깃펜이 쓰는 동작
  * @param {(rect:number[]|null,label:string)=>void} d.point  깃펜으로 가리키기
  * @param {(level:string)=>void} d.onMood
  * @param {(t:number)=>string} d.dayKey
  * @param {()=>object} d.opts  지금 설정 (engine/settings.js)
  */
-export function createFeatures({ store, timeline, call, showText, setCard, busy, point, onMood, dayKey, opts = () => DEFAULTS, now = Date.now }) {
+export function createFeatures({ store, timeline, call, showText, setCard, panel, busy, point, onMood, dayKey, opts = () => DEFAULTS, now = Date.now }) {
   const focus = createFocus({ store, now, breakMin: () => opts().breakMin })
   const memos = createMemos({ store, now })
   const mood = createMood({ store, now })
@@ -45,7 +46,8 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   let cardOpen = false
 
   const close = () => { cardOpen = false; setCard(null) }
-  const open = (card) => { cardOpen = true; setCard(card) }
+  const open = (card) => { cardOpen = setCard(card) === 'bubble' }
+  const DISMISS = (label) => ({ label, dismiss: true, run: close })   // 답변 창에서는 안 보인다
   const fail = (e) => showText(String(e?.message ?? e))
   const feel = (type) => onMood(mood.event(type))
   /** 버튼이 하는 일: 깃펜이 쓰는 동안 기다리고, 실패하면 말풍선으로 */
@@ -81,13 +83,13 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     const b = briefing(timeline.all(), memos.all(), now(), studies.all())
     if (!b) return false
     open({
-      title: b.title,
+      title: b.title, where: 'bubble',
       note: [b.last, b.todos.length ? '' : '적어 둔 할 일은 없어.', b.suggestion].filter(Boolean).join('\n'),
       items: b.todos.map((m) => ({ id: m.id, label: todoLabel(m), actions: [{ label: '끝', run: () => { memos.remove(m.id); feel('memo_done'); if (!briefingCard()) close() } }] })),
       actions: [
         ...(b.next ? [{ label: '이어서 열기', main: true, run: act(async () => { close(); await reopen(b.next) }) }, { label: '다른 것 고르기', run: () => resumeCard() }] : []),
         ...(b.later > 0 ? [{ label: `할 일 ${b.later}개 더`, run: memoCard }] : []),
-        { label: '알았어', run: close },
+        DISMISS('알았어'),
       ],
     })
     return true
@@ -97,18 +99,18 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     const items = resumeItems(timeline.all(), now())
     if (!items.length) { showText('다시 열 만한 지난 기록이 없어. 내가 켜져 있던 시간만 기억해.'); return }
     open({
-      title: '이어서 할까?',
+      title: '이어서 할까?', key: 'resume',
       note: '지난번 마지막에 보던 것들이야.',
       items: items.map((g) => ({ id: g.key, label: g.title || g.app, sub: g.host || g.app, actions: [{ label: '열기', run: act(() => reopen(g)) }] })),
       actions: [
         { label: '모두 열기', main: true, run: act(async () => { close(); for (const g of [...items].reverse()) { await reopen(g).catch(() => {}); await wait(1_200) } showText('다 열었어. 이어서 하자!') }) },
-        { label: '괜찮아', run: close },
+        DISMISS('괜찮아'),
       ],
     })
   }
 
   function weeklyCard(title = '지난 7일') {
-    open({ title, note: weeklyText(timeline.all(), now()), actions: [{ label: '닫기', run: close }] })
+    open({ title, key: 'weekly', where: 'panel', note: weeklyText(timeline.all(), now()) })
   }
 
   // ── 할 일 메모 ────────────────────────────────────────────
@@ -121,9 +123,9 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   }
   function memoCard() {
     const list = memos.all()
-    if (!list.length) { close(); showText('할 일이 없어! "이거 나중에 해야 돼"라고 하면 적어 둘게.'); return }
+    if (!list.length) { close(); panel.drop('memos'); showText('할 일이 없어! "이거 나중에 해야 돼"라고 하면 적어 둘게.'); return }
     open({
-      title: '할 일',
+      title: '할 일', key: 'memos',
       items: [...list].reverse().map((m) => ({
         id: m.id, label: memoLabel(m), sub: m.text && m.win ? m.win.title : '',
         actions: [
@@ -137,13 +139,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   // ── 글 정리·오류 설명: 서버의 로컬 qwen(/api/v1/dati/assist), 안 되면 이 PC의 모델 ──
   // 화면·탭·복사한 글은 바깥 AI로 보내지 않는다. 그래서 일반 대화(dativus_chat)로는 넘기지 않는다
   function answerCard(title, text) {
-    open({
-      title, note: text,
-      actions: [
-        { label: '복사', main: true, run: () => navigator.clipboard.writeText(text).then(() => { close(); showText('복사했어.') }).catch(fail) },
-        { label: '닫기', run: close },
-      ],
-    })
+    open({ title, where: 'panel', note: text, actions: [{ label: '복사', main: true, copy: text }] })
   }
   /** 답 또는 null(쓸 모델이 없음). onLocal: 이 PC의 모델로 넘어갈 때 */
   async function model(job, text, onLocal) {
@@ -170,7 +166,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     const t = (text || '').trim()
     if (!t) { showText('복사한 글이 없어. 글을 먼저 복사해 줘.'); return }
     open({
-      title: '이 글로 뭐 할까?',
+      title: '이 글로 뭐 할까?', where: 'bubble',
       note: t.length > 120 ? t.slice(0, 120) + '…' : t,
       actions: CHOICES.map((c) => ({ label: c.label, run: act(() => assist(c, t, c.label)) })),
     })
@@ -184,11 +180,10 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   async function errorHelp() {
     close()
     showText('', 1)
-    await wait(400)                     // 내 말풍선이 같이 읽히지 않게
-    const lines = errorLines(await call('screen_text'))
+    const lines = errorLines(await panel.aside(() => call('screen_text')))   // 내 말풍선과 답변 창이 같이 읽히지 않게
     if (!lines) { showText('화면에서 오류 글을 못 찾았어. 오류를 복사해서 "복사한 글"로 줘도 돼.'); return }
     open({
-      title: '이 오류 맞아?',
+      title: '이 오류 맞아?', where: 'bubble',
       note: lines,
       actions: [{ label: '설명해 줘', main: true, run: act(() => assist({ task: 'error' }, lines, '오류 설명')) }, { label: '아니야', run: close }],
     })
@@ -222,13 +217,13 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     }
     const pages = await Promise.all(found.map(async (s) => ({ ...s, text: await readPage(s.url).then(pageText).catch(() => '') })))
     const sites = chooseSites(pages, opts().sites)
-    const tab = timeline.latest()?.tab
-    for (const s of sites) { await openTab(s.url, tab).catch(() => {}); await wait(400) }
+    // 하던 일을 가리지 않게 작은 창으로 하나씩. 정리가 끝나면 중요한 것만 남긴다
+    for (const [i, s] of sites.entries()) { await call('site_open', { url: s.url, title: s.title, index: i }).catch(() => {}); await wait(300) }
 
     let noModel = false
     for (const [i, s] of sites.entries()) {
       if (noModel || s.text.length < MIN_TEXT) continue
-      showText(`탭 ${sites.length}개 열었어. 읽고 정리하는 중... (${i + 1}/${sites.length})`, 0)
+      showText(`작은 창 ${sites.length}개로 띄웠어. 읽고 정리하는 중... (${i + 1}/${sites.length})`, 0)
       const text = maskSecrets(s.text.slice(0, 5_000))
       const a = await model({ task: 'summary' }, text).catch(() => null)
       if (!a) noModel = true
@@ -241,19 +236,17 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
       diff = compareLines(await call('local_llm', { prompt: comparePrompt(topic, read) }).catch(() => ''), read)
     }
     const r = studies.add(topic, sites, diff)
-    // 정리하는 동안 알림이 떴으면 덮지 않는다
-    if (cardOpen) { showText('조사 끝! "조사한 거 보여줘"라고 하면 보여 줄게.', 12_000); return }
-    showText(read.length ? '조사 끝! 기억해 둘게.' : '탭은 열었는데 쓸 수 있는 모델이 없어서 정리는 못 했어.', 6_000)
+    await call('sites_keep', { urls: pickKeep(topic, sites, opts().keepSites) }).catch(() => {})
+    showText(read.length ? '조사 끝! 중요한 것만 남겨 뒀어.' : '사이트는 띄웠는데 쓸 수 있는 모델이 없어서 정리는 못 했어.', 6_000)
     studyCard(r)
   }
   function studyCard(r) {
     open({
-      title: `조사: ${r.topic}`,
-      tall: true,
+      title: `조사: ${r.topic}`, key: `study-${r.id}`, where: 'panel',
       items: [...(r.diff ? [{ id: 'diff', label: '사이트마다 다른 점', body: r.diff }] : []), ...r.sites.map((s) => ({ id: s.url, label: s.title, sub: s.host, body: s.summary || '글을 읽지 못했어. 직접 열어 봐.', actions: [{ label: '열기', run: act(() => reopen(s)) }] }))],
       actions: [
-        { label: '모두 열기', main: true, run: act(async () => { close(); for (const s of r.sites) { await reopen(s).catch(() => {}); await wait(400) } }) },
-        { label: '복사', run: () => navigator.clipboard.writeText(researchText(r)).then(() => showText('복사했어.')).catch(fail) },
+        { label: '브라우저로 모두 열기', run: act(async () => { for (const s of r.sites) { await reopen(s).catch(() => {}); await wait(400) } }) },
+        { label: '복사', main: true, copy: researchText(r) },
         { label: '조사 목록', run: () => studiesCard('', true) },
       ],
     })
@@ -261,11 +254,11 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
   /** 하나만 맞으면 바로 보여 준다. list면 하나여도 목록 (지우기는 목록에 있다) */
   function studiesCard(q, list = false) {
     const all = studies.all()
-    if (!all.length) { close(); showText('아직 조사한 게 없어. "도커 네트워크 자료 조사해줘"처럼 말해 줘.'); return }
+    if (!all.length) { close(); panel.drop('studies'); showText('아직 조사한 게 없어. "도커 네트워크 자료 조사해줘"처럼 말해 줘.'); return }
     const hits = findResearch(all, q, now())
     if (hits.length === 1 && !list) { studyCard(hits[0]); return }
     open({
-      title: hits.length ? '조사한 것' : '그건 조사한 적이 없어',
+      title: hits.length ? '조사한 것' : '그건 조사한 적이 없어', key: 'studies', where: 'panel',
       note: hits.length ? '' : '대신 지금까지 조사한 것들이야.',
       items: (hits.length ? hits : findResearch(all, '', now())).map((r) => ({
         id: r.id, label: r.topic, sub: `${timeLabel(r.at)} · 사이트 ${r.sites.length}곳`,
@@ -280,14 +273,15 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     if (!files.length) { showText('일주일 넘은 설치 파일이나 압축 파일이 없어. 깨끗해!'); return }
     const size = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)}GB` : `${Math.max(1, Math.round(mb))}MB`)
     open({
-      title: '다운로드 정리', pick: true,
+      title: '다운로드 정리', pick: true, key: 'downloads', where: 'panel',
       note: `일주일 넘은 설치·압축 파일 ${files.length}개. 고른 것만 휴지통으로 옮겨.`,
       items: files.slice(0, 50).map((f) => ({ id: f.name, label: f.name, sub: `${size(f.mb)} · ${f.days}일 전` })),
       actions: [{ label: '휴지통으로', main: true, run: (names) => act(async () => {
         close()
         const done = await call('downloads_trash', { names })
+        panel.drop('downloads')
         showText(done === names.length ? `${done}개를 휴지통으로 옮겼어.` : `${names.length}개 중 ${done}개만 옮겼어. 나머지는 쓰는 중일 수 있어.`)
-      })() }, { label: '그만', run: close }],
+      })() }],
     })
   }
 
@@ -320,6 +314,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     downloads: downloadsCard,
     resource: async () => showText(usageText(await call('resource_usage'))),
     growth: () => showText(growthText()),
+    panel: () => panel.open(),
   }
   const run = async (cmd) => { await RUN[cmd.type](cmd) }
 
@@ -331,7 +326,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     const timer = focus.get()
       ? [`집중 끝내기 (${focus.leftMin()}분)`, { type: 'focus_stop' }]
       : [`${opts().focusMin}분 집중`, { type: 'focus_start', min: null }]
-    open({ title: '뭐 도와줄까?', actions: [...TOOLS.slice(0, 3), timer, ...TOOLS.slice(3)].map(btn) })
+    open({ title: '뭐 도와줄까?', where: 'bubble', actions: [...TOOLS.slice(0, 3), timer, ...TOOLS.slice(3)].map(btn) })
   }
 
   // ── 5초마다 ───────────────────────────────────────────────
@@ -345,7 +340,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
     if (d) {
       // 자리에 없어도 놓치지 않게 닫을 때까지 떠 있다
       open({
-        title: d.early ? '10분 뒤야!' : d.late ? '늦게 알려 줘서 미안...' : '시간 됐어!',
+        where: 'bubble', title: d.early ? '10분 뒤야!' : d.late ? '늦게 알려 줘서 미안...' : '시간 됐어!',
         note: `${timeLabel(d.memo.at)} ${d.memo.text}`, actions: [{ label: '알았어', main: true, run: close }],
       })
     }
@@ -374,7 +369,9 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
       store.set('briefed', day)
       briefingCard()
     }
-    if (o.sayWeekly && !cardOpen && weeklyDue(store, t)) weeklyCard('이번 주 수고했어!')
+    if (o.sayWeekly && !cardOpen && weeklyDue(store, t)) {
+      open({ title: '이번 주 수고했어!', where: 'bubble', note: '한 주 동안 뭐 했는지 정리해 뒀어.', actions: [{ label: '보기', main: true, run: () => { close(); weeklyCard() } }, DISMISS('나중에')] })
+    }
 
     if (o.sayPc && t - lastResource >= RESOURCE_EVERY_MS) {
       lastResource = t
@@ -390,7 +387,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, busy,
 
   /** 설정창: 몇 개 있는지, 모두 지우기 */
   const counts = () => ({ memos: memos.all().length, research: studies.all().length })
-  const clear = (what) => { close(); store.set(what, []) }
+  const clear = (what) => { close(); panel.drop(what === 'memos' ? 'memos' : 'studies'); store.set(what, []) }
 
   return { run, start, tick, counts, clear, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
 }

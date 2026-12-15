@@ -11,7 +11,7 @@ const SPEC = {
   muted: [false, bool], volume: [100, (v) => Number.isInteger(v) && v >= 0 && v <= 100], voice: [true, bool], yandere: [true, bool],
   sayBriefing: [true, bool], sayWeekly: [true, bool], sayMemo: [true, bool], sayPc: [true, bool], saySlack: [true, bool], sayRest: [true, bool],
   quiet: [false, bool], quietFrom: [23, hour], quietTo: [8, hour],
-  focusMin: [50, pick(25, 50, 90)], breakMin: [10, pick(5, 10, 15)], sites: [4, pick(3, 4, 5)],
+  focusMin: [50, pick(25, 50, 90)], breakMin: [10, pick(5, 10, 15)], sites: [4, pick(3, 4, 5)], keepSites: [2, pick(1, 2, 3)],
   record: [true, bool], send: [true, bool], localOnly: [false, bool],
 }
 export const DEFAULTS = Object.fromEntries(Object.entries(SPEC).map(([k, [d]]) => [k, d]))

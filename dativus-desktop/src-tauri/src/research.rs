@@ -17,7 +17,7 @@ pub struct Page {
 }
 
 /// 바깥 웹 사이트만. 이 PC나 집 안 기기(IP 주소, localhost, .local)는 읽지 않는다
-fn public_site(u: &Url) -> bool {
+pub fn public_site(u: &Url) -> bool {
     matches!(u.scheme(), "http" | "https")
         && u.domain().is_some_and(|d| {
             let d = d.trim_end_matches('.').to_lowercase();

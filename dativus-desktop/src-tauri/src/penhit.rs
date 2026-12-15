@@ -113,6 +113,10 @@ pub fn start(app: tauri::AppHandle) {
                 // 클릭 통과가 되면 웹 화면은 마우스가 떠난 것을 모른다 (노란 테두리가 남는다) → 여기서 알려 준다
                 let _ = app.emit("pen-hover", hit);
             }
+            // 말풍선은 Dati 창의 빈 윗부분과 겹친다. 밑에 깔리면 버튼이 안 눌린다
+            if crate::panes::bubble_shown() {
+                raise(&app, "bubble", "main");
+            }
             if hit {
                 raise(&app, "pen", "main");
             } else if covered {

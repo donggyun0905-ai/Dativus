@@ -4,6 +4,7 @@ mod helper;
 mod locate;
 mod pcinfo;
 mod research;
+mod panes;
 mod penhit;
 mod winctl;
 mod tabsbridge;
@@ -215,6 +216,7 @@ async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool) -> Result<(),
     for w in [Some(main), app.get_webview_window("pen")].into_iter().flatten() {
         w.set_always_on_top(on_top).map_err(|e| e.to_string())?;
     }
+    panes::set_on_top(&app, on_top);
     Ok(())
 }
 
@@ -273,6 +275,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             use std::sync::atomic::Ordering;
             use tauri::Manager;
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                match window.label() {
+                    "main" => panes::follow(window.app_handle()),
+                    "panel" => panes::panel_moved(window.app_handle()),
+                    _ => {}
+                }
+            }
             if window.label() != "main" {
                 return;
             }
@@ -339,6 +348,10 @@ pub fn run() {
             pcinfo::about_info,
             open_settings,
             set_look,
+            panes::bubble_fit,
+            panes::panel_show,
+            panes::site_open,
+            panes::sites_keep,
             research::research_fetch,
             autostart::autostart_get,
             autostart::autostart_set,

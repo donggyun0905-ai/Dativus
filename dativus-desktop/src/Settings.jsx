@@ -128,6 +128,7 @@ export default function Settings() {
           <Choice {...p} k="focusMin" title="집중 시간" hint={'시간을 말하지 않고 "집중"이라고만 했을 때'} options={[[25, '25분'], [50, '50분'], [90, '90분']]} />
           <Choice {...p} k="breakMin" title="쉬는 시간" options={[[5, '5분'], [10, '10분'], [15, '15분']]} />
           <Choice {...p} k="sites" title="자료 조사할 때 여는 사이트" hint="많을수록 오래 걸려요" options={[[3, '3곳'], [4, '4곳'], [5, '5곳']]} />
+          <Choice {...p} k="keepSites" title="조사가 끝나고 남길 창" hint="주제와 잘 맞는 것만 두고 나머지 작은 창은 닫아요" options={[[1, '1곳'], [2, '2곳'], [3, '3곳']]} />
         </>}
 
         {tab === '기억과 개인정보' && <>

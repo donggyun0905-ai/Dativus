@@ -1,4 +1,4 @@
-// 자료 조사: 검색 → 사이트 몇 개를 탭으로 열기 → 사이트마다 세 줄 요약 → 묶어서 기억.
+// 자료 조사: 검색 → 사이트 몇 개를 작은 창으로 띄우기 → 사이트마다 세 줄 요약 → 묶어서 기억.
 // 검색어만 바깥(DuckDuckGo)으로 나간다. 요약은 서버의 로컬 모델이나 이 PC의 모델로만 한다.
 import { parseTimeQuery } from './timeline.js'
 
@@ -27,6 +27,14 @@ export function pickSites(results, max = 8) {
 export function chooseSites(pages, n) {
   const ok = pages.filter((p) => p.text.length >= MIN_TEXT)
   return [...ok, ...pages.filter((p) => p.text.length < MIN_TEXT)].slice(0, n)
+}
+
+/** 조사가 끝나고 띄워 둘 사이트 주소 n개: 정리가 된 것, 제목과 요약에 주제 낱말이 많은 것, 검색에서 먼저 나온 것 순서 */
+export function pickKeep(topic, sites, n) {
+  const words = topic.toLowerCase().split(/\s+/).filter(Boolean)
+  const share = (t) => words.filter((w) => (t || '').toLowerCase().includes(w)).length / (words.length || 1)
+  const score = (s, i) => (s.summary ? 4 : 0) + 2 * share(s.title) + share(s.summary) - i * 0.1
+  return sites.map((s, i) => ({ url: s.url, p: score(s, i) })).sort((a, b) => b.p - a.p).slice(0, n).map((x) => x.url)
 }
 
 const ABC = 'abcdef'

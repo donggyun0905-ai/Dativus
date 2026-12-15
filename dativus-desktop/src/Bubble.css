@@ -1,0 +1,37 @@
+/* 머리 위 말풍선 창 */
+html.bubble-window, html.bubble-window body, html.bubble-window #root { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+html.bubble-window { color-scheme: light; }
+.bubble {
+  position: absolute; left: 14px; top: 14px; box-sizing: border-box; width: max-content; min-width: 76px; max-width: 320px; max-height: 420px;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 14px;
+  background: #fff; color: #222; border-radius: 16px; box-shadow: 0 2px 9px rgba(0, 0, 0, .28);
+  font: 13px/1.5 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; word-break: keep-all; overflow-wrap: anywhere;
+}
+.say { white-space: pre-wrap; text-align: center; max-height: 220px; overflow-y: auto; }
+.bubble:has(.card) { width: 320px; }
+.bubble:has(.card) .say { text-align: left; color: #555; flex-shrink: 0; max-height: 60px; }
+.bubble.tone-sad, .tail.tone-sad { background: #eef5ff; }
+.bubble.tone-yandere, .tail.tone-yandere { background: #fff0f5; color: #a3124a; }
+/* 꼬리: 말풍선과 같은 색 마름모를 반쯤 걸친다 */
+.tail { position: absolute; width: 13px; height: 13px; background: #fff; transform: rotate(45deg); pointer-events: none; }
+.tail.above { bottom: 8px; margin-left: -7px; box-shadow: 3px 3px 4px rgba(0, 0, 0, .13); }
+.tail.left { right: 8px; margin-top: -7px; box-shadow: 3px -2px 4px rgba(0, 0, 0, .12); }
+.tail.right { left: 8px; margin-top: -7px; box-shadow: -2px 3px 4px rgba(0, 0, 0, .12); }
+
+.bubble .card { display: flex; flex-direction: column; gap: 8px; min-height: 0; font-size: 12.5px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; flex-shrink: 0; }
+.card-x { border: 0; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; margin-right: -6px; cursor: pointer; color: #555; }
+.card-note { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; color: #444; }
+.bubble .card-note { flex-shrink: 0; max-height: 170px; overflow-y: auto; }
+.card-list { list-style: none; margin: 0; padding: 0; min-height: 0; }
+.bubble .card-list { overflow-y: auto; max-height: 230px; }
+.card-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px 0; border-top: 1px solid #eee; }
+.card-list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.card-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-label small { display: block; color: #6b7280; overflow: hidden; text-overflow: ellipsis; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+.card button:not(.card-x) { border: 1px solid #d1d5db; background: #f9fafb; color: #222; border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+.card button:not(.card-x):hover:not(:disabled) { background: #eef2ff; }
+.card .card-actions button.main { background: #111; border-color: #111; color: #fff; }
+.card .card-actions button.main:hover:not(:disabled) { background: #333; }
+.card button:disabled { opacity: .45; cursor: default; }

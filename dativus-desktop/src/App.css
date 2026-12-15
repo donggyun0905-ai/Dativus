@@ -1,7 +1,7 @@
 html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
 body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 
-/* 창 260x420: 위 말풍선, 아래 캐릭터 180x320, 깃펜은 별도 창(Pen.jsx) */
+/* 창 260x420: 아래 캐릭터 180x320. 말풍선(Bubble.jsx), 답변 창(Panel.jsx), 깃펜(Pen.jsx)은 별도 창 */
 .stage { position: relative; width: 260px; height: 420px; }
 
 .dati {
@@ -28,15 +28,7 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 /* 자리 비움: 모든 CSS 애니메이션 정지 (WebGL은 컴포넌트에서 정지) */
 .stage.asleep * { animation-play-state: paused !important; }
 
-.bubble {
-  position: absolute; left: 8px; right: 8px; top: 8px; padding: 8px 12px;
-  background: #fff; color: #222; border-radius: 14px; font-size: 13px; line-height: 1.35;
-  box-shadow: 0 2px 8px rgba(0,0,0,.18); opacity: 0; transform: translateY(6px);
-  transition: opacity .2s, transform .2s; pointer-events: none; text-align: center;
-  max-height: 84px; overflow-y: auto; white-space: pre-wrap; word-break: keep-all;
-}
-.bubble.show { pointer-events: auto; }
-/* 깃펜을 누르면 뜨는 입력 칸: 창 아래쪽(캐릭터 발치)에 띄워 위쪽 말풍선과 겹치지 않게 */
+/* 깃펜을 누르면 뜨는 입력 칸: 창 아래쪽(캐릭터 발치)에 띄운다 */
 .chat { position: absolute; left: 8px; right: 8px; bottom: 10px; z-index: 5; }
 .chat input {
   width: 100%; box-sizing: border-box; padding: 8px 12px; border: 2px solid #333; border-radius: 14px;
@@ -44,16 +36,13 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
   box-shadow: 0 2px 8px rgba(0,0,0,.2);
 }
 .chat input:disabled { background: #eee; }
-.bubble.show { opacity: 1; transform: none; }
-.bubble.tone-sad { background: #eef5ff; }
-.bubble.tone-yandere { background: #fff0f5; color: #a3124a; }
 
 .heart { position: absolute; left: 50%; top: 10px; color: #ff4f8b; font-size: 18px; animation: hearts 1.2s ease-out forwards; pointer-events: none; }
 @keyframes hearts { to { transform: translate(-50%, -50px); opacity: 0; } }
 
-/* 카드(6)나 설명서(7)가 떠 있을 때 오른쪽 클릭해도 보이게 그 위로 */
+/* 말풍선 창이 Dati 창 위 100px을 덮으므로 그 아래에 */
 .menu {
-  position: absolute; z-index: 8; right: 6px; top: 80px; display: flex; flex-direction: column;
+  position: absolute; z-index: 8; right: 6px; top: 104px; display: flex; flex-direction: column;
   background: #fff; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.25); overflow: hidden;
 }
 .menu button { border: 0; background: none; padding: 8px 14px; font-size: 12px; text-align: left; cursor: pointer; }
@@ -73,41 +62,3 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
   box-shadow: 0 0 0 2px rgba(255, 255, 255, .8);
 }
 .menu-status { font-size: 11px; color: #6b7280; padding: 4px 10px 6px; white-space: nowrap; }
-
-/* 고르는 칸 (Card.jsx): 말풍선 아래, 캐릭터 위 */
-.card {
-  position: absolute; left: 8px; right: 8px; top: 100px; max-height: 300px; z-index: 6; box-sizing: border-box;
-  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
-  background: #fff; color: #222; border-radius: 12px; box-shadow: 0 2px 12px rgba(0, 0, 0, .28); font-size: 12px;
-}
-.card-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
-.card-x { border: 0; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; cursor: pointer; color: #555; }
-.card-note { min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; color: #444; }
-/* 목록이 길면 설명이 눌려 안 보인다: 설명은 제 높이를 지키고 목록이 줄어든다 */
-.card-note:has(+ .card-list) { flex-shrink: 0; max-height: 90px; }
-.card-list { list-style: none; margin: 0; padding: 0; min-height: 60px; overflow-y: auto; }
-.card-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; border-top: 1px solid #eee; }
-.card-list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
-.card-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-body { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; line-height: 1.45; color: #444; user-select: text; }
-.card-label small { display: block; color: #6b7280; overflow: hidden; text-overflow: ellipsis; }
-.card button:not(.card-x) { border: 1px solid #d1d5db; background: #f9fafb; color: #222; border-radius: 8px; padding: 5px 9px; font: inherit; cursor: pointer; white-space: nowrap; }
-.card button:not(.card-x):hover { background: #eef2ff; }
-.card-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
-.card .card-actions button.main { background: #2563eb; border-color: #2563eb; color: #fff; }
-.card .card-actions button:disabled { opacity: .45; cursor: default; }
-
-.card.tall { top: 8px; bottom: 8px; max-height: none; z-index: 7; }
-.card.tall .card-list { flex: 1; }
-
-/* 설명서 (Guide.jsx): 창 거의 전체를 쓴다 */
-.card.guide { top: 8px; bottom: 8px; max-height: none; z-index: 7; }
-.guide-body { flex: 1; min-height: 0; overflow-y: auto; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
-.guide-body p { margin: 0 0 8px; }
-.guide-body h3 { margin: 2px 0 6px; font-size: 15px; }
-.guide-body h4 { margin: 10px 0 5px; font-size: 12px; color: #4b5563; }
-.guide-items { display: flex; flex-wrap: wrap; gap: 5px; }
-.guide-say { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
-.guide-say li { background: #eef2ff; border-radius: 10px 10px 10px 2px; padding: 5px 9px; user-select: text; }
-.guide-note { color: #6b7280; font-size: 11px; }
-.card.guide button.main { background: #2563eb; border-color: #2563eb; color: #fff; }

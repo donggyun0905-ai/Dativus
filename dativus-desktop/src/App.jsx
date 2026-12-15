@@ -7,8 +7,8 @@ import { localCommand, isPastLookup } from './engine/commands.js'
 import { canReopen } from './engine/resume.js'
 import { createFeatures } from './features.js'
 import { DEFAULTS as SETTING_DEFAULTS, isQuiet, loadSettings, valid } from './engine/settings.js'
-import Card from './Card.jsx'
-import Guide from './Guide.jsx'
+import { createFeed, isLong, plainText, runCard, viewCard, whereCard } from './engine/place.js'
+import { useBus } from './bus.js'
 import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
@@ -144,8 +144,11 @@ export default function App() {
 
   // 반응이 아닌 짧은 안내 말풍선 (예: 오늘 활동 요약)
   const infoTimer = useRef(0)
+  const lastSaid = useRef('')
   const showText = useCallback((text, ms, tone = 'default') => {
     clearTimeout(infoTimer.current)
+    text = plainText(text)
+    lastSaid.current = text
     setSay(text ? { id: 'info', text, tone } : null)
     const dur = ms ?? Math.min(30_000, Math.max(5_000, text.length * 120))
     if (dur > 0) infoTimer.current = setTimeout(() => setSay((cur) => (cur?.id === 'info' ? null : cur)), dur)
@@ -216,14 +219,7 @@ export default function App() {
   const [chatText, setChatText] = useState('')
   const [thinking, setThinking] = useState(false)
   const lastTurn = useRef(null)    // P2: { query, agent, at, rewarded } — 다음 말·행동으로 만족도를 매김
-  useEffect(() => {
-    let off = () => {}
-    listenAll('pen-click', () => {
-      setChatOpen((o) => !o)
-      focusSelf()
-    }).then((u) => { off = u })
-    return () => off()
-  }, [])
+  useBus({ 'pen-click': () => { setChatOpen((o) => !o); focusSelf() } })
   // ── Dati 목소리 (개인용): 서버가 허락한 계정만. 말풍선이 먼저 뜨고 목소리가 따라온다 ──
   const [voiceAvail, setVoiceAvail] = useState(false)
   const [voiceWaiting, setVoiceWaiting] = useState(false)   // 첫 소리가 나기 전까지 깃펜이 계속 쓴다
@@ -259,8 +255,28 @@ export default function App() {
   }, [voiceReady, player])
 
   // ── 부가 기능 (이어하기, 집중, 할 일, 글 정리, PC 관리, 기분·성장: features.js) ──
-  const [card, setCard] = useState(null)
-  const [guide, setGuide] = useState(false)
+  const [card, setCard] = useState(null)         // 말풍선에 뜬 카드
+  // 큰 답변 창 (Panel.jsx): 대화는 여기서 갖고 있고 그 창에는 모습만 보낸다
+  const [panelView, setPanelView] = useState('feed')
+  const [feedAt, setFeedAt] = useState(0)        // 대화가 바뀔 때마다 1씩
+  const feed = useMemo(() => createFeed({ onChange: () => setFeedAt((n) => n + 1) }), [])
+  const openPanel = useCallback((view = 'feed') => { setPanelView(view); return call('panel_show', { on: true }).catch(() => {}) }, [])
+  const fromPanel = useRef(false)                // 답변 창에서 물어본 말을 처리하는 중 → 작은 카드도 그 창에
+  const showCard = useCallback((c) => {
+    if (!c || (whereCard(c) === 'bubble' && !(fromPanel.current && !c.where))) { setCard(c); return 'bubble' }
+    setCard(null)
+    feed.card(c)
+    openPanel()
+    return 'panel'
+  }, [feed, openPanel])
+  /** 화면을 읽는 동안 답변 창을 치웠다가 되돌린다 */
+  const aside = useCallback(async (fn) => {
+    const was = await call('panel_show', { on: false }).catch(() => false)
+    try {
+      await new Promise((r) => setTimeout(r, 400))
+      return await fn()
+    } finally { if (was) call('panel_show', { on: true }).catch(() => {}) }
+  }, [])
   const [autostart, setAutostart] = useState(null)   // 컴퓨터 켤 때 같이 켜기. null: 아직 모름
   const [moodLevel, setMoodLevel] = useState('normal')
   const pointAt = useCallback(async (rect, label) => {
@@ -270,15 +286,15 @@ export default function App() {
     emitAll('pen-goto', { x: p.x, y: p.y, label: (label || '').slice(0, 30) })
   }, [])
   const features = useMemo(() => createFeatures({
-    store, timeline, call, showText, setCard, dayKey, opts: () => opts.current,
+    store, timeline, call, showText, setCard: showCard, dayKey, panel: { open: openPanel, drop: feed.drop, aside }, opts: () => opts.current,
     point: pointAt,
     busy: async (fn) => { setThinking(true); try { return await fn() } finally { setThinking(false) } },
     onMood: setMoodLevel,
-  }), [timeline, showText, pointAt])
+  }), [timeline, showText, pointAt, showCard, openPanel, feed, aside])
   useEffect(() => { setMoodLevel(features.moodLevel()) }, [features])
 
-  // 메뉴·카드·설명서가 깃펜 자리를 덮으면 깃펜 대신 그쪽이 눌리게
-  const covered = !!(menu || card || guide)
+  // 메뉴가 깃펜 자리를 덮으면 깃펜 대신 그쪽이 눌리게
+  const covered = menu
   useEffect(() => { setPenCovered(covered).catch(() => {}) }, [covered])
   // 답이 끝나면 입력 칸에 바로 이어서 쓸 수 있게 (기다리는 동안 잠겨서 초점이 풀린다)
   const chatInput = useRef(null)
@@ -362,10 +378,14 @@ export default function App() {
     showText(`띄웠어! ${title.slice(0, 40)}`)
   }
 
-  const ask = async (q) => {
+  const ask = async (q, inPanel = false) => {
     q = q.trim()
     if (!q || thinking) return
     setChatText(''); setThinking(true)
+    // 답변 창에서 물었으면 물어본 말부터 거기에 적는다
+    let turn = inPanel ? feed.ask(q) : null
+    fromPanel.current = inPanel
+    lastSaid.current = ''
     try {
       // 찾기/띄우기/대화: Dativus의 시맨틱 판단(bge-m3) 먼저, 서버가 꺼져 있으면 단어 규칙
       // "오늘 뭐 했어?" → PC에 쌓인 오늘 기록으로 바로 답한다 (서버로 보내지 않음)
@@ -380,9 +400,8 @@ export default function App() {
       } else if (kind === 'find') {
         showText('화면에서 찾아볼게...', 0)
         setChatOpen(false)
-        await new Promise((r) => setTimeout(r, 150))           // 입력창이 사라진 뒤 찍히도록
         const target = extractTarget(q)
-        const r = await call('locate_on_screen', { target })
+        const r = await aside(() => call('locate_on_screen', { target }))   // 입력 칸과 답변 창이 사라진 뒤 찍히도록
         // 글자로 못 찾으면 화면 요소 이름 목록에서 뜻으로 고르기 (bge-m3 → 애매하면 로컬 qwen)
         if (!r.found && r.candidates?.length) {
           showText('뜻으로 다시 찾는 중...', 0)
@@ -413,22 +432,50 @@ export default function App() {
         }).catch(() => {})
       } else {
         showText('생각 중...', 0)
+        turn ??= feed.ask(q)
         const prev = lastTurn.current
         const r = await call('dativus_chat', { query: q, prevQuery: prev?.query ?? null, prevAgent: prev?.agent ?? null })
         lastTurn.current = { query: q, agent: r.agent, at: Date.now(), rewarded: false }
         const rid = engine.handle({ type: 'answer', reaction: r.reaction })   // P2: 답 결과에 따른 반응
         // 목소리로 읽을 때는 반응 음성(mp3)을 겹쳐 틀지 않는다
         if (!voiceReady) react(rid)
-        showText(r.answer || '음... 대답이 비어 있어.')
+        const answer = r.answer || '음... 대답이 비어 있어.'
+        feed.answer(turn, answer)
+        if (isLong(answer)) {
+          if (!inPanel) openPanel()
+          showText('길어서 옆에 적어 뒀어!', 5_000)
+        } else showText(answer)
         features.feel('chat')
         if (r.answer) speak(r.answer, TRIGGERS[rid]?.tone ?? 'default')
       }
     } catch (e) {
       showText(String(e?.message ?? e))
     } finally {
+      if (turn != null) feed.settle(turn, lastSaid.current)
+      fromPanel.current = false
       setThinking(false)
     }
   }
+
+  // ── 말풍선 창과 답변 창에 보여 줄 것을 보내고, 거기서 누른 것을 받는다 ──
+  const sendBubble = () => emitAll('bubble-state', { say: say && { text: say.text, tone: say.tone }, card: card && viewCard(card) })
+  const sendPanel = () => emitAll('panel-state', { view: panelView, entries: feed.view(), busy: thinking, hint: thinking ? say?.text ?? '' : '' })
+  const PANEL_DO = {
+    act: ({ id, ...what }) => feed.run(id, what),
+    ask: ({ q }) => ask(q, true),
+    cmd: ({ cmd }) => { setPanelView('feed'); features.start(cmd) },
+    view: ({ view }) => setPanelView(view === 'guide' ? 'guide' : 'feed'),
+    clear: () => feed.clear(),
+    close: () => call('panel_show', { on: false }).catch(() => {}),
+  }
+  useBus({
+    'bubble-hello': sendBubble,
+    'bubble-do': ({ type, ...what }) => (type === 'close' ? features.close() : runCard(card, what)),
+    'panel-hello': sendPanel,
+    'panel-do': ({ type, ...what }) => { if (Object.hasOwn(PANEL_DO, type)) PANEL_DO[type](what) },
+  }, sendBubble)
+  useEffect(() => { sendBubble() }, [say, card])
+  useEffect(() => { sendPanel() }, [say, feedAt, panelView, thinking])
 
   // 컴퓨터 켤 때 같이 켜기: 처음 한 번만 켜고 알려 준다. 그다음은 메뉴에서 바꾼 대로 둔다
   useEffect(() => {
@@ -735,7 +782,6 @@ export default function App() {
     }}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
       onDrop={(e) => { e.preventDefault(); features.textCard(e.dataTransfer.getData('text/plain')) }}>
-      <div className={`bubble ${say ? 'show' : ''} tone-${tone}`}>{say?.text}</div>
       {server && (
         <span className={`status-dot ${server.state}`}
           title={server.state === 'online' ? `${server.host} 연결됨` : server.state === 'offline' ? `${server.host ?? '서버'} 연결 끊김` : '로그인 안 됨 (웹에서 Dati 켜기)'} />
@@ -760,8 +806,6 @@ export default function App() {
         {body}
         {hearts.map((h) => <span key={h} className="heart">♥</span>)}
       </div>
-      {guide && !card && <Guide onClose={() => setGuide(false)} onTry={(cmd) => { setGuide(false); features.start(cmd) }} />}
-      {card && <Card key={card.title + (card.items?.length ?? '')} card={card} onClose={features.close} />}
       {menu && (
         <div className="menu">
           {server && (
@@ -769,10 +813,10 @@ export default function App() {
               {server.state === 'online' ? `● ${server.host} 연결됨` : server.state === 'offline' ? `○ ${server.host ?? '서버'} 끊김` : '○ 로그인 안 됨'}
             </div>
           )}
-          <button onClick={() => { setMenu(false); setGuide(false); features.toolsCard() }}>도와줘</button>
-          <button onClick={() => { setMenu(false); setChatOpen(false); features.close(); setGuide(true) }}>설명서</button>
+          <button onClick={() => { setMenu(false); features.toolsCard() }}>도와줘</button>
+          <button onClick={() => { setMenu(false); openPanel('guide') }}>설명서</button>
           <button onClick={() => { setMenu(false); showText(daySummaryText(timeline.all())) }}>오늘 활동</button>
-          {isTauri && <button onClick={() => { setMenu(false); call('open_settings').catch((e) => showText(String(e?.message ?? e))) }}>설정{update ? ' (새 버전 있음)' : ''}</button>}
+          {isTauri && <button onClick={() => { setMenu(false); PANEL_DO.close(); call('open_settings').catch((e) => showText(String(e?.message ?? e))) }}>설정{update ? ' (새 버전 있음)' : ''}</button>}
           {isTauri && login?.loggedIn && (
             <button onClick={() => { setMenu(false); logout() }}>로그아웃{login.username ? ` (${login.username})` : ''}</button>
           )}
