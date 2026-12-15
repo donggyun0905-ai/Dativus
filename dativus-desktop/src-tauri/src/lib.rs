@@ -208,7 +208,7 @@ mod beside_tests {
 
 /// Dati 크기(1 = 260x420)와 항상 위. 그림 크기는 화면 쪽(CSS zoom)이 맞춘다
 #[tauri::command]
-async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool) -> Result<(), String> {
+async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool, head_x: f64, head_y: f64) -> Result<(), String> {
     use tauri::Manager;
     let scale = scale.clamp(0.5, 2.0);
     let main = app.get_webview_window("main").ok_or("Dati 창이 없어요")?;
@@ -217,6 +217,7 @@ async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool) -> Result<(),
         w.set_always_on_top(on_top).map_err(|e| e.to_string())?;
     }
     panes::set_on_top(&app, on_top);
+    panes::set_head(&app, head_x, head_y);
     Ok(())
 }
 

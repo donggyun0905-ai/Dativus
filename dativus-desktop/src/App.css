@@ -11,6 +11,8 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
 }
 .dati img, .dati canvas { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
 .dati .logo { filter: drop-shadow(0 0 2px #fff); }
+/* 검은 새가 어두운 배경에서도 보이게 얇은 흰 테 */
+.dati.crow canvas { filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, .8)); }
 .dati.pose-held { cursor: grabbing; }
 /* 로고 모드에서만 기울임 (그림이 있으면 held.webp가 대신함) */
 .dati.pose-held:not(.has-art) { transform: scale(1.05) rotate(-6deg); }

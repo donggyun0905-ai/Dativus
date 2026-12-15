@@ -2,6 +2,7 @@
 // 'settings-hello'로 지금 모습을 달라고 하고, 'settings-state'로 받고, 'settings-set'·'settings-do'로 부탁한다.
 import { useEffect, useState } from 'react'
 import { call, emitAll, listenAll } from './platform.js'
+import { LOOKS } from './character/looks.js'
 import './Settings.css'
 
 const TABS = ['일반', '소리와 말투', '알림', '집중과 조사', '기억과 개인정보', '연결과 업데이트']
@@ -99,6 +100,7 @@ export default function Settings() {
           <Row title="컴퓨터 켤 때 같이 켜기" hint="켜져 있어야 아침 브리핑과 알림이 떠요">
             <input type="checkbox" role="switch" className="switch" aria-label="컴퓨터 켤 때 같이 켜기" checked={!!st.autostart} disabled={st.autostart == null} onChange={(e) => set('autostart', e.target.checked)} />
           </Row>
+          <Choice {...p} k="look" title="캐릭터" hint={s.look === 'crow' ? '까마귀는 슬픔·얀데레 표정과 대사가 없어요' : undefined} options={Object.entries(LOOKS).map(([k, l]) => [k, l.name])} />
           <Toggle {...p} k="onTop" title="항상 다른 창 위에" hint="끄면 다른 창이 Dati를 가릴 수 있어요" />
           <Choice {...p} k="size" title="Dati 크기" options={[[0.8, '작게'], [1, '보통'], [1.25, '크게']]} />
           <Danger title="모든 설정을 처음 값으로" hint="기록, 메모, 로그인은 그대로 둬요" ask="정말 되돌릴까요?" label="되돌리기" onYes={() => act('reset')} />
@@ -109,7 +111,7 @@ export default function Settings() {
           <Volume s={s} />
           <Row title="목소리 테스트" hint="아무 대사나 하나 들려줘요"><button disabled={s.muted} onClick={() => act('voice_test')}>들어 보기</button></Row>
           <Toggle {...p} k="voice" title="답을 목소리로 읽기" disabled={!st.voiceAvail} hint={st.voiceAvail ? '채팅 답의 앞부분을 읽어 줘요' : '지금은 목소리 서버가 꺼져 있거나 이 계정에서 쓸 수 없어요'} />
-          <Toggle {...p} k="yandere" title="얀데레 대사" hint="끄면 무서운 대사를 하지 않아요" />
+          <Toggle {...p} k="yandere" title="얀데레 대사" disabled={!LOOKS[s.look].moods} hint={LOOKS[s.look].moods ? '끄면 무서운 대사를 하지 않아요' : '까마귀는 원래 하지 않아요'} />
         </>}
 
         {tab === '알림' && <>

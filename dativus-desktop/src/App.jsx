@@ -13,18 +13,16 @@ import { TRIGGERS, PRIORITY } from './engine/triggers.js'
 import { createVoicePlayer, speakableText, b64ToBytes } from './engine/voice.js'
 import { resolveCharacter, PLACEHOLDER } from './character/sprites.js'
 import DatiCanvas from './character/DatiCanvas.jsx'
+import CrowCanvas from './character/CrowCanvas.jsx'
+import { LOOKS, crowPath } from './character/looks.js'
 import { isTauri, getWindowPos, setWindowPos, getBounds, idleSeconds, onCloseRequested, quit, fileExists, activeWindow, call, emitAll, listenAll, physicalToLogical, focusSelf, setPenCovered } from './platform.js'
 import './App.css'
 
 const WIN_W = 260
 const WIN_H = 420
-const CHAR_W = 180
-const CHAR_H = 320
 const SLEEP_AFTER_SEC = 300   // 이만큼 입력이 없으면 애니메이션 정지
 const IDLE_POLL_MS = 5_000
 const HEALTH_POLL_MS = 60_000
-// 깃펜 창(120x120)이 Dati 오른쪽 어깨 옆에 오도록 하는 오프셋
-const PEN_OFFSET = { x: 144, y: 115 }
 
 const VOICE_TEST = Object.keys(TRIGGERS)   // 우클릭 메뉴 '목소리 테스트'용
 // 확장이 보낸 탭을 뜻으로 고르기 좋게 한 줄로: 제목 · 프로필 · 사이트 · 본문 앞부분
@@ -80,6 +78,12 @@ export default function App() {
   const [settings, setSettings] = useState(() => loadSettings(store))
   const opts = useRef(settings)           // 오래 사는 함수(타이머, 기록)가 지금 설정을 읽는 곳
   opts.current = settings
+  const [crowReady, setCrowReady] = useState(false)   // 까마귀 그림이 들어 있는지 (없으면 다티로)
+  useEffect(() => { fileExists(crowPath('body')).then(setCrowReady) }, [])
+  const isCrow = settings.look === 'crow' && crowReady
+  const look = LOOKS[isCrow ? 'crow' : 'dati']
+  const lookNow = useRef(look)
+  lookNow.current = look
   const activity = useMemo(() => createActivityTracker({ store, dayKey }), [])
   // 창 찾기 2: 맨 앞 창·탭 기록 (PC에 7일). 끝난 구간은 Dativus → Brain_Data로 (제목·사이트 이름만)
   const timeline = useMemo(() => createTimeline({
@@ -91,9 +95,9 @@ export default function App() {
   const lastSnapshot = useRef(0)
   const engine = useMemo(() => createEngine({ store }), [])
   useEffect(() => {
-    engine.settings.yandere = settings.yandere
+    engine.settings.yandere = settings.yandere && look.moods
     engine.settings.longWorkChance = settings.sayRest ? ENGINE_DEFAULTS.longWorkChance : 0
-  }, [engine, settings.yandere, settings.sayRest])
+  }, [engine, settings.yandere, settings.sayRest, look])
   const [chars, setChars] = useState(undefined)   // undefined: 확인 중, null: 로고 모드
   const [asleep, setAsleep] = useState(false)
   const [switching, setSwitching] = useState(false)
@@ -124,7 +128,8 @@ export default function App() {
         resolve()
       }
       setSay({ id, text: t.text, tone: t.tone })
-      if (!t.voice) { playing.current = { id, audio: null }; setTimeout(done, 4_000); return }
+      // 감정 표정이 없는 캐릭터는 슬픈 목소리 대신 말풍선만
+      if (!t.voice || (t.tone !== 'default' && !lookNow.current.moods)) { playing.current = { id, audio: null }; setTimeout(done, 4_000); return }
       const audio = new Audio('voices/' + encodeURIComponent(t.voice))
       audio.volume = opts.current.volume / 100
       playing.current = { id, audio }
@@ -193,7 +198,7 @@ export default function App() {
   const moveDati = useCallback((x, y) => {
     setWindowPos(x, y)
     const k = opts.current.size
-    emitAll('dati-home', { x: x + PEN_OFFSET.x * k, y: y + PEN_OFFSET.y * k })
+    emitAll('dati-home', { x: x + lookNow.current.pen.x * k, y: y + lookNow.current.pen.y * k })
   }, [])
   // 크기와 '항상 위'. 크기를 바꾸면 발끝(아래 가운데)을 제자리에 두고 화면 밖으로 안 나가게 한다
   const shownSize = useRef(null)
@@ -201,18 +206,18 @@ export default function App() {
     let off = false
     const k = settings.size
     const run = async () => {
-      if (isTauri) await call('set_look', { scale: k, onTop: settings.onTop })
+      if (isTauri) await call('set_look', { scale: k, onTop: settings.onTop, headX: look.head.x, headY: look.head.y })
       const [p, b] = await Promise.all([getWindowPos(), getBounds()])
       if (off) return
       const d = (shownSize.current ?? 1) - k
       shownSize.current = k
       const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
       if (d) moveDati(clamp(p.x + WIN_W * d / 2, b.x, b.x + b.w - WIN_W * k), clamp(p.y + WIN_H * d, b.y, b.y + b.h - WIN_H * k))
-      else emitAll('dati-home', { x: p.x + PEN_OFFSET.x * k, y: p.y + PEN_OFFSET.y * k })
+      else emitAll('dati-home', { x: p.x + look.pen.x * k, y: p.y + look.pen.y * k })
     }
     run().catch(() => {})
     return () => { off = true }
-  }, [settings.size, settings.onTop, moveDati])
+  }, [settings.size, settings.onTop, look, moveDati])
 
   // ── 채팅 칸: 깃펜을 클릭하면 열림 (Pen.jsx → 'pen-click') ─────
   const [chatOpen, setChatOpen] = useState(false)
@@ -223,10 +228,11 @@ export default function App() {
   // ── Dati 목소리 (개인용): 서버가 허락한 계정만. 말풍선이 먼저 뜨고 목소리가 따라온다 ──
   const [voiceAvail, setVoiceAvail] = useState(false)
   const [voiceWaiting, setVoiceWaiting] = useState(false)   // 첫 소리가 나기 전까지 깃펜이 계속 쓴다
+  const [speaking, setSpeaking] = useState(false)           // 목소리가 나오는 중 (부리 움직임)
   const voiceTimer = useRef(0)
   const player = useMemo(() => createVoicePlayer({
-    onFirstSound: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false) },
-    onDone: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false) },
+    onFirstSound: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false); setSpeaking(true) },
+    onDone: () => { clearTimeout(voiceTimer.current); setVoiceWaiting(false); setSpeaking(false) },
   }), [])
   const checkVoice = useCallback(() => {
     if (!isTauri) return
@@ -446,7 +452,7 @@ export default function App() {
           showText('길어서 옆에 적어 뒀어!', 5_000)
         } else showText(answer)
         features.feel('chat')
-        if (r.answer) speak(r.answer, TRIGGERS[rid]?.tone ?? 'default')
+        if (r.answer) speak(r.answer, look.moods ? TRIGGERS[rid]?.tone ?? 'default' : 'default')
       }
     } catch (e) {
       showText(String(e?.message ?? e))
@@ -458,7 +464,7 @@ export default function App() {
   }
 
   // ── 말풍선 창과 답변 창에 보여 줄 것을 보내고, 거기서 누른 것을 받는다 ──
-  const sendBubble = () => emitAll('bubble-state', { say: say && { text: say.text, tone: say.tone }, card: card && viewCard(card) })
+  const sendBubble = () => emitAll('bubble-state', { say: say && { text: say.text, tone: look.moods ? say.tone : 'default' }, card: card && viewCard(card) })
   const sendPanel = () => emitAll('panel-state', { view: panelView, entries: feed.view(), busy: thinking, hint: thinking ? say?.text ?? '' : '' })
   const PANEL_DO = {
     act: ({ id, ...what }) => feed.run(id, what),
@@ -669,7 +675,7 @@ export default function App() {
   const pat = useRef({ dir: 0, lastX: null, travel: 0, timer: null })
   const trackPat = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const onHead = e.clientY - rect.top < rect.height * 0.3   // 머리 = 위쪽 30%
+    const onHead = e.clientY - rect.top < rect.height * look.pat
     const p = pat.current
     if (!onHead) { p.lastX = null; return }
     if (p.lastX == null) { p.lastX = e.clientX; return }
@@ -751,7 +757,15 @@ export default function App() {
   useEffect(() => { desk.current.send() }, [settings, autostart, login, server, voiceAvail, update, updating, updateError])
 
   // 특별한 말투가 아닐 때는 기분을 따른다 (오래 안 놀아 주면 슬픈 표정)
-  const tone = say && say.tone !== 'default' ? say.tone : moodLevel === 'sad' ? 'sad' : 'default'
+  const tone = !look.moods ? 'default' : say && say.tone !== 'default' ? say.tone : moodLevel === 'sad' ? 'sad' : 'default'
+  // 말풍선이 뜨면 글 길이만큼 (길어도 4초) 말하는 몸짓
+  const [chatting, setChatting] = useState(false)
+  useEffect(() => {
+    if (!say) { setChatting(false); return }
+    setChatting(true)
+    const t = setTimeout(() => setChatting(false), Math.min(4_000, 500 + say.text.length * 80))
+    return () => clearTimeout(t)
+  }, [say])
 
   // 인격이 바뀌는 순간 짧게 번쩍
   const prevTone = useRef(tone)
@@ -766,12 +780,13 @@ export default function App() {
 
   const c = chars?.[tone]
   let body
-  if (chars === undefined) body = null
+  if (isCrow) body = <CrowCanvas ref={canvasRef} pose={pose} talking={speaking || chatting} paused={asleep} width={look.box.w} height={look.box.h} />
+  else if (chars === undefined) body = null
   else if (!c) body = <img src={PLACEHOLDER} alt="Dati" draggable={false} className="logo" />
   else if (pose === 'held') body = <img src={c.held} alt="Dati" draggable={false} />
   else if (pose === 'petted') body = <img src={c.petted} alt="Dati" draggable={false} />
   else body = <DatiCanvas ref={canvasRef} key={tone} idle={c.idle} blink={c.blink} hair={c.hair}
-    paused={asleep} width={CHAR_W} height={CHAR_H} />
+    paused={asleep} width={look.box.w} height={look.box.h} />
 
   return (
     <div style={settings.size === 1 ? undefined : { zoom: settings.size }} className={`stage ${asleep ? 'asleep' : ''} ${chatOpen ? 'chatting' : ''}`} onContextMenu={(e) => {
@@ -797,7 +812,8 @@ export default function App() {
         </form>
       )}
       <div
-        className={`dati tone-${tone} pose-${pose} ${c ? 'has-art' : ''} ${switching ? 'switching' : ''}`}
+        style={{ left: look.box.left, width: look.box.w, height: look.box.h }}
+        className={`dati tone-${tone} pose-${pose} ${c || isCrow ? 'has-art' : ''} ${isCrow ? 'crow' : ''} ${switching ? 'switching' : ''}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

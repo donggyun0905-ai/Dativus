@@ -22,14 +22,18 @@ impl Rect {
 pub struct Tail { side: &'static str, at: f64 }
 
 const GAP: f64 = 12.0;
-// Dati 창(260x420) 안에서 캐릭터 자리 (App.css의 .dati): 왼쪽 14, 너비 180, 위 100
-const HEAD_X: f64 = 104.0;
-const HEAD_Y: f64 = 100.0;
-const BODY_LEFT: f64 = 14.0;
+/// Dati 창(260x420) 안에서 정수리 자리. 캐릭터마다 다르다 (character/looks.js의 head)
+static HEAD: Mutex<(f64, f64)> = Mutex::new((104.0, 100.0));
+const BODY_LEFT: f64 = 12.0;
+
+pub fn set_head(app: &AppHandle, x: f64, y: f64) {
+    *HEAD.lock().unwrap() = (x.clamp(0.0, 260.0), y.clamp(0.0, 420.0));
+    follow(app);
+}
 
 /// w×h 말풍선을 머리 바로 위에. 위가 좁으면 넓은 쪽 옆에. k는 Dati 크기(0.8~1.25)
-fn bubble_at(area: Rect, dati: Rect, k: f64, (w, h): (f64, f64)) -> (f64, f64, Tail) {
-    let (hx, hy) = (dati.x + HEAD_X * k, dati.y + HEAD_Y * k + 6.0);
+fn bubble_at(area: Rect, dati: Rect, k: f64, head: (f64, f64), (w, h): (f64, f64)) -> (f64, f64, Tail) {
+    let (hx, hy) = (dati.x + head.0 * k, dati.y + head.1 * k + 6.0);
     let clamp = |v: f64, lo: f64, hi: f64| v.min(hi).max(lo);
     if hy - h >= area.y {
         let x = clamp(hx - w / 2.0, area.x, area.right() - w);
@@ -107,7 +111,7 @@ pub fn bubble_shown() -> bool {
 fn place_bubble(app: &AppHandle) -> Option<Tail> {
     let size = (*BUBBLE.lock().unwrap())?;
     let (w, (area, dati, k)) = (app.get_webview_window("bubble")?, places(app)?);
-    let (x, y, tail) = bubble_at(area, dati, k, size);
+    let (x, y, tail) = bubble_at(area, dati, k, *HEAD.lock().unwrap(), size);
     let _ = w.set_position(LogicalPosition::new(x, y));
     Some(tail)
 }
@@ -257,7 +261,7 @@ fn keep(app: &AppHandle, urls: &[String]) {
         let region = sites_area(area, dati);
         for (i, (l, _)) in stay.iter().enumerate() {
             let Some(w) = app.get_webview_window(l) else { continue };
-            let r = keep_at(region, dati.y + HEAD_Y * k, stay.len(), i);
+            let r = keep_at(region, dati.y + HEAD.lock().unwrap().1 * k, stay.len(), i);
             put(&w, Rect { w: r.w - 16.0, ..r }); // 창 테두리
             let _ = w.set_zoom(0.8);
             let _ = w.set_skip_taskbar(false);
@@ -271,6 +275,7 @@ fn keep(app: &AppHandle, urls: &[String]) {
 mod tests {
     use super::*;
 
+    const GIRL: (f64, f64) = (104.0, 100.0);
     const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1040.0 };
     fn dati(x: f64, y: f64, k: f64) -> Rect { Rect { x, y, w: 260.0 * k, h: 420.0 * k } }
     fn inside(r: Rect) -> bool { r.x >= AREA.x && r.y >= AREA.y && r.right() <= AREA.right() && r.bottom() <= AREA.bottom() }
@@ -278,13 +283,13 @@ mod tests {
 
     #[test]
     fn bubble_sits_on_the_head_and_stays_on_screen() {
-        let (x, y, t) = bubble_at(AREA, dati(1000.0, 588.0, 1.0), 1.0, (340.0, 120.0));
+        let (x, y, t) = bubble_at(AREA, dati(1000.0, 588.0, 1.0), 1.0, GIRL, (340.0, 120.0));
         assert_eq!((x + t.at, y + 120.0, t.side), (1104.0, 694.0, "above"));
         for k in [0.8, 1.0, 1.25] {
             for dx in [0.0, 600.0, 1920.0 - 260.0 * k] {
                 for dy in [0.0, 200.0, 1040.0 - 420.0 * k] {
                     for (w, h) in [(160.0, 60.0), (340.0, 420.0)] {
-                        let (x, y, t) = bubble_at(AREA, dati(dx, dy, k), k, (w, h));
+                        let (x, y, t) = bubble_at(AREA, dati(dx, dy, k), k, GIRL, (w, h));
                         assert!(inside(Rect { x, y, w, h }), "{k} {dx} {dy} {w} → {x},{y}");
                         assert!(t.at >= 30.0, "{t:?}");
                     }
@@ -295,8 +300,8 @@ mod tests {
 
     #[test]
     fn bubble_moves_to_the_roomy_side_at_the_top() {
-        assert_eq!(bubble_at(AREA, dati(1600.0, 0.0, 1.0), 1.0, (340.0, 200.0)).2.side, "left");
-        assert_eq!(bubble_at(AREA, dati(0.0, 0.0, 1.0), 1.0, (340.0, 200.0)).2.side, "right");
+        assert_eq!(bubble_at(AREA, dati(1600.0, 0.0, 1.0), 1.0, GIRL, (340.0, 200.0)).2.side, "left");
+        assert_eq!(bubble_at(AREA, dati(0.0, 0.0, 1.0), 1.0, GIRL, (340.0, 200.0)).2.side, "right");
     }
 
     #[test]
