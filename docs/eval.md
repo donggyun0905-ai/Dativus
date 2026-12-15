@@ -37,6 +37,20 @@ python -m evalset.run full --only memory,clarify
 python -m evalset.run compare results/A.json results/B.json   # 나빠진·좋아진 문항
 ```
 
+## 2단계 라우팅 (빠른 길, `ai_core/route_fast.py`)
+지금은 거의 모든 질문에 Groq LLM을 한 번 불러 부서를 정한다. 빠른 길은 확실한 것만 LLM 없이 정한다.
+- 규칙: 코드·에러 출력 → 코딩, 순수 계산식 → 코딩, 짧은 인사 → 일반, "어제 뭐 했지?" 같은 내 활동 질문 → 일반
+- 점수 차이: bge-m3 점수 1등이 2등보다 `ROUTE_FAST_MARGIN` 이상 높으면 1등
+- 켜기: `ROUTE_FAST=off`(기본, 지금과 같음) / `rules` / `on`. 순서는 정의 질문 → 되묻기 검사 → 빠른 길 → LLM
+
+기준 고르는 법 (LLM 없이 임베딩만, PC에서 가능)
+```bash
+python -m evalset.run margins          # 기준별 '바로 정한 비율'과 '그중 정확도'
+ROUTE_FAST=on python -m evalset.run routing --repeats 3   # 켠 상태 라우팅
+python -m evalset.run compare <끈 결과> <켠 결과>
+```
+정확도가 LLM 라우팅 기준선 이상인 **가장 작은 기준**을 고른다. 0.12는 추측값이다.
+
 ## 지표
 | 지표 | 뜻 |
 |---|---|

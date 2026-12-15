@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
+from ai_core import route_fast
 from database.chroma_manager import collection
 from database.postgres import get_user_persona
 from database.graph_store import (
@@ -532,14 +533,30 @@ def supervisor_node(state):
                 "fallback_mode": False,
             }
 
-    # --- 1단계: 시맨틱 점수를 힌트로 LLM에게 전달 → LLM이 항상 최종 결정 ---
-    scores = _semantic_score(query)
-    # P2: 사용자 만족도가 높았던 부서에 작은 가산점 (-0.05 ~ +0.05). 의도가 분명하면 LLM 판단이 이긴다
-    try:
-        from ai_core.feedback import STATS as _fb
-        scores = {k: v + _fb.bonus(k) for k, v in scores.items()}
-    except Exception:
-        pass
+    # --- 시맨틱 점수 (+만족도 가산점). 1단계 빠른 길이 규칙으로 끝나면 계산하지 않는다 ---
+    _scores_cache: dict = {}
+
+    def _scores() -> dict:
+        if not _scores_cache:
+            sc = _semantic_score(query)
+            # P2: 사용자 만족도가 높았던 부서에 작은 가산점 (-0.05 ~ +0.05). 의도가 분명하면 LLM 판단이 이긴다
+            try:
+                from ai_core.feedback import STATS as _fb
+                sc = {k: v + _fb.bonus(k) for k, v in sc.items()}
+            except Exception:
+                pass
+            _scores_cache.update(sc)
+        return _scores_cache
+
+    # --- 2단계 라우팅의 1단계: 규칙·점수 차이로 확실하면 LLM 없이 (ROUTE_FAST, 기본 off) ---
+    fast = route_fast.fast_route(query, _scores)
+    if fast:
+        print(f"[Supervisor] 빠른 길({fast['stage']}:{fast['reason']}) → {fast['agent']}")
+        return {"target_agent_name": fast["agent"], "fallback_mode": False,
+                "route_stage": fast["stage"]}
+
+    # --- 2단계: 시맨틱 점수를 힌트로 LLM에게 전달 → LLM이 최종 결정 ---
+    scores = _scores()
     print(f"[Semantic] 유사도(+만족도): { {k: round(v,2) for k,v in scores.items()} }")
 
     prompt = f"""당신은 Dativus 시스템의 라우팅 관리자입니다.

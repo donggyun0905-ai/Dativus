@@ -6,6 +6,9 @@
     # 전체 파이프라인 (답변 규칙까지 채점. 느리다)
     python -m evalset.run full --repeats 1 [--only memory,grounding] [--judge]
 
+    # 빠른 길 기준 고르기 (LLM 없이 임베딩만. 점수 차이 기준별 적용 비율·정확도)
+    python -m evalset.run margins
+
     # 두 결과 비교 (나빠진 문항 / 좋아진 문항)
     python -m evalset.run compare evalset/results/A.json evalset/results/B.json
 
@@ -65,7 +68,8 @@ def _route_once(case: dict) -> dict:
     out = supervisor_node({"query": case["query"], "history": case.get("history", []), "force_agent": ""})
     dt = time.perf_counter() - t0
     pred = out.get("target_agent_name", "")
-    return {"agent": pred, "latency": dt, "fallback": bool(out.get("fallback_mode"))
+    return {"agent": pred, "latency": dt, "stage": out.get("route_stage") or "llm",
+            "fallback": bool(out.get("fallback_mode"))
             or metrics.get_stats()["fallback_calls"] > before}
 
 
@@ -208,6 +212,41 @@ def run(mode: str, repeats: int, only: str | None, judge: bool) -> Path:
     return path
 
 
+def margins() -> None:
+    """ROUTE_FAST_MARGIN 고르기. 라우팅 기대(agent)가 있는 문항만, LLM 없이 bge-m3 점수만 쓴다.
+    clarify 기대 문항은 뺀다 (빠른 길은 되묻기 검사 뒤에 있다)."""
+    from ai_core.nodes import _semantic_score
+    from ai_core.route_fast import rule_route, sweep
+    rows = []
+    for c in scoring.load_cases():
+        exp = c["expect"].get("agent")
+        if exp in (None, "clarify"):
+            continue
+        hit = rule_route(c["query"])
+        rows.append({"id": c["id"], "expected": exp, "rule": hit[0] if hit else None,
+                     "scores": _semantic_score(c["query"])})
+    print(f"문항 {len(rows)}개 (규칙으로 정해지는 것 {sum(1 for r in rows if r['rule'])}개)")
+    print("기준   바로정함   그중정확도")
+    table = sweep(rows, [0.0, 0.03, 0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 9.9])
+    for t in table:
+        acc = "-" if t["accuracy"] is None else f"{t['accuracy'] * 100:.1f}%"
+        print(f"{t['threshold']:<6} {t['decided']:>3}/{t['n']:<5} {acc}")
+    print("\n틀린 문항 (기준 0.12):")
+    for r in rows:
+        if r["rule"]:
+            continue
+        ranked = sorted(r["scores"].items(), key=lambda kv: -kv[1])
+        gap = ranked[0][1] - ranked[1][1]
+        if gap >= 0.12 and ranked[0][0] != r["expected"]:
+            print(f"  {r['id']}: 기대 {r['expected']} / 1등 {ranked[0][0]} (차이 {gap:.3f})")
+    RESULTS.mkdir(exist_ok=True)
+    path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-margins.json"
+    path.write_text(json.dumps({"git": _git_sha(), "rows": rows, "sweep": table},
+                               ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n결과: {path}")
+    print("판단: 정확도가 LLM 라우팅 기준선 이상인 가장 작은 기준을 고른다 (적용 비율이 클수록 빨라진다).")
+
+
 def _fmt(s: dict, pct: bool = True) -> str:
     if s["median"] is None:
         return "판정 불가"
@@ -249,10 +288,13 @@ def main(argv: list[str] | None = None) -> None:
     cp.add_argument("a")
     cp.add_argument("b")
     sub.add_parser("check", help="평가 세트 형식만 검사")
+    sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
     args = p.parse_args(argv)
 
     if args.cmd == "compare":
         compare(args.a, args.b)
+    elif args.cmd == "margins":
+        margins()
     elif args.cmd == "check":
         cases = scoring.load_cases()
         problems = scoring.validate_cases(cases)
