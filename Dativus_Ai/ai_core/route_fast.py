@@ -31,12 +31,7 @@ _GREETING_RE = re.compile(
     r"잘\s*자|좋은\s*아침|굿모닝|hi|hello|thanks?)[\s!~.ㅎㅋ^]*$",
     re.IGNORECASE,
 )
-# 내 활동·기억을 묻는 질문 ("어제 뭐 했지?", "지난주에 내가 뭐 봤어?") → 일반 대화팀이 기억을 읽어 답한다
-_ACTIVITY_RE = re.compile(
-    r"(?:오늘|어제|그제|그저께|\d+\s*일\s*전|이번\s*주|지난\s*주|저번\s*주|요즘|최근).{0,12}"
-    r"(?:뭐\s*했|뭘\s*했|뭐\s*봤|뭘\s*봤|오래\s*본|많이\s*한|얼마나\s*했|몇\s*시간)",
-)
-
+# 내 활동 기록 질문("어제 뭐 했지?")은 ROUTE_FAST와 상관없이 records.is_records_query가 먼저 정한다
 # "X가 뭐야?" / "X란?" 단순 정의 질문 → 일반 대화팀 (ROUTE_FAST와 상관없이 늘 쓴다).
 # X는 두 낱말까지만. "원격 근무 제도를 도입할 때 위험 요소가 뭐야?"처럼 긴 것은 정의가 아니라 분석 질문이다
 DEFINITION_RE = re.compile(
@@ -69,8 +64,6 @@ def rule_route(query: str) -> tuple[str, str] | None:
         return "coding_math_agent", "arith"
     if len(q) <= 20 and _GREETING_RE.match(q):
         return "general_agent", "greeting"
-    if _ACTIVITY_RE.search(q):
-        return "general_agent", "activity"
     return None
 
 

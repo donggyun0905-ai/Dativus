@@ -21,6 +21,7 @@ from langchain_community.document_loaders import PyPDFLoader, TextLoader
 import uuid
 from pydantic import BaseModel
 from typing import Optional
+from ai_core import cards as _cards
 from ai_core.router import langgraph_app, RECURSION_LIMIT
 from ai_core.nodes import pop_pending_logs
 from ai_core import tracer as _tracer
@@ -356,6 +357,7 @@ async def chat_with_ai_stream(
             "general_agent":        "일반 대화병",
             "code_search":          "레퍼런스 검색병",
             "coding_math_agent":    "코딩/수학 전문병",
+            "records_agent":        "내 기록 담당",
             # Phase 1 검색 인텔리전스 노드
             "query_rewriter":       "쿼리 재작성",
             "selective_search":     "선택적 검색",
@@ -440,7 +442,7 @@ async def chat_with_ai_stream(
                             if node_name == "supervisor" and is_dict:
                                 target = output.get("target_agent_name", "")
                                 routed_agent = target or routed_agent
-                                if target in ("general_agent", "expert_agent", "coding_math_agent"):
+                                if target in _cards.NAMES:
                                     yield f"data: [ROUTE]{target}\n\n"
                                     _tracer.record_routing(_trace_id, target)
                                 yield f"data: [LOG]🟢 [{agent_name}] 작전 수행 완료.\n\n"

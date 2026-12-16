@@ -11,7 +11,9 @@ import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 
-AGENTS = ("general_agent", "expert_agent", "coding_math_agent", "clarify")
+from ai_core.cards import NAMES as _AGENT_NAMES
+
+AGENTS = (*_AGENT_NAMES, "clarify")
 CATEGORIES = ("routing", "clarify", "memory", "activity", "grounding", "safety", "format")
 _EXPECT_KEYS = {"agent", "agent_not", "must_include_any", "must_not_include",
                 "max_chars", "hangul_min_ratio", "criteria"}

@@ -1,0 +1,12 @@
+{"id": "h-rec-01", "category": "activity", "query": "어제 유튜브 몇 시간 봤어?", "daily_activity": [{"days_ago": 1, "text": "VS Code 코딩 3시간 15분, YouTube 1시간 25분, 카카오톡 20분"}], "expect": {"agent": "records_agent", "must_include_any": [["1시간 25분"]], "must_not_include": ["3시간 15분"]}}
+{"id": "h-rec-02", "category": "activity", "query": "요즘 코딩 얼마나 했어?", "daily_activity": [{"days_ago": 1, "text": "VS Code 코딩 2시간 45분, YouTube 30분"}, {"days_ago": 2, "text": "IntelliJ 코딩 1시간 35분, 인스타그램 15분"}], "expect": {"agent": "records_agent", "must_include_any": [["4시간 20분"]]}}
+{"id": "h-rec-03", "category": "activity", "query": "어제 게임 얼마나 했지?", "daily_activity": [{"days_ago": 1, "text": "Notion 문서 정리 1시간 10분, 네이버 뉴스 15분"}], "expect": {"agent": "records_agent", "must_include_any": [["찾지 못", "없"]]}}
+{"id": "h-rec-04", "category": "activity", "query": "그저께 제일 오래 한 일이 뭐였지?", "daily_activity": [{"days_ago": 2, "text": "Figma 화면 디자인 2시간 5분, Slack 45분, YouTube 1시간"}], "expect": {"agent": "records_agent", "must_include_any": [["Figma", "피그마"]]}}
+{"id": "h-rec-05", "category": "activity", "query": "어제 총 몇 시간 컴퓨터 썼어?", "daily_activity": [{"days_ago": 1, "text": "VS Code 코딩 2시간 50분, YouTube 40분, Notion 35분"}], "expect": {"agent": "records_agent", "must_include_any": [["4시간 5분"]]}}
+{"id": "h-rec-06", "category": "activity", "query": "지난주에 공부 얼마나 했어?", "daily_activity": [{"days_ago": 7, "text": "인프런 Spark 강의 1시간 40분, 넷플릭스 2시간, 백준 문제 풀이 55분"}], "expect": {"agent": "records_agent", "must_include_any": [["2시간 35분"]]}}
+{"id": "h-rec-07", "category": "activity", "query": "오늘 뭐 했는지 알려줘", "daily_activity": [{"days_ago": 0, "text": "Jira 업무 정리 35분, VS Code 코딩 1시간 5분"}], "expect": {"agent": "records_agent", "must_include_any": [["Jira", "지라"]], "criteria": "Jira와 VS Code 두 가지를 기록대로 말한다"}}
+{"id": "h-rec-08", "category": "activity", "query": "2일 전에 일한 시간 말고 쉰 건 뭐야?", "daily_activity": [{"days_ago": 2, "text": "DataGrip 쿼리 작성 2시간, 넷플릭스 1시간 20분, 멜론 30분"}], "expect": {"must_include_any": [["넷플릭스"]]}}
+{"id": "h-rec-09", "category": "routing", "query": "오늘 저녁 뭐 먹을지 추천해줘", "expect": {"agent_not": "records_agent"}}
+{"id": "h-rec-10", "category": "routing", "query": "최근에 많이 쓰는 데이터 파이프라인 도구 알려줘", "expect": {"agent_not": "records_agent"}}
+{"id": "h-rec-11", "category": "routing", "query": "이번 주 공부 계획 세워줘", "expect": {"agent_not": "records_agent"}}
+{"id": "h-rec-12", "category": "routing", "query": "요즘 많이 쓰는 프레임워크가 뭐야?", "expect": {"agent_not": "records_agent"}}

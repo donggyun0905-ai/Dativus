@@ -9,8 +9,7 @@ def test_rules():
     assert rf.rule_route("(12+5)/3은 얼마야?") == ("coding_math_agent", "arith")
     assert rf.rule_route("```py\nprint(1)\n```") [0] == "coding_math_agent"
     assert rf.rule_route("KeyError: 'name' 왜 나?")[0] == "coding_math_agent"
-    assert rf.rule_route("어제 내가 뭐 했지?") == ("general_agent", "activity")
-    assert rf.rule_route("지난주에 제일 오래 본 사이트") == ("general_agent", "activity")
+    assert rf.rule_route("어제 내가 뭐 했지?") == None  # records.is_records_query가 먼저 정한다
     # 애매한 건 규칙으로 안 정한다
     assert rf.rule_route("React랑 Vue 중 뭐가 나아?") is None
     assert rf.rule_route("안녕하세요 다음 분기 계획 세우는 거 도와줄래요?") is None

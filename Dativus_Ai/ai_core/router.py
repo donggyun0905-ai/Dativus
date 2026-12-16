@@ -1,5 +1,6 @@
 from langgraph.graph import StateGraph, END
 from ai_core.state import AgentState
+from ai_core.cards import entry_points
 from ai_core.nodes import *
 
 workflow = StateGraph(AgentState)
@@ -13,6 +14,9 @@ workflow.add_node("clarify", clarify_node)
 # 일반 대화 경로
 workflow.add_node("conversation_memory", conversation_memory_node)
 workflow.add_node("general_agent", general_agent_node)
+
+# 내 기록 경로 (로컬 모델만, 뒷단 없이 끝)
+workflow.add_node("records_agent", records_agent_node)
 
 # 코딩 경로
 workflow.add_node("code_search", code_search_node)
@@ -46,18 +50,14 @@ def route_from_supervisor(state):
 workflow.add_conditional_edges(
     "supervisor",
     route_from_supervisor,
-    {
-        "general_agent":     "conversation_memory",
-        "expert_agent":      "query_rewriter",        # Phase 1: 검색 전 쿼리 재작성
-        "coding_math_agent": "code_search",
-        "clarify":           "clarify",
-    }
+    {**entry_points(), "clarify": "clarify"},   # 부서별 시작 노드는 cards.py
 )
 
 # ==========================================
 # Clarify 종착
 # ==========================================
 workflow.add_edge("clarify", END)
+workflow.add_edge("records_agent", END)
 
 # ==========================================
 # 일반 대화 경로

@@ -207,6 +207,7 @@ function AgentDropdown({ selectedAgentId, setSelectedAgentId, agentList }) {
     { value: 'general_agent', label: '일반 대화' },
     { value: 'expert_agent', label: '전문 분석' },
     { value: 'coding_math_agent', label: '코딩 / 수학' },
+    { value: 'records_agent', label: '내 기록' },
     { value: 'local_test', label: '로컬 테스트', isLocal: true },
     { value: 'pure_llm',   label: '순수 LLM',   isLocal: true },
   ];
@@ -626,6 +627,7 @@ export default function ChatArea({
             general_agent:    { backgroundColor: 'rgba(34,197,94,0.08)',  boxShadow: 'inset 0 0 0 1.5px rgba(34,197,94,0.55)' },
             expert_agent:     { backgroundColor: 'rgba(99,102,241,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(99,102,241,0.55)' },
             coding_math_agent:{ backgroundColor: 'rgba(249,115,22,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(249,115,22,0.55)' },
+            records_agent:    { backgroundColor: 'rgba(20,184,166,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(20,184,166,0.55)' },
           };
           return routeColors[currentRoute] || { backgroundColor: 'rgba(0,0,0,0.07)', boxShadow: 'inset 0 0 0 1.5px rgba(0,0,0,0.35), inset 0 0 40px rgba(0,0,0,0.21)' };
         })(),

@@ -145,16 +145,7 @@ def recall(workspace_id: str, query: str | None = None, model=None,
                                                  min_score=min_score, min_margin=min_margin)
     else:
         semantic = load_semantic_facts(workspace_id, limit=semantic_limit)
-    # "어제 뭐 했지?"처럼 날짜를 물으면 그날 활동 요약(Brain_Data 밤 정리)을 같이 넣는다
-    days = days_in_query(query or "")
-    if days:
-        try:
-            daily = load_daily_activity(workspace_id, days)
-        except Exception as e:  # Neo4j가 잠깐 안 돼도 대화는 계속
-            print(f"🧠 [DailyActivity] 읽기 실패: {e}")
-            daily = ""
-        if daily:
-            semantic = f"{semantic}\n{daily}".strip()
+    # 하루 활동 요약은 여기서 넣지 않는다. 이 문맥은 외부 LLM으로 가기 때문이다 → ai_core/records.py (로컬 모델)
     return episodic, semantic
 
 

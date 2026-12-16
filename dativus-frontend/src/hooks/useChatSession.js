@@ -335,7 +335,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           } else if (dataText.startsWith('[ROUTE]')) {
             const routeKey = dataText.substring(7);
             if (showUI) setCurrentRoute(routeKey);
-            const routeLabels = { general_agent: '일반', expert_agent: '전문가', coding_math_agent: '코딩/수학' };
+            const routeLabels = { general_agent: '일반', expert_agent: '전문가', coding_math_agent: '코딩/수학', records_agent: '내 기록' };
             const routeLabel = routeLabels[routeKey] || '일반';
             apiClient.post('/api/v1/agents/usage', {
               userId: currentUserId,

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
-from ai_core import route_fast
+from ai_core import cards, records, review, route_fast
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -505,7 +505,7 @@ def supervisor_node(state):
     print("\n[Supervisor] 시맨틱 라우팅으로 부서 분석 중...")
 
     # --- 0단계: 사용자가 수동으로 부서를 선택한 경우 → supervisor 스킵 ---
-    _VALID_AGENTS = {"general_agent", "expert_agent", "coding_math_agent"}
+    _VALID_AGENTS = set(cards.NAMES)
     force = state.get("force_agent", "")
     if force == "local_test":
         print(f"[Supervisor] 로컬 테스트 모드 → general_agent (Groq 없이 로컬 {_local_model} 전담)")
@@ -513,6 +513,11 @@ def supervisor_node(state):
     if force in _VALID_AGENTS:
         print(f"[Supervisor] 수동 선택 감지 → {force} 직행")
         return {"target_agent_name": force, "fallback_mode": False}
+
+    # --- 1단계: 내 활동 기록 질문 → 내 기록 담당 직행. 되묻기·외부 LLM보다 먼저 본다 ---
+    if records.is_records_query(query):
+        print("[Supervisor] 활동 기록 질문 → records_agent 직행")
+        return {"target_agent_name": "records_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: 단순 정의 질문 패턴 → general_agent 직행 (시맨틱·LLM 생략) ---
     if _DEFINITION_RE.match(query.strip()):
@@ -565,14 +570,10 @@ def supervisor_node(state):
 사용자 질문을 보고 가장 적합한 부서를 단 1개만 출력하세요.
 
 [부서]
-- general_agent: 단순 인사·안부, 짧은 일상 대화, "X가 뭐야?" 같은 단순 개념 정의
-- expert_agent: 목표설정, 계획수립, 기술 비교·선택, 전략분석, 추천, 사내문서 관련
-- coding_math_agent: 코드 작성, 에러 수정, 알고리즘, 수학 계산
+{cards.departments_block()}
 
 [시맨틱 유사도 참고값] (높을수록 해당 부서 예시문장과 유사 — 최종 판단은 의도 우선)
-- general_agent: {scores['general_agent']:.2f}
-- expert_agent: {scores['expert_agent']:.2f}
-- coding_math_agent: {scores['coding_math_agent']:.2f}
+{cards.scores_block(scores)}
 
 [판단 예시]
 "이 프로젝트 목표를 정해줘" → expert_agent
@@ -583,6 +584,7 @@ def supervisor_node(state):
 "피보나치 수열 짜줘" → coding_math_agent
 "안녕하세요" → general_agent
 "방금 내가 뭐 물어봤지?" → general_agent
+"지난주에 코딩 얼마나 했어?" → records_agent
 "React가 뭐야?" → general_agent  (시맨틱이 expert 높아도 의도는 단순 정의 → general)
 "딥러닝이란?" → general_agent
 "Docker가 뭔가요?" → general_agent
@@ -591,17 +593,13 @@ def supervisor_node(state):
 출력(부서 이름만):"""
 
     try:
-        decision = external_llm.invoke(prompt).content.strip().lower()
-        if decision not in ["general_agent", "expert_agent", "coding_math_agent"]:
-            decision = "general_agent"
+        decision = cards.parse_choice(external_llm.invoke(prompt).content)
         print(f"[Supervisor] LLM 결정: {decision}")
         return {"target_agent_name": decision, "fallback_mode": False}
     except Exception as e:
         print(f"[Supervisor] 외부 LLM 실패: {e} → 로컬 폴백")
         try:
-            decision = local_llm.invoke(prompt).content.strip().lower()
-            if decision not in ["general_agent", "expert_agent", "coding_math_agent"]:
-                decision = "general_agent"
+            decision = cards.parse_choice(local_llm.invoke(prompt).content)
             return {"target_agent_name": decision, "fallback_mode": True}
         except Exception:
             return {"target_agent_name": "general_agent", "fallback_mode": True}
@@ -1199,6 +1197,54 @@ def general_agent_node(state: AgentState):
     return {"draft_answer": response}
 
 
+def records_agent_node(state: AgentState):
+    """내 기록 담당 — 앱·사이트·작업 시간 기록을 찾아 답한다.
+    개인 기록이라 로컬 모델만 쓰고, 말투 변환·검수(외부 LLM)를 거치지 않고 여기서 끝낸다."""
+    query = state["query"]
+    done = {"critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+    try:
+        facts, days, items = records.gather(state.get("workspace_id", ""), state.get("user_id", ""), query)
+    except Exception as e:
+        print(f"🗂️ [내 기록] 읽기 실패: {e}")
+        return {**done, "final_answer": "지금은 활동 기록을 읽지 못했어요. 잠시 뒤 다시 물어봐 주세요."}
+    when = records.day_label(days, query)
+    print(f"🗂️ [내 기록] {when} | 기록 {'있음' if facts else '없음'}")
+    if not facts:
+        return {**done, "final_answer": f"{when} 활동 기록이 없어요. Dati를 켜 두면 그날 쓴 앱과 사이트가 기록돼요."}
+
+    # 시간을 물으면 모델은 항목만 고르고, 더하기는 코드가 한다
+    if items and records.is_time_question(query):
+        try:
+            chosen = records.picked(clarify_llm.invoke(records.pick_prompt(query, items)).content, items)
+        except Exception as e:
+            print(f"🗂️ [내 기록] 항목 고르기 실패: {e}")
+            chosen = None
+        if chosen is not None:
+            answer = records.time_answer(when, chosen, items)
+            return {**done, "draft_answer": answer, "final_answer": answer}
+
+    system = "\n".join(filter(None, [
+        "당신은 사용자의 활동 기록을 읽어 주는 비서입니다. 한국어로 1~4문장, 짧고 친근하게 답하세요.",
+        "아래 [기록]에 적힌 것만 말하세요. 기록에 없는 활동, 시간, 이유는 절대 만들지 마세요.",
+        "시간은 적힌 그대로 옮기고 직접 더하지 마세요. 여러 날을 물으면 [기간 합계]를 쓰세요.",
+        "휴식·영상·SNS·메신저는 공부나 일이 아닙니다.",
+        f"날짜는 '{when}' 하나로만 말하세요. 제목과 대괄호는 답에 쓰지 마세요.",
+        build_persona_style_block(state),
+        f"[기록]\n{facts}",
+    ]))
+    try:
+        answer = local_llm.invoke([SystemMessage(content=system), HumanMessage(content=query)]).content.strip()
+    except Exception as e:
+        print(f"🗂️ [내 기록] 로컬 모델 실패 → 기록 그대로: {e}")
+        answer = ""
+    wrong = records.made_up_times(answer, facts)
+    if wrong:
+        print(f"🗂️ [내 기록] 기록에 없는 시간 {sorted(wrong)}분 → 기록 그대로 답함")
+    if not answer or wrong:
+        answer = f"{when} 기록이에요.\n{facts}"
+    return {**done, "draft_answer": answer, "final_answer": answer}
+
+
 def coding_math_agent_node(state: AgentState):
     query = state["query"]
     history_str = format_history(state.get("history", []))
@@ -1478,15 +1524,20 @@ def critic_node(state: AgentState):
         print("✅ [Critic] 일반 대화 — 검수 생략")
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
-    # 코딩 응답에 코드 블록 없으면 즉시 FAIL (결정론적)
-    if state.get("target_agent_name") == "coding_math_agent" and "```" not in draft_answer:
-        print(f"❌ [Critic] 코드 블록 없음 → 즉시 반려")
-        fb = {
-            "pass": False,
-            "reasons": ["코드 블록(```) 누락"],
-            "fix_targets": ["반드시 실제 코드를 ```언어명 ... ``` 형식으로 포함하세요"],
-        }
+    # 코드로 바로 알 수 있는 문제는 LLM 없이 반려
+    my_card = cards.card(state.get("target_agent_name", ""))
+    how = my_card.review if my_card else "sourced"
+    found = review.problems(how, state.get("query", ""), draft_answer)
+    if found:
+        print(f"❌ [Critic] 규칙 검사 → 즉시 반려: {', '.join(r for r, _ in found)}")
+        fb = {"pass": False, "reasons": [r for r, _ in found], "fix_targets": [t for _, t in found]}
         return {"critic_feedback": json.dumps(fb, ensure_ascii=False), "revision_count": count + 1}
+
+    # LLM 검수는 찾은 자료를 써서 답했을 때만
+    used_sources = bool(state.get("search_context") or state.get("web_context") or state.get("tool_calls_history"))
+    if not review.needs_llm(how, used_sources=used_sources):
+        print("✅ [Critic] 규칙 검사 통과 — LLM 검수 생략")
+        return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
     print(f"🧐 [Critic] JSON 모드 품질 검사 중... (수정 {count}회)")
     critic_draft = (draft_answer[:700] + "\n...(중략)...\n" + draft_answer[-300:]) if len(draft_answer) > 1000 else draft_answer
@@ -1618,24 +1669,27 @@ def custom_agent_gate_node(state: AgentState):
         # ── 다중 매칭: 각 에이전트 독립 실행 → 별도 버블로 스트리밍 ──
         if len(passing_agents) > 1:
             print(f"🎭 [커스텀 에이전트 다중 매칭] {len(passing_agents)}개 활성화")
-            multi_responses = []
-            for score, agent in passing_agents:
-                a_name = agent["name"]
-                a_prompt_text = agent["description"]
-                a_type = agent.get("agent_type", "EXTERNAL_API")
+
+            def _ask(item):
+                score, agent = item
+                a_name, a_type = agent["name"], agent.get("agent_type", "EXTERNAL_API")
                 a_llm = local_llm if (fallback_mode or a_type == "LOCAL") else expert_llm
                 print(f"  → '{a_name}' ({a_type}, 유사도: {score:.2f})")
                 prompt = CUSTOM_AGENT_PROMPT.format(
                     agent_name=a_name,
-                    agent_prompt=a_prompt_text,
+                    agent_prompt=agent["description"],
                     history_str=history_str,
                     query=query,
                 )
                 try:
-                    response = _invoke_with_backoff(a_llm, prompt).content.strip()
-                    multi_responses.append({"name": a_name, "response": response})
+                    return {"name": a_name, "response": _invoke_with_backoff(a_llm, prompt).content.strip()}
                 except Exception as e:
                     print(f"  ⚠️ '{a_name}' 실패 (무시): {e}")
+                    return None
+
+            # 서로 상관없는 답이라 동시에 묻는다. 순서는 유사도순 그대로, 한 번에 3개까지 (Groq 1분 한도)
+            with ThreadPoolExecutor(max_workers=3) as exe:
+                multi_responses = [r for r in exe.map(_ask, passing_agents) if r]
             return {"multi_agent_responses": multi_responses}
 
         # ── 단일 매칭: 기존 동작 ──
