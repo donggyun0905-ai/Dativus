@@ -108,6 +108,34 @@ async def verify_token(credentials: HTTPAuthorizationCredentials = Depends(secur
         )
 
 
+_member_cache: dict = {}   # (user_id, workspace_id) → 확인한 시각. 팀원인 경우만 5분 기억한다
+
+
+async def require_member(workspace_id: Optional[str], token_payload: dict, bearer_token: str):
+    """요청이 고른 팀의 팀원인지 확인한다. 토큰에 적힌 팀이 아니면 Spring에 물어본다.
+    물어볼 수 없으면 열어 주지 않는다."""
+    if not workspace_id or workspace_id == token_payload.get("workspace_id"):
+        return
+    key = (token_payload.get("user_id"), workspace_id)
+    if time.time() - _member_cache.get(key, 0) < 300:
+        return
+    import httpx
+    from urllib.parse import quote
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(
+                f"{SPRING_BASE_URL}/api/v1/workspaces/{quote(workspace_id, safe='')}/access",
+                headers={"Authorization": f"Bearer {bearer_token}"},
+            )
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="팀 권한을 확인하지 못했습니다. 잠시 뒤 다시 해 주세요.")
+    if r.status_code != 200:
+        raise HTTPException(status_code=403, detail="볼 수 있는 권한이 없습니다.")
+    if len(_member_cache) > 10000:
+        _member_cache.clear()
+    _member_cache[key] = time.time()
+
+
 from fastapi.responses import JSONResponse
 
 @app.exception_handler(HTTPException)
@@ -295,6 +323,7 @@ async def chat_with_ai_stream(
     user_id = token_payload.get("user_id")
     workspace_id = body.workspace_id or token_payload.get("workspace_id")
     bearer_token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    await require_member(workspace_id, token_payload, bearer_token)
 
     async def event_generator():
         # ── 순수 LLM 모드: LangGraph 파이프라인 완전 스킵 ──
@@ -331,7 +360,7 @@ async def chat_with_ai_stream(
 
         start_time = time.time()
         _trace_id = uuid.uuid4().hex[:8]
-        _tracer.start_trace(_trace_id, workspace_id or "", body.query)
+        _tracer.start_trace(_trace_id, workspace_id or "", body.query, user_id or "")
         inputs = {
             "query": body.query,
             "workspace_id": workspace_id,
@@ -591,7 +620,8 @@ async def upload_document(
     bearer_token = request.headers.get("Authorization", "").replace("Bearer ", "")
     UPLOAD_DIR = "temp_uploads"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    # 보낸 파일 이름을 경로에 그대로 쓰지 않는다 (../ 로 다른 파일을 덮어쓰는 것 방지)
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{os.path.splitext(file.filename or '')[1].replace('/', '')[:10]}")
 
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -672,7 +702,9 @@ def process_and_store_document(file_path: str, filename: str, workspace_id: str,
 
 
 @app.delete("/api/v1/documents")
-async def delete_document_vectors(workspace_id: str, file_name: str):
+async def delete_document_vectors(request: Request, workspace_id: str, file_name: str,
+                                  token_payload: dict = Depends(verify_token)):
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
     try:
         collection.delete(
             where={
@@ -702,7 +734,8 @@ class OptimizeRequest(BaseModel):
 
 
 @app.post("/api/v1/prompts/optimize")
-async def optimize_system_prompt(request: OptimizeRequest):
+async def optimize_system_prompt(request: OptimizeRequest, http_request: Request):
+    _verify_brain_token(http_request)   # 모든 사람의 답변 규칙을 바꾸므로 사용자 로그인으로는 부르지 못한다
     print("🧠 [Auto-Optimizer] 오답 노트 분석 및 프롬프트 자가 진화 시작...")
 
     optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
@@ -830,8 +863,8 @@ async def clear_graph(token_payload: dict = Depends(verify_token)):
 # ==========================================
 @app.get("/api/v1/traces")
 async def get_traces(n: int = 50, token_payload: dict = Depends(verify_token)):
-    """최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
-    records = await asyncio.to_thread(_tracer.load_recent_traces, n)
+    """내 최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
+    records = await asyncio.to_thread(_tracer.load_recent_traces, n, str(token_payload["user_id"]))
     return {"count": len(records), "traces": records}
 
 # --------------------------------------------------------------------------

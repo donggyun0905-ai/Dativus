@@ -1,6 +1,7 @@
 package com.dativus.server.controller;
 
 import com.dativus.server.entity.ChatSession;
+import com.dativus.server.security.AccessGuard;
 import com.dativus.server.service.ChatService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -15,12 +16,14 @@ import java.util.Map;
 public class ChatController {
 
     private final ChatService chatService;
+    private final AccessGuard access;
 
     // 1. 방 생성 또는 가져오기
     @PostMapping("/session")
     public ResponseEntity<?> getOrCreateSession(@RequestBody Map<String, String> request) {
         String workspaceId = request.get("workspaceId");
         String title = request.getOrDefault("title", "새 채팅방");
+        access.requireMember(workspaceId);
         ChatSession session = chatService.getOrCreateSession(workspaceId, title);
 
         return ResponseEntity.ok(Map.of("sessionId", session.getId().toString()));
@@ -29,9 +32,11 @@ public class ChatController {
     // 2. 메시지 저장하기
     @PostMapping("/messages")
     public ResponseEntity<?> saveMessage(@RequestBody Map<String, Object> request) {
+        String userId = access.requireSelf((String) request.get("userId"));
+        access.requireSession((String) request.get("sessionId"));
         chatService.saveMessage(
                 (String) request.get("sessionId"),
-                (String) request.get("userId"),
+                userId,
                 (String) request.get("senderType"),
                 (String) request.get("senderName"),
                 (String) request.get("content"),
@@ -49,7 +54,8 @@ public class ChatController {
     public ResponseEntity<?> listSessions(
             @PathVariable String workspaceId,
             @RequestParam(required = false) String userId) {
-        return ResponseEntity.ok(chatService.listSessions(workspaceId, userId));
+        access.requireMember(workspaceId);
+        return ResponseEntity.ok(chatService.listSessions(workspaceId, access.requireSelf(userId)));
     }
 
     // 4. 새 세션 생성 (팀 채널 or 개인 채팅)
@@ -60,7 +66,8 @@ public class ChatController {
         String title = request.getOrDefault("title", "새 채팅방");
         String sessionType = request.getOrDefault("sessionType", "TEAM_CHANNEL");
         String channelMode = request.getOrDefault("channelMode", "AI");
-        String userId = request.get("userId");
+        String userId = access.requireSelf(request.get("userId"));
+        access.requireMember(workspaceId);
         var session = chatService.createSession(workspaceId, title, sessionType, userId, channelMode);
         return ResponseEntity.ok(Map.of(
                 "sessionId", session.getId().toString(),
@@ -75,6 +82,7 @@ public class ChatController {
     public ResponseEntity<?> saveCanvas(
             @PathVariable String sessionId,
             @RequestBody Map<String, Object> body) {
+        access.requireSession(sessionId);
         chatService.saveCanvas(sessionId, body);
         return ResponseEntity.ok(Map.of("ok", true));
     }
@@ -82,6 +90,7 @@ public class ChatController {
     // 6. 팀 채널 캔버스 조회 (채널 전환 시 최신 캔버스 복원)
     @GetMapping("/session/{sessionId}/canvas")
     public ResponseEntity<?> getCanvas(@PathVariable String sessionId) {
+        access.requireSession(sessionId);
         Object data = chatService.getCanvas(sessionId);
         if (data == null) return ResponseEntity.noContent().build();
         return ResponseEntity.ok(data);
@@ -92,7 +101,8 @@ public class ChatController {
     public ResponseEntity<?> getChatHistory(
             @PathVariable String sessionId,
             @RequestParam(required = false, defaultValue = "false") boolean isPrivate) { // 💡 [핵심] 탭에 따른 분리 요청 수신!
-        List<Map<String, String>> history = chatService.getChatHistory(sessionId, isPrivate);
+        access.requireSession(sessionId);
+        List<Map<String, String>> history = chatService.getChatHistory(sessionId, isPrivate, access.me());
         return ResponseEntity.ok(history);
     }
 }

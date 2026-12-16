@@ -1,5 +1,6 @@
 package com.dativus.server.controller;
 
+import com.dativus.server.security.AccessGuard;
 import com.dativus.server.service.DocumentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,7 @@ import com.dativus.server.dto.WebhookRequest;
 public class DocumentController {
 
     private final DocumentService documentService;
+    private final AccessGuard access;
 
     @PostMapping("/upload")
     public ResponseEntity<?> uploadDocument(
@@ -21,6 +23,7 @@ public class DocumentController {
             @RequestParam("file") MultipartFile file,
             @RequestParam("workspaceId") String workspaceId
     ) {
+        access.requireMember(workspaceId);
         try {
             // 💡 잡은 출입증(token)을 우체부(Service)에게 같이 쥐여 보냅니다.
             String fastApiResponse = documentService.sendToFastAPI(file, workspaceId, token);
@@ -32,6 +35,7 @@ public class DocumentController {
 
     @PostMapping("/webhook")
     public ResponseEntity<?> handleFastApiWebhook(@RequestBody WebhookRequest request) {
+        access.requireMember(documentService.workspaceIdOf(request.getDocumentId())); // AI 서버는 올린 사람의 토큰으로 부른다
         try {
             documentService.updateDocumentStatus(request.getDocumentId(), request.getStatus());
             return ResponseEntity.ok().body("상태 업데이트 완료 접수!");
@@ -43,6 +47,7 @@ public class DocumentController {
     // 💡 [안전하게 개조됨] 지식망 보드에 띄울 문서 목록 요청 창구 (GET)
     @GetMapping("/workspace/{workspaceId}")
     public ResponseEntity<?> getWorkspaceDocuments (@PathVariable String workspaceId) {
+        access.requireMember(workspaceId);
         try {
             java.util.List<com.dativus.server.entity.UploadedDocument> docs = documentService.getDocumentsByWorkspace(workspaceId);
 
@@ -63,9 +68,12 @@ public class DocumentController {
 
     // 💡 [신규 추가] 쓰레기통 버튼을 눌렀을 때의 삭제 창구 (DELETE)
     @DeleteMapping("/{documentId}")
-    public ResponseEntity<?> deleteDocument(@PathVariable String documentId) {
+    public ResponseEntity<?> deleteDocument(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable String documentId) {
+        access.requireMember(documentService.workspaceIdOf(documentId));
         try {
-            documentService.deleteDocument(documentId);
+            documentService.deleteDocument(documentId, token);
             return ResponseEntity.ok(java.util.Map.of("message", "문서가 성공적으로 삭제되었습니다."));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("문서 삭제 실패");

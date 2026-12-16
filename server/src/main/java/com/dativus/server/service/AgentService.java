@@ -41,6 +41,14 @@ public class AgentService {
         return agentRepository.findByOwnerId(UUID.fromString(ownerIdStr));
     }
 
+    /** 이 자아의 주인. 없는 자아는 권한 없음과 똑같이 대답한다 */
+    @Transactional(readOnly = true)
+    public String ownerIdOf(String agentIdStr) {
+        return agentRepository.findById(UUID.fromString(agentIdStr))
+                .map(a -> a.getOwner().getId().toString())
+                .orElseThrow(com.dativus.server.security.ForbiddenException::new);
+    }
+
     // 💡 3. 자아 수정
     @Transactional
     public Agent updateAgent(String agentIdStr, String name, String description, String agentType, Double threshold) {

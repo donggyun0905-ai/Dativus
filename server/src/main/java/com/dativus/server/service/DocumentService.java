@@ -94,9 +94,17 @@ public class DocumentService {
         return uploadedDocumentRepository.findByWorkspaceId(UUID.fromString(workspaceId));
     }
 
+    /** 이 문서가 들어 있는 팀. 없는 문서는 권한 없음과 똑같이 대답한다 */
+    @Transactional(readOnly = true)
+    public UUID workspaceIdOf(String documentId) {
+        return uploadedDocumentRepository.findById(UUID.fromString(documentId))
+                .map(d -> d.getWorkspace().getId())
+                .orElseThrow(com.dativus.server.security.ForbiddenException::new);
+    }
+
     // 💡 [개조 완료] 문서 삭제 및 AI 뇌세포(벡터) 동시 삭제 작전
     @Transactional
-    public void deleteDocument(String documentId) {
+    public void deleteDocument(String documentId, String token) {
         // 1. 무작정 지우지 않고, 삭제할 문서의 정보(이름, 방 번호)를 DB에서 먼저 찾습니다.
         UploadedDocument doc = uploadedDocumentRepository.findById(UUID.fromString(documentId))
                 .orElseThrow(() -> new IllegalArgumentException("해당 문서를 찾을 수 없습니다: " + documentId));
@@ -105,9 +113,12 @@ public class DocumentService {
         String fileName = doc.getFileName();
 
         // 2. 파이썬 서버로 "이 파일의 기억을 지워라!" 라고 무전을 칩니다. (DELETE 통신)
-        String fastApiDeleteUrl = fastapiBaseUrl + "/api/v1/documents?workspace_id=" + workspaceId + "&file_name=" + fileName;
+        String fastApiDeleteUrl = fastapiBaseUrl + "/api/v1/documents?workspace_id={workspaceId}&file_name={fileName}";
+        HttpHeaders headers = new HttpHeaders();
+        if (token != null) headers.set("Authorization", token);
         try {
-            restTemplate.delete(fastApiDeleteUrl);
+            restTemplate.exchange(fastApiDeleteUrl, org.springframework.http.HttpMethod.DELETE,
+                    new HttpEntity<>(headers), String.class, workspaceId, fileName);
             System.out.println("🔥 [파이썬 뇌 삭제 통신 성공] " + fileName + "의 벡터 기억 소각 명령 하달!");
         } catch (Exception e) {
             System.out.println("🚨 파이썬 뇌 삭제 통신 실패: " + e.getMessage());
