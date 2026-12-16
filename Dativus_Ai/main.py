@@ -27,6 +27,7 @@ from ai_core.nodes import pop_pending_logs
 from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
+from ai_core.private import PLACEHOLDER as PRIVATE_PLACEHOLDER, is_private_turn, mask_history
 from database.memory import record_exchange as _record_exchange
 from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
@@ -194,6 +195,8 @@ def _remember_exchange(workspace_id, user_id, query: str, answer: str, agent: st
     """이번 턴을 단기 기억에 적고 Brain_Data로 보낸다. 응답을 막지 않도록 백그라운드 스레드에서."""
     if not workspace_id or not answer:
         return
+    if is_private_turn(query, answer, agent):
+        answer = PRIVATE_PLACEHOLDER   # 단기 기억은 외부 LLM 문맥에 들어간다
     import threading as _th
     _th.Thread(
         target=_record_exchange,
@@ -336,7 +339,7 @@ async def chat_with_ai_stream(
             "query": body.query,
             "workspace_id": workspace_id,
             "user_id": user_id,
-            "history": body.history,
+            "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",
             "custom_agent_prompt": body.target_agent_prompt or "",

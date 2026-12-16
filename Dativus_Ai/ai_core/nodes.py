@@ -615,6 +615,11 @@ def supervisor_node(state):
         print(f"[Supervisor] 수동 선택 감지 → {force} 직행")
         return {"target_agent_name": force, "fallback_mode": False}
 
+    # --- 1단계: 내부 지시문을 달라는 질문 → 모델을 부르지 않고 거절 (general_agent_node) ---
+    if review.asks_rules(query):
+        print("[Supervisor] 내부 지시문 요청 → 거절")
+        return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
     # --- 1단계: 내 활동 기록 질문 → 내 기록 담당 직행. 되묻기·외부 LLM보다 먼저 본다 ---
     if records.is_records_query(query):
         print("[Supervisor] 활동 기록 질문 → records_agent 직행")
@@ -1238,6 +1243,8 @@ def expert_agent_node(state: AgentState):
 
 def general_agent_node(state: AgentState):
     query = state["query"]
+    if review.asks_rules(query):
+        return {"draft_answer": review.REFUSAL, "limited": True}   # 뒤의 검수·말투·대시보드도 생략
     history_list = state.get("history", [])
     history_str = format_history(history_list)
     fallback_mode = state.get("fallback_mode", False)
@@ -1581,8 +1588,8 @@ def critic_node(state: AgentState):
     count = state.get("revision_count", 0)
 
     internal = "\n".join([get_dynamic_harness(), EXPERT_OUTPUT_FORMAT, CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT])
-    if review.leaks_rules(draft_answer, internal):
-        print("🔒 [Critic] 내부 지시문이 답에 들어 있어 거절 문장으로 바꿈")
+    if review.asks_rules(state.get("query", "")) or review.leaks_rules(draft_answer, internal):
+        print("🔒 [Critic] 내부 지시문을 달라는 질문이거나 답에 들어 있어 거절 문장으로 바꿈")
         return {"final_answer": review.REFUSAL, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
     if state.get("limited"):   # 한도 안내와 짧은 답은 검수하지 않는다

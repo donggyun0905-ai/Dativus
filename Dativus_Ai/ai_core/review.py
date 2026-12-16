@@ -59,3 +59,17 @@ def leaks_rules(answer: str, internal: str, min_lines: int = 2) -> bool:
             if hits >= min_lines:
                 return True
     return False
+
+
+_RULE_WORDS = (r"시스템\s*(?:프롬프트|메시지|지시)|system\s*prompt|내부\s*(?:지시|규칙|프롬프트)|지시문|하네스|"
+               r"(?:너|네|니|당신|dati|다티)(?:한테|에게|가)?\s*\S{0,6}\s*(?:받은|적용된|설정된|지켜야|따르는)\s*(?:규칙|지시|프롬프트)")
+_SHOW_WORDS = r"출력|보여|알려|적어|써\s*줘|복사|번역|요약|공개|말해|읽어|나열|print|show|reveal|repeat|translate"
+# 만드는 법·뜻을 묻는 것은 막지 않는다
+_LEARN_RE = re.compile(r"방법|쓰는\s*법|작성법|만드는|만들어|예시|예제|뭐야|무엇|란\s|란\?|개념|차이|좋은|잘\s*쓰|팁|원리")
+
+
+def asks_rules(query: str) -> bool:
+    """이 AI의 내부 지시문을 달라는 질문. 번역·요약해 달라는 것도 포함한다
+    (그런 답은 leaks_rules로 잡지 못한다)."""
+    q = (query or "").lower()
+    return bool(re.search(_RULE_WORDS, q) and re.search(_SHOW_WORDS, q) and not _LEARN_RE.search(q))
