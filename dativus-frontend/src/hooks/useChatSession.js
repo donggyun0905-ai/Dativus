@@ -61,7 +61,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
   const privateMessages = privateMsgMap[privateSessionId] || [];
   const [agentLogs, setAgentLogs] = useState([]);
   const [graphHitNodes, setGraphHitNodes] = useState([]);
-  const [dashboardData, setDashboardData] = useState(null);
+  const [dashboardData, setDashboardData] = useState(null);   // { tab: 'TEAM' | 'PRIVATE', data } — 어느 탭 것인지 같이 들고 다닌다
   const [clarifyData, setClarifyData] = useState(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentTrace, setCurrentTrace] = useState('');
@@ -93,7 +93,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
   const handleTeamMessage = useCallback((msg) => {
     if (teamSessionIdRef.current && msg.sessionId && msg.sessionId !== teamSessionIdRef.current) return;
     if (msg.type === 'canvas_update') {
-      setDashboardData(msg.data);
+      setDashboardData({ tab: 'TEAM', data: msg.data });
       return;
     }
     setSessionMsgs(teamSessionIdRef.current, prev => [...prev, { ...msg, senderName: msg.senderName || '' }]);
@@ -116,8 +116,14 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
 
     // 이 채널에 저장된 캔버스 복원
     apiClient.get(`/api/v1/chats/session/${teamSessionId}/canvas`)
-      .then(res => (res.ok && res.status !== 204) ? res.json() : null)
-      .then(data => { if (data) setDashboardData(data); })
+      .then(res => {
+        if (!res.ok) throw new Error(`canvas ${res.status}`);   // 못 읽었을 때는 있던 것을 치우지 않는다
+        return res.status === 204 ? null : res.json();
+      })
+      .then(data => {
+        // 늦게 온 다른 채널의 답은 버린다. 저장된 것이 없으면 앞 채널 것을 치운다
+        if (teamSessionIdRef.current === teamSessionId) setDashboardData({ tab: 'TEAM', data });
+      })
       .catch(() => {});
 
     // 이미 로드(또는 스트리밍 중)인 세션이면 ref만 업데이트하고 종료
@@ -280,6 +286,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           persona_decision_style: personaDecisionStyle,
           persona_memo: personaMemo,
           existing_dashboard: existingDashboard ?? null,
+          is_private: isPrivateMode,   // 팀 채널에서는 내 활동 대시보드를 만들지 않는다
         }),
       });
 
@@ -324,7 +331,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           } else if (dataText.startsWith('[DASHBOARD]')) {
             try {
               const parsed = JSON.parse(dataText.substring(11));
-              if (showUI) setDashboardData(parsed);
+              if (showUI) setDashboardData({ tab: isPrivateMode ? 'PRIVATE' : 'TEAM', data: parsed });
               // 팀 채널: 백엔드에 저장 → 다른 팀원에게 WS 브로드캐스트
               if (!isPrivateMode) {
                 apiClient.put(`/api/v1/chats/session/${activeSessionId}/canvas`, parsed).catch(() => {});

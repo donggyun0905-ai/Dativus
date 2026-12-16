@@ -141,10 +141,6 @@ export default function ChatPage() {
     else setTeamCanvas(prev => ({ ...prev, isOpen: open }));
   };
 
-  // currentTab ref — dashboardData effect 스테일 클로저 방지
-  const currentTabRef = useRef(currentTab);
-  useEffect(() => { currentTabRef.current = currentTab; }, [currentTab]);
-
   // --- 스크롤 ---
   const chatEndRef = useRef(null);
   const logEndRef = useRef(null);
@@ -182,16 +178,17 @@ export default function ChatPage() {
     }
   };
 
-  // 대시보드 데이터 수신 시 현재 탭 캔버스에 저장 + 자동 오픈 (ref로 스테일 클로저 방지)
+  // 대시보드 데이터는 지금 보는 탭이 아니라 그 데이터가 온 탭에 저장한다 (팀 것이 개인 것을 덮어쓰던 문제, 2026-12-16)
   useEffect(() => {
     if (!dashboardData) return;
-    if (currentTabRef.current === 'PRIVATE') {
-      setPrivateCanvas({ isOpen: true, data: dashboardData });
-      try { localStorage.setItem('canvas_private', JSON.stringify(dashboardData)); } catch {}
-    } else {
-      setTeamCanvas({ isOpen: true, data: dashboardData });
-      try { localStorage.setItem('canvas_team', JSON.stringify(dashboardData)); } catch {}
-    }
+    const { tab, data } = dashboardData;
+    const value = data?.charts?.length ? data : null;
+    const [setCanvas, key] = tab === 'PRIVATE' ? [setPrivateCanvas, 'canvas_private'] : [setTeamCanvas, 'canvas_team'];
+    setCanvas({ isOpen: !!value, data: value });
+    try {
+      if (value) localStorage.setItem(key, JSON.stringify(value));
+      else localStorage.removeItem(key);
+    } catch { /* 저장 공간이 없으면 화면에만 */ }
   }, [dashboardData]);
 
   const {
