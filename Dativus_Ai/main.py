@@ -69,6 +69,7 @@ class ChatRequest(BaseModel):
     prev_agent: Optional[str] = None
     custom_agents_list: Optional[list] = []    # 자동 매칭용 전체 커스텀 에이전트 목록
     existing_dashboard: Optional[dict] = None
+    is_private: bool = False                   # 개인 공간인지. 없으면 팀 채널로 본다 (활동 기록을 공개하지 않는 쪽)
     # Phase 1 개인화: 드롭다운 3개 + 자유 입력 메모
     persona_expertise: Optional[str] = ""       # 전문 분야
     persona_tone: Optional[str] = ""            # 대화 어조
@@ -105,6 +106,34 @@ async def verify_token(credentials: HTTPAuthorizationCredentials = Depends(secur
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="유효하지 않은 토큰입니다."
         )
+
+
+_member_cache: dict = {}   # (user_id, workspace_id) → 확인한 시각. 팀원인 경우만 5분 기억한다
+
+
+async def require_member(workspace_id: Optional[str], token_payload: dict, bearer_token: str):
+    """요청이 고른 팀의 팀원인지 확인한다. 토큰에 적힌 팀이 아니면 Spring에 물어본다.
+    물어볼 수 없으면 열어 주지 않는다."""
+    if not workspace_id or workspace_id == token_payload.get("workspace_id"):
+        return
+    key = (token_payload.get("user_id"), workspace_id)
+    if time.time() - _member_cache.get(key, 0) < 300:
+        return
+    import httpx
+    from urllib.parse import quote
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(
+                f"{SPRING_BASE_URL}/api/v1/workspaces/{quote(workspace_id, safe='')}/access",
+                headers={"Authorization": f"Bearer {bearer_token}"},
+            )
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="팀 권한을 확인하지 못했습니다. 잠시 뒤 다시 해 주세요.")
+    if r.status_code != 200:
+        raise HTTPException(status_code=403, detail="볼 수 있는 권한이 없습니다.")
+    if len(_member_cache) > 10000:
+        _member_cache.clear()
+    _member_cache[key] = time.time()
 
 
 from fastapi.responses import JSONResponse
@@ -294,6 +323,7 @@ async def chat_with_ai_stream(
     user_id = token_payload.get("user_id")
     workspace_id = body.workspace_id or token_payload.get("workspace_id")
     bearer_token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    await require_member(workspace_id, token_payload, bearer_token)
 
     async def event_generator():
         # ── 순수 LLM 모드: LangGraph 파이프라인 완전 스킵 ──
@@ -317,7 +347,7 @@ async def chat_with_ai_stream(
         if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
             import json as _json
             yield "data: [LOG]📊 [작업 대시보드] Dati 작업 기록을 세는 중...\n\n"
-            dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+            dash, text = await asyncio.to_thread(_work_dashboard.make_for_chat, user_id or "", body.query, body.is_private)
             if dash:
                 yield f"data: [DASHBOARD]{_json.dumps(dash, ensure_ascii=False)}\n\n"
                 await asyncio.sleep(0.01)
@@ -330,7 +360,7 @@ async def chat_with_ai_stream(
 
         start_time = time.time()
         _trace_id = uuid.uuid4().hex[:8]
-        _tracer.start_trace(_trace_id, workspace_id or "", body.query)
+        _tracer.start_trace(_trace_id, workspace_id or "", body.query, user_id or "")
         inputs = {
             "query": body.query,
             "workspace_id": workspace_id,
@@ -341,7 +371,7 @@ async def chat_with_ai_stream(
             "custom_agent_prompt": body.target_agent_prompt or "",
             "custom_agent_type": body.target_agent_type or "",
             "custom_agents_list": body.custom_agents_list or [],
-            "existing_dashboard": body.existing_dashboard or {},
+            "existing_dashboard": {} if _work_dashboard.is_activity(body.existing_dashboard) else body.existing_dashboard or {},   # 활동 차트에 다른 차트를 섞지 않는다
             "persona_expertise": body.persona_expertise or "",
             "persona_tone": body.persona_tone or "",
             "persona_decision_style": body.persona_decision_style or "",
@@ -583,14 +613,18 @@ async def upload_document(
         background_tasks: BackgroundTasks,
         document_id: str = Form(...),
         file: UploadFile = File(...),
+        workspace_id: Optional[str] = Form(None),
         token_payload: dict = Depends(verify_token)
 ):
-    workspace_id = token_payload.get("workspace_id")
     # 업로드 요청의 Bearer 토큰을 백그라운드 태스크에 전달 → 웹훅 인증에 사용
     bearer_token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    # 화면에서 고른 팀의 문서로 기억한다. 토큰에 적힌 팀은 다시 로그인하면 첫 팀으로 바뀌므로 믿지 않는다
+    workspace_id = workspace_id or token_payload.get("workspace_id")
+    await require_member(workspace_id, token_payload, bearer_token)
     UPLOAD_DIR = "temp_uploads"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
+    # 보낸 파일 이름을 경로에 그대로 쓰지 않는다 (../ 로 다른 파일을 덮어쓰는 것 방지)
+    file_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{os.path.splitext(file.filename or '')[1].replace('/', '')[:10]}")
 
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
@@ -671,7 +705,9 @@ def process_and_store_document(file_path: str, filename: str, workspace_id: str,
 
 
 @app.delete("/api/v1/documents")
-async def delete_document_vectors(workspace_id: str, file_name: str):
+async def delete_document_vectors(request: Request, workspace_id: str, file_name: str,
+                                  token_payload: dict = Depends(verify_token)):
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
     try:
         collection.delete(
             where={
@@ -701,7 +737,8 @@ class OptimizeRequest(BaseModel):
 
 
 @app.post("/api/v1/prompts/optimize")
-async def optimize_system_prompt(request: OptimizeRequest):
+async def optimize_system_prompt(request: OptimizeRequest, http_request: Request):
+    _verify_brain_token(http_request)   # 모든 사람의 답변 규칙을 바꾸므로 사용자 로그인으로는 부르지 못한다
     print("🧠 [Auto-Optimizer] 오답 노트 분석 및 프롬프트 자가 진화 시작...")
 
     optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
@@ -735,11 +772,13 @@ from database.graph_store import load_pending as _load_pending, clear_pending as
 from ai_core.nodes import _extract_triples as _graph_extract_triples
 
 @app.post("/api/v1/graph/flush-pending")
-async def flush_pending_graph(token_payload: dict = Depends(verify_token)):
+async def flush_pending_graph(request: Request, workspace_id: Optional[str] = None,
+                              token_payload: dict = Depends(verify_token)):
     """사용자 확인 후 pending 그래프 큐를 일괄 처리."""
-    workspace_id = token_payload.get("workspace_id")
+    workspace_id = workspace_id or token_payload.get("workspace_id")
     if not workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id 없음")
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
 
     def _do_flush():
         pending = _load_pending(workspace_id)
@@ -768,11 +807,13 @@ async def flush_pending_graph(token_payload: dict = Depends(verify_token)):
 
 
 @app.get("/api/v1/graph/data")
-async def get_graph_data(token_payload: dict = Depends(verify_token)):
+async def get_graph_data(request: Request, workspace_id: Optional[str] = None,
+                         token_payload: dict = Depends(verify_token)):
     """워크스페이스 지식 그래프 데이터를 nodes/edges 형태로 반환 (시각화용)."""
-    workspace_id = token_payload.get("workspace_id")
+    workspace_id = workspace_id or token_payload.get("workspace_id")
     if not workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id 없음")
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
 
     rows = await asyncio.to_thread(_get_triples_raw, workspace_id, 60)
 
@@ -829,8 +870,8 @@ async def clear_graph(token_payload: dict = Depends(verify_token)):
 # ==========================================
 @app.get("/api/v1/traces")
 async def get_traces(n: int = 50, token_payload: dict = Depends(verify_token)):
-    """최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
-    records = await asyncio.to_thread(_tracer.load_recent_traces, n)
+    """내 최근 N개 요청 트레이스 반환 (노드 타이밍, 라우팅, 도구 호출 포함)."""
+    records = await asyncio.to_thread(_tracer.load_recent_traces, n, str(token_payload["user_id"]))
     return {"count": len(records), "traces": records}
 
 # --------------------------------------------------------------------------
@@ -1009,3 +1050,45 @@ async def memory_day(req: DayActivityRequest, request: Request):
     await asyncio.to_thread(_save_daily_activity, req.workspace_id, day, req.summary[:800])
     print(f"🌙 [DailyActivity] ws={req.workspace_id[:8]}… {day} 저장")
     return {"status": "success", "day": day}
+
+
+
+# ── Dati 목소리 (개인용, 허락된 계정만) ─────────────────────────────────────
+from ai_core import voice as _voice
+
+
+class VoiceRequest(BaseModel):
+    text: str
+    tone: Optional[str] = None
+
+
+@app.get("/api/v1/voice/status")
+async def voice_status(token_payload: dict = Depends(verify_token)):
+    """Dati가 목소리 메뉴를 보여 줄지 정한다. 허락된 계정이 아니면 enabled=false."""
+    return _voice.status(str(token_payload.get("user_id") or ""))
+
+
+@app.post("/api/v1/voice/speak")
+async def voice_speak(req: VoiceRequest, token_payload: dict = Depends(verify_token)):
+    """글을 Dati 목소리(wav)로 흘려 보낸다. 만들면서 바로 보내서 첫 소리가 빨리 나온다."""
+    if not _voice.is_allowed(str(token_payload.get("user_id") or "")):
+        raise HTTPException(status_code=403, detail="이 계정은 목소리를 쓸 수 없습니다.")
+    if not _voice.voice_url():
+        raise HTTPException(status_code=503, detail="목소리 서버가 꺼져 있습니다.")
+    text = _voice.clean_text(req.text)
+    if not text:
+        raise HTTPException(status_code=400, detail="읽을 글이 없습니다.")
+    gen = _voice.stream(text, _voice.pick_emotion(req.tone))
+    try:
+        first = await gen.__anext__()   # 목소리 서버 오류는 여기서 잡아 502로 돌려준다
+    except StopAsyncIteration:
+        raise HTTPException(status_code=502, detail="목소리 서버가 빈 소리를 보냈습니다.")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"목소리를 만들지 못했습니다: {e}")
+
+    async def body():
+        yield first
+        async for c in gen:
+            yield c
+
+    return StreamingResponse(body(), media_type="audio/wav", headers={"Cache-Control": "no-store"})

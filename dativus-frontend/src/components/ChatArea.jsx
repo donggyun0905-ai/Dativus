@@ -360,6 +360,15 @@ export default function ChatArea({
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 사이드바에서 방을 고르면 보고 있는 패널도 그 탭으로 바꾼다.
+  // 화면은 개인 공간인데 글은 팀 방으로 가는 일(또는 그 반대)을 막는다
+  const syncedTabRef = useRef(currentTab);
+  useEffect(() => {
+    if (syncedTabRef.current === currentTab) return;
+    syncedTabRef.current = currentTab;
+    setPanels(prev => prev.map(p => p.id === activePanelId && p.tab !== currentTab ? { ...p, tab: currentTab } : p));
+  }, [currentTab, activePanelId]);
+
   const containerRef = useRef(null);
 
   useEffect(() => {

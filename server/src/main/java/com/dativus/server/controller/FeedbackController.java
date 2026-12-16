@@ -21,11 +21,14 @@ public class FeedbackController {
     @Autowired
     private FeedbackLogRepository feedbackLogRepository;
 
+    @Autowired
+    private com.dativus.server.security.AccessGuard access;
+
     @PostMapping
     public ResponseEntity<?> saveFeedback(@RequestBody Map<String, Object> request) {
         FeedbackLog log = new FeedbackLog();
         log.setWorkspaceId((String) request.get("workspaceId"));
-        log.setUserId((String) request.get("userId"));
+        log.setUserId(access.requireSelf((String) request.get("userId")));
         log.setQuery((String) request.get("query"));
         log.setAnswer((String) request.get("answer"));
         log.setPositive((Boolean) request.get("isPositive"));
@@ -37,6 +40,7 @@ public class FeedbackController {
 
     @GetMapping("/stats/{userId}")
     public ResponseEntity<?> getMyPerformanceStats(@PathVariable String userId) {
+        access.requireSelf(userId);
         long totalCount = feedbackLogRepository.countByUserId(userId);
         long positiveCount = feedbackLogRepository.countByUserIdAndIsPositiveTrue(userId);
         List<FeedbackLog> failureLogs = feedbackLogRepository.findByUserIdAndIsPositiveFalseOrderByCreatedAtDesc(userId);
@@ -54,6 +58,7 @@ public class FeedbackController {
 
     @GetMapping("/stats/daily/{userId}")
     public ResponseEntity<?> getDailyStats(@PathVariable String userId) {
+        access.requireSelf(userId);
         LocalDateTime since = LocalDate.now().minusDays(6).atStartOfDay();
         List<Object[]> rows = feedbackLogRepository.findDailyScoreByUserId(userId, since);
 

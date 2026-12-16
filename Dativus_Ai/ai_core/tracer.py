@@ -15,7 +15,8 @@ _lock = threading.Lock()
 
 
 class TraceContext:
-    def __init__(self, trace_id: str, workspace_id: str, query: str):
+    def __init__(self, trace_id: str, workspace_id: str, query: str, user_id: str = ""):
+        self.user_id = user_id
         self.trace_id = trace_id
         self.workspace_id = workspace_id
         self.query = query[:120]
@@ -26,8 +27,8 @@ class TraceContext:
         self.error: str = ""
 
 
-def start_trace(trace_id: str, workspace_id: str, query: str) -> TraceContext:
-    ctx = TraceContext(trace_id, workspace_id, query)
+def start_trace(trace_id: str, workspace_id: str, query: str, user_id: str = "") -> TraceContext:
+    ctx = TraceContext(trace_id, workspace_id, query, user_id)
     with _lock:
         _active[trace_id] = ctx
     return ctx
@@ -72,6 +73,7 @@ def finish_and_save(trace_id: str, *, total_ms: int, final_answer: str = "") -> 
         "trace_id": trace_id,
         "ts": ctx.start_ms,
         "workspace_id": ctx.workspace_id,
+        "user_id": ctx.user_id,
         "query": ctx.query,
         "routing": ctx.routing,
         # ReAct 루프가 누적 이력을 매 라운드 재전송하므로 순서 보존 중복 제거
@@ -95,8 +97,8 @@ def _persist(record: dict) -> None:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def load_recent_traces(n: int = 50) -> list:
-    """최근 N개 트레이스를 최신순으로 반환."""
+def load_recent_traces(n: int = 50, user_id: str | None = None) -> list:
+    """최근 N개 트레이스를 최신순으로 반환. user_id를 주면 그 사람 것만 (주인이 안 적힌 옛 기록은 빠진다)."""
     _TRACE_DIR.mkdir(parents=True, exist_ok=True)
     records = []
     for path in sorted(_TRACE_DIR.glob("*.jsonl"), reverse=True)[:3]:
@@ -108,4 +110,6 @@ def load_recent_traces(n: int = 50) -> list:
                         records.append(json.loads(line))
         except Exception:
             pass
+    if user_id is not None:
+        records = [r for r in records if user_id and r.get("user_id") == user_id]
     return sorted(records, key=lambda r: r.get("ts", 0), reverse=True)[:n]

@@ -423,10 +423,10 @@ class ChatServiceTest {
         @DisplayName("USER 메시지 → sender: 'user'")
         void userMessage_senderIsUser() {
             ChatMessage msg = newMessage("USER", "사용자", "안녕하세요", false, 0);
-            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false))
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false, USER_ID))
                     .willReturn(List.of(msg));
 
-            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false);
+            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false, USER_ID);
 
             assertThat(result).hasSize(1);
             assertThat(result.get(0).get("sender")).isEqualTo("user");
@@ -436,10 +436,10 @@ class ChatServiceTest {
         @DisplayName("LOCAL_AI 메시지 → sender: 'ai'")
         void aiMessage_senderIsAi() {
             ChatMessage msg = newMessage("LOCAL_AI", "AI 어시스턴트", "답변입니다.", false, 0);
-            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false))
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false, USER_ID))
                     .willReturn(List.of(msg));
 
-            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false);
+            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false, USER_ID);
 
             assertThat(result.get(0).get("sender")).isEqualTo("ai");
         }
@@ -448,10 +448,10 @@ class ChatServiceTest {
         @DisplayName("AGENT:분석봇 → sender: 'custom_agent', agentName: '분석봇'")
         void agentMessage_senderIsCustomAgent_withAgentName() {
             ChatMessage msg = newMessage("LOCAL_AI", "AGENT:분석봇", "분석 결과.", false, 0);
-            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false))
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false, USER_ID))
                     .willReturn(List.of(msg));
 
-            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false);
+            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false, USER_ID);
 
             assertThat(result.get(0).get("sender")).isEqualTo("custom_agent");
             assertThat(result.get(0).get("agentName")).isEqualTo("분석봇");
@@ -460,22 +460,38 @@ class ChatServiceTest {
         @Test
         @DisplayName("메시지 없음 → 빈 리스트 반환")
         void noMessages_returnsEmptyList() {
-            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false))
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false, USER_ID))
                     .willReturn(List.of());
 
-            assertThat(chatService.getChatHistory(SESSION_ID.toString(), false)).isEmpty();
+            assertThat(chatService.getChatHistory(SESSION_ID.toString(), false, USER_ID)).isEmpty();
         }
 
         @Test
         @DisplayName("isPrivate=true 조회 → private 파라미터가 그대로 리포지토리에 전달된다")
         void privateQuery_passesIsPrivateTrueToRepository() {
-            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, true))
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, true, USER_ID))
                     .willReturn(List.of());
 
-            chatService.getChatHistory(SESSION_ID.toString(), true);
+            chatService.getChatHistory(SESSION_ID.toString(), true, USER_ID);
 
             verify(chatMessageRepository)
-                    .findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, true);
+                    .findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, true, USER_ID);
         }
+    }
+
+    @Test
+    @DisplayName("개인 활동 대시보드는 팀 채널에 저장하지도, 예전 것을 돌려주지도 않는다")
+    void activityDashboardStaysPrivate() {
+        Map<String, Object> activity = Map.of("title", "어제", "charts", List.of(Map.of("id", "work_score")));
+        chatService.saveCanvas(SESSION_ID.toString(), activity);
+        verify(chatSessionRepository, never()).save(any());
+        verify(chatWebSocketHandler, never()).broadcast(any(), any());
+
+        ChatSession old = mock(ChatSession.class);
+        given(chatSessionRepository.findById(SESSION_ID)).willReturn(Optional.of(old));
+        given(old.getCanvasData()).willReturn("{\"charts\":[{\"id\":\"work_score\"}]}");
+        assertThat(chatService.getCanvas(SESSION_ID.toString())).isNull();
+        given(old.getCanvasData()).willReturn("{\"charts\":[{\"id\":\"chart_1\"}]}");
+        assertThat(chatService.getCanvas(SESSION_ID.toString())).isNotNull();
     }
 }

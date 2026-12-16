@@ -40,7 +40,8 @@ export function useWorkspace(currentUserId) {
         alert('팀 배정 완료!');
         window.location.reload();
       } else {
-        alert('유효하지 않은 코드입니다.');
+        const { error } = await res.json().catch(() => ({}));
+        alert(res.status === 429 && error ? error : '유효하지 않은 코드입니다.');
       }
     } catch {
       alert('팀 합류 실패!');

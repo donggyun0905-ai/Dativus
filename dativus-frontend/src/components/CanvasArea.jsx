@@ -28,14 +28,28 @@ function ChartWrapper({ accentColor, title, children }) {
   );
 }
 
+// 비율 글자를 도넛 고리 안쪽에 쓴다 (바깥에 쓰면 카드 위로 잘렸다). 5% 미만 조각은 생략
+const RAD = Math.PI / 180;
+function renderPieLabel({ cx, cy, midAngle, innerRadius, outerRadius, percent }) {
+  if (percent < 0.05) return null;
+  const r = innerRadius + (outerRadius - innerRadius) / 2;
+  const x = cx + r * Math.cos(-midAngle * RAD);
+  const y = cy + r * Math.sin(-midAngle * RAD);
+  return (
+    <text x={x} y={y} fill="#fff" fontSize={11} fontWeight={700} textAnchor="middle" dominantBaseline="central">
+      {`${(percent * 100).toFixed(0)}%`}
+    </text>
+  );
+}
+
 function PieChartCard({ chart }) {
   const data = chart.data.map((d, i) => ({ ...d, color: d.color || PALETTE[i % PALETTE.length] }));
   return (
     <ChartWrapper accentColor={data[0]?.color} title={chart.title}>
       <ResponsiveContainer width="100%" height={240}>
         <PieChart>
-          <Pie data={data} cx="50%" cy="42%" innerRadius={46} outerRadius={76} dataKey="value"
-            label={({ percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}>
+          <Pie data={data} cx="50%" cy="45%" innerRadius={46} outerRadius={80} dataKey="value"
+            label={renderPieLabel} labelLine={false}>
             {data.map((e, i) => <Cell key={i} fill={e.color} />)}
           </Pie>
           <Tooltip formatter={(v, name) => [v, name]} />
@@ -46,20 +60,69 @@ function PieChartCard({ chart }) {
   );
 }
 
+const TIP = { borderRadius: '8px', border: 'none', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', fontSize: '12px' };
+const WORK_COLOR = PALETTE[0];
+const BREAK_COLOR = '#d97706';
+
+// unit이 'min'인 차트는 1120 대신 18시간 40분으로 쓴다
+function minutesText(v) {
+  const m = Math.round(Number(v) || 0);
+  const h = Math.floor(m / 60);
+  if (!h) return `${m}분`;
+  return m % 60 ? `${h}시간\u00a0${m % 60}분` : `${h}시간`;
+}
+
+// 축 눈금: 긴 기간은 시간, 짧은 기간은 분
+function minuteTicks(max) {
+  const step = [15, 30, 60, 120, 180, 240, 360, 600, 1200, 2400, 6000].find(s => max / s <= 4) || Math.ceil(max / 240) * 60;
+  return Array.from({ length: Math.max(1, Math.ceil(max / step)) + 1 }, (_, i) => i * step);
+}
+
+// 이름이 길면(사이트 주소, 앱 이름) 가로 막대로 그린다. 세로 막대는 자리가 모자라 이름을 건너뛴다
 function BarChartCard({ chart }) {
+  const isMin = chart.unit === 'min';
+  const fmt = isMin ? minutesText : v => v;
+  const hasBreak = chart.data.some(d => d.break !== undefined);
+  const wide = chart.data.some(d => String(d.name).length > 5) && chart.data.length > 3;
+  if (wide) {
+    return (
+      <ChartWrapper accentColor={WORK_COLOR} title={chart.title}>
+        <ResponsiveContainer width="100%" height={chart.data.length * 30 + 30}>
+          <BarChart data={chart.data} layout="vertical" margin={{ top: 0, right: isMin ? 84 : 34, left: 0, bottom: 0 }}>
+            <XAxis type="number" hide />
+            <YAxis type="category" dataKey="name" width={118} interval={0} axisLine={false} tickLine={false}
+              tick={{ fontSize: 11, fill: '#666' }}
+              tickFormatter={n => (String(n).length > 17 ? `${String(n).slice(0, 16)}…` : n)} />
+            <Tooltip contentStyle={TIP} formatter={v => [fmt(v), isMin ? '시간' : '값']} />
+            <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={16} fill={WORK_COLOR}
+              label={{ position: 'right', fontSize: 11, fill: '#555', formatter: fmt }} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartWrapper>
+    );
+  }
+  const max = Math.max(0, ...chart.data.map(d => (Number(d.value) || 0) + (Number(d.break) || 0)));
+  const ticks = isMin ? minuteTicks(max) : undefined;
   return (
-    <ChartWrapper accentColor={PALETTE[2]} title={chart.title}>
-      <ResponsiveContainer width="100%" height={200}>
-        <BarChart data={chart.data} margin={{ top: 4, right: 8, left: -22, bottom: 4 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f4" />
-          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#888' }} axisLine={false} tickLine={false} />
-          <YAxis tick={{ fontSize: 11, fill: '#888' }} axisLine={false} tickLine={false} />
-          <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', fontSize: '12px' }} />
-          <Bar dataKey="value" radius={[5, 5, 0, 0]}>
-            {chart.data.map((_, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} />)}
-          </Bar>
+    <ChartWrapper accentColor={WORK_COLOR} title={chart.title}>
+      <ResponsiveContainer width="100%" height={hasBreak ? 224 : 200}>
+        <BarChart data={chart.data} margin={{ top: 4, right: 8, left: isMin ? -8 : -22, bottom: 4 }}>
+          <CartesianGrid vertical={false} stroke="#f0f0f0" />
+          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#777' }} axisLine={false} tickLine={false} />
+          <YAxis tick={{ fontSize: 11, fill: '#777' }} axisLine={false} tickLine={false} ticks={ticks}
+            interval={ticks ? 0 : 'preserveEnd'} domain={ticks ? [0, ticks[ticks.length - 1]] : undefined} tickFormatter={fmt} />
+          <Tooltip contentStyle={TIP} formatter={(v, name, item) => [item?.payload?.empty ? '기록 없음' : fmt(v), name]} />
+          <Bar dataKey="value" name={hasBreak || isMin ? '작업' : '값'} stackId="a" maxBarSize={32} fill={WORK_COLOR}
+            radius={hasBreak ? 0 : [4, 4, 0, 0]} stroke="#fff" strokeWidth={hasBreak ? 1 : 0} />
+          {hasBreak && <Bar dataKey="break" name="쉬는 시간" stackId="a" maxBarSize={32} fill={BREAK_COLOR} radius={[4, 4, 0, 0]} stroke="#fff" strokeWidth={1} />}
+          {hasBreak && <Legend iconSize={9} wrapperStyle={{ fontSize: '11px' }} formatter={t => <span style={{ color: '#555' }}>{t}</span>} />}
         </BarChart>
       </ResponsiveContainer>
+      {chart.data.some(d => d.empty) && (
+        <p style={{ fontSize: '11px', color: '#777', margin: '8px 0 0' }}>
+          기록 없는 날: {chart.data.filter(d => d.empty).map(d => d.name).join(', ')}
+        </p>
+      )}
     </ChartWrapper>
   );
 }
@@ -91,7 +154,7 @@ function ProgressCard({ chart }) {
 function ScorecardCard({ chart }) {
   return (
     <ChartWrapper accentColor={`linear-gradient(90deg, ${PALETTE[0]}, ${PALETTE[2]})`} title={chart.title}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '10px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px' }}>
         {chart.data.map((item, i) => {
           const color = PALETTE[i % PALETTE.length];
           return (
@@ -100,8 +163,9 @@ function ScorecardCard({ chart }) {
               background: `linear-gradient(135deg, ${color}10, ${color}06)`,
               border: `1px solid ${color}25`,
             }}>
-              <div style={{ fontSize: String(item.value).length > 8 ? '14px' : '22px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.2, wordBreak: 'break-all' }}>{item.value}</div>
-              <div style={{ fontSize: '11px', color: '#888', marginTop: '5px', fontWeight: '500' }}>{item.name}</div>
+              <div style={{ fontSize: String(item.value).length > 8 ? '15px' : '21px', fontWeight: '800', color, letterSpacing: '-0.03em', lineHeight: 1.2, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{item.value}</div>
+              <div style={{ fontSize: '11px', color: '#666', marginTop: '5px', fontWeight: '600' }}>{item.name}</div>
+              {item.note && <div style={{ fontSize: '11px', color: '#777', marginTop: '3px', lineHeight: 1.4, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{item.note}</div>}
             </div>
           );
         })}
@@ -187,11 +251,6 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
             <div style={{ fontSize: '13px', fontWeight: '700', color: '#fff', letterSpacing: '-0.01em' }}>
               {localData ? (localData.title || '데이터 대시보드') : 'Dativus 캔버스'}
             </div>
-            {localData?.description && (
-              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.45)', marginTop: '1px' }}>
-                {localData.description.slice(0, 40)}{localData.description.length > 40 ? '…' : ''}
-              </div>
-            )}
           </div>
         </div>
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -200,7 +259,7 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
               fontSize: '11px', padding: '4px 10px',
               background: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.15)', borderRadius: '6px',
-              cursor: 'pointer', fontWeight: '600', transition: 'all 0.15s',
+              cursor: 'pointer', fontWeight: '600', transition: 'all 0.15s', whiteSpace: 'nowrap',
             }}
               onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.18)'; }}
               onMouseLeave={e => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; }}
@@ -236,6 +295,9 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
         ) : (
           <div>
             {(localData.charts || []).map(chart => renderChart(chart))}
+            {localData.description && (
+              <p style={{ fontSize: '12px', color: '#666', lineHeight: 1.6, margin: '2px 4px 8px', wordBreak: 'keep-all' }}>{localData.description}</p>
+            )}
           </div>
         )}
       </div>
