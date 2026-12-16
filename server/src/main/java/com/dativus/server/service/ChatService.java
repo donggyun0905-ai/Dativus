@@ -136,7 +136,7 @@ public class ChatService {
         chatMessageRepository.save(message);
 
         // 팀 탭 실시간 동기화: 공개 메시지만 WebSocket으로 broadcast
-        if (!message.isPrivate() && session.getWorkspace() != null) {
+        if (!message.isPrivate() && !isPersonal(session) && session.getWorkspace() != null) {
             try {
                 Map<String, Object> payload = new HashMap<>();
                 boolean isAgent = senderName != null && senderName.startsWith("AGENT:");
@@ -216,7 +216,7 @@ public class ChatService {
             String json = objectMapper.writeValueAsString(canvasData);
             session.setCanvasData(json);
             chatSessionRepository.save(session);
-            if (session.getWorkspace() != null) {
+            if (!isPersonal(session) && session.getWorkspace() != null) {
                 Map<String, Object> payload = new HashMap<>();
                 payload.put("type", "canvas_update");
                 payload.put("sessionId", sessionIdStr);
@@ -227,6 +227,11 @@ public class ChatService {
                 );
             }
         } catch (Exception ignored) {}
+    }
+
+    // 개인 방의 글과 캔버스는 팀원에게 실시간으로 보내지 않는다
+    private static boolean isPersonal(ChatSession session) {
+        return "PERSONAL".equals(session.getSessionType());
     }
 
     // Dati 활동 기록으로 만든 대시보드인지 (AI 서버 work_dashboard.py의 차트 id)
@@ -251,11 +256,11 @@ public class ChatService {
     }
 
     // 4. 과거 대화 내역 불러오기 (비밀/공용 필터링)
-    public List<Map<String, String>> getChatHistory(String sessionIdStr, boolean isPrivate) {
+    public List<Map<String, String>> getChatHistory(String sessionIdStr, boolean isPrivate, UUID viewerId) {
         UUID sessionId = UUID.fromString(sessionIdStr);
 
         // 💡 [핵심] 기존 findBySessionIdOrderByCreatedAtAsc 대신 비밀 여부까지 확인하는 전용 탐지기 사용!
-        List<ChatMessage> messages = chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(sessionId, isPrivate);
+        List<ChatMessage> messages = chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(sessionId, isPrivate, viewerId);
 
         return messages.stream().map(msg -> {
             java.util.Map<String, String> m = new java.util.HashMap<>();

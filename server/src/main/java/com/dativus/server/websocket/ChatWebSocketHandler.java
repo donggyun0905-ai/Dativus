@@ -1,5 +1,6 @@
 package com.dativus.server.websocket;
 
+import com.dativus.server.security.AccessGuard;
 import com.dativus.server.util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -9,6 +10,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -17,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private final JwtUtil jwtUtil;
+    private final AccessGuard access;
 
     // workspaceId → 연결된 세션 목록
     private final Map<String, List<WebSocketSession>> rooms = new ConcurrentHashMap<>();
@@ -29,6 +32,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         String workspaceId = extractWorkspaceId(session);
+        if (!isMember(token, workspaceId)) {
+            session.close(CloseStatus.POLICY_VIOLATION);
+            return;
+        }
         rooms.computeIfAbsent(workspaceId, k -> new CopyOnWriteArrayList<>()).add(session);
         System.out.println("[WS] 연결: " + workspaceId + " (총 " + rooms.get(workspaceId).size() + "명)");
     }
@@ -50,6 +57,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 try { s.sendMessage(new TextMessage(json)); }
                 catch (IOException ignored) {}
             }
+        }
+    }
+
+    private boolean isMember(String token, String workspaceId) {
+        try {
+            return access.isMember(UUID.fromString(jwtUtil.getUserIdFromToken(token)), UUID.fromString(workspaceId));
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return false;
         }
     }
 

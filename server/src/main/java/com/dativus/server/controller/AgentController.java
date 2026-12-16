@@ -3,6 +3,7 @@ package com.dativus.server.controller;
 import com.dativus.server.entity.Agent;
 import com.dativus.server.entity.AgentUsageLog;
 import com.dativus.server.repository.AgentUsageLogRepository;
+import com.dativus.server.security.AccessGuard;
 import com.dativus.server.service.AgentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -18,16 +19,18 @@ import java.util.HashMap;
 public class AgentController {
 
     private final AgentService agentService;
+    private final AccessGuard access;
     private final AgentUsageLogRepository agentUsageLogRepository;
 
     // 🟢 1. 자아 생성 창구 (POST)
     @PostMapping
     public ResponseEntity<?> createAgent(@RequestBody Map<String, Object> request) {
+        String userId = access.requireSelf((String) request.get("userId"));
         try {
             Double threshold = request.get("threshold") != null
                     ? ((Number) request.get("threshold")).doubleValue() : 0.38;
             Agent agent = agentService.createAgent(
-                    (String) request.get("userId"),
+                    userId,
                     (String) request.get("name"),
                     (String) request.get("description"),
                     (String) request.get("agentType"),
@@ -45,6 +48,7 @@ public class AgentController {
     // 🟢 2. 내 자아 목록 조회 창구 (GET)
     @GetMapping("/user/{userId}")
     public ResponseEntity<?> getUserAgents(@PathVariable String userId) {
+        access.requireSelf(userId);
         try {
             List<Agent> agents = agentService.getAgentsByOwner(userId);
             List<Map<String, Object>> result = agents.stream().map(a -> {
@@ -65,6 +69,7 @@ public class AgentController {
     // 🟡 3. 자아 수정 창구 (PUT)
     @PutMapping("/{agentId}")
     public ResponseEntity<?> updateAgent(@PathVariable String agentId, @RequestBody Map<String, Object> request) {
+        access.requireSelf(agentService.ownerIdOf(agentId));
         try {
             Double threshold = request.get("threshold") != null
                     ? ((Number) request.get("threshold")).doubleValue() : null;
@@ -87,6 +92,7 @@ public class AgentController {
     // 🔴 4. 자아 삭제 창구 (DELETE)
     @DeleteMapping("/{agentId}")
     public ResponseEntity<?> deleteAgent(@PathVariable String agentId) {
+        access.requireSelf(agentService.ownerIdOf(agentId));
         try {
             agentService.deleteAgent(agentId);
             return ResponseEntity.ok(Map.of("message", "자아가 성공적으로 삭제되었습니다."));
@@ -99,7 +105,7 @@ public class AgentController {
     @PostMapping("/usage")
     public ResponseEntity<?> recordUsage(@RequestBody Map<String, Object> request) {
         AgentUsageLog log = new AgentUsageLog();
-        log.setUserId((String) request.get("userId"));
+        log.setUserId(access.requireSelf((String) request.get("userId")));
         log.setWorkspaceId((String) request.get("workspaceId"));
         log.setAgentName((String) request.get("agentName"));
         agentUsageLogRepository.save(log);
@@ -109,6 +115,7 @@ public class AgentController {
     // 📊 6. 사용자별 에이전트 사용 집계 조회 (GET)
     @GetMapping("/usage/user/{userId}")
     public ResponseEntity<?> getUsageStats(@PathVariable String userId) {
+        access.requireSelf(userId);
         List<Object[]> rows = agentUsageLogRepository.countByUserIdGroupByAgentName(userId);
         Map<String, Long> usage = new HashMap<>();
         for (Object[] row : rows) {
