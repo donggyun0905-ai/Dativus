@@ -85,6 +85,7 @@ services:
       BRAIN_CLICKHOUSE_USER: ${BRAIN_CLICKHOUSE_USER:-databrain}
       BRAIN_CLICKHOUSE_PASSWORD: ${BRAIN_CLICKHOUSE_PASSWORD:-databrain}
       DATI_TZ: ${DATI_TZ:-Asia/Seoul}
+      GITHUB_LOGINS: ${GITHUB_LOGINS:-}   # 사용자번호:깃허브아이디,… (비우면 GitHub 활동 꺼짐)
       # Dati 목소리 (개인용, 비우면 꺼짐). docs/voice-server.md 참고
       VOICE_URL: ${VOICE_URL:-}
       VOICE_ALLOWED_USERS: ${VOICE_ALLOWED_USERS:-}
