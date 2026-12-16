@@ -14,6 +14,7 @@ from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import route_fast
+from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
 from database.postgres import get_user_persona
@@ -496,14 +497,6 @@ def _semantic_score(query: str) -> dict:
         sims = example_vecs @ query_vec
         scores[agent] = float(np.max(sims))
     return scores
-
-
-# "X가 뭐야?" / "X이란?" 단순 정의 질문 → general_agent 직행
-_DEFINITION_RE = re.compile(
-    r'^[\w가-힣\s.#+/-]{1,25}\s*(?:이(?:란|란게|라는게)?|가|은|는)?\s*'
-    r'(?:뭐야|뭐야\?|뭔가요|뭔가요\?|뭔지|뭔지\?|무엇이야\??|무엇인가요\??)$',
-    re.IGNORECASE,
-)
 
 
 def supervisor_node(state):

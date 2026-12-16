@@ -5,8 +5,8 @@
 애매한 질문만 2단계(LLM)로 넘긴다.
 
 켜기: ROUTE_FAST = off(기본, 지금과 같음) | rules(규칙만) | on(규칙 + 점수 차이)
-     ROUTE_FAST_MARGIN = 1등과 2등 점수 차이 기준 (기본 0.12 — 추측값.
-     `python -m evalset.run margins`로 정확도·적용 비율을 재고 정한다)
+     ROUTE_FAST_MARGIN = 1등과 2등 점수 차이 기준 (기본 0.12 —
+     2026-12-16에 기본 문항과 새 문항에서 모두 100% 맞은 값. docs/eval.md의 기록)
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import os
 import re
 
 AGENTS = ("general_agent", "expert_agent", "coding_math_agent")
-DEFAULT_MARGIN = 0.12  # 추측값. 평가 세트로 다시 정한다
+DEFAULT_MARGIN = 0.12
 
 # 코드 조각·에러 출력이 붙어 있으면 코딩
 _CODE_RE = re.compile(
@@ -35,6 +35,14 @@ _GREETING_RE = re.compile(
 _ACTIVITY_RE = re.compile(
     r"(?:오늘|어제|그제|그저께|\d+\s*일\s*전|이번\s*주|지난\s*주|저번\s*주|요즘|최근).{0,12}"
     r"(?:뭐\s*했|뭘\s*했|뭐\s*봤|뭘\s*봤|오래\s*본|많이\s*한|얼마나\s*했|몇\s*시간)",
+)
+
+# "X가 뭐야?" / "X란?" 단순 정의 질문 → 일반 대화팀 (ROUTE_FAST와 상관없이 늘 쓴다).
+# X는 두 낱말까지만. "원격 근무 제도를 도입할 때 위험 요소가 뭐야?"처럼 긴 것은 정의가 아니라 분석 질문이다
+DEFINITION_RE = re.compile(
+    r"^[\w.#+/-]{1,25}(?:\s[\w.#+/-]{1,25})?\s*(?:이(?:란|란게|라는게)?|란|가|은|는)?\s*"
+    r"(?:뭐야|뭔가요|뭔지|무엇이야|무엇인가요)\??$",
+    re.IGNORECASE,
 )
 
 

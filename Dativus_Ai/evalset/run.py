@@ -213,13 +213,13 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
     return path
 
 
-def margins() -> None:
+def margins(cases_path: str | None = None) -> None:
     """ROUTE_FAST_MARGIN 고르기. 라우팅 기대(agent)가 있는 문항만, LLM 없이 bge-m3 점수만 쓴다.
     clarify 기대 문항은 뺀다 (빠른 길은 되묻기 검사 뒤에 있다)."""
     from ai_core.nodes import _semantic_score
     from ai_core.route_fast import rule_route, sweep
     rows = []
-    for c in scoring.load_cases():
+    for c in scoring.load_cases(cases_path or scoring.CASES_PATH):
         exp = c["expect"].get("agent")
         if exp in (None, "clarify"):
             continue
@@ -290,13 +290,14 @@ def main(argv: list[str] | None = None) -> None:
     cp.add_argument("a")
     cp.add_argument("b")
     sub.add_parser("check", help="평가 세트 형식만 검사")
-    sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
+    mp = sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
+    mp.add_argument("--cases", help="다른 문항 파일 (예: evalset/cases_route_holdout.jsonl)")
     args = p.parse_args(argv)
 
     if args.cmd == "compare":
         compare(args.a, args.b)
     elif args.cmd == "margins":
-        margins()
+        margins(args.cases)
     elif args.cmd == "check":
         cases = scoring.load_cases()
         problems = scoring.validate_cases(cases)

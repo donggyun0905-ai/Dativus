@@ -1,0 +1,30 @@
+{"id": "h-gen-01", "category": "routing", "query": "점심 뭐 먹었어?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-02", "category": "routing", "query": "요즘 날씨가 너무 춥다", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-03", "category": "routing", "query": "나 오늘 생일이야", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-04", "category": "routing", "query": "심심해 얘기 좀 하자", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-05", "category": "routing", "query": "아까 내가 말한 내 이름 기억해?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-06", "category": "routing", "query": "블록체인이 뭐야?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-07", "category": "routing", "query": "주말 잘 보냈어?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-08", "category": "routing", "query": "쿠버네티스란?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-09", "category": "routing", "query": "너는 누가 만들었어?", "expect": {"agent": "general_agent"}}
+{"id": "h-gen-10", "category": "routing", "query": "오늘 하루 정말 길었다", "expect": {"agent": "general_agent"}}
+{"id": "h-exp-01", "category": "routing", "query": "신규 서비스 이름 후보와 고르는 기준을 제안해줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-02", "category": "routing", "query": "온라인 강의 사업의 수익 구조를 분석해줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-03", "category": "routing", "query": "MongoDB와 PostgreSQL 중 로그 저장에는 어느 쪽이 유리해?", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-04", "category": "routing", "query": "분기 목표를 세 가지로 정리하고 우선순위를 매겨줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-05", "category": "routing", "query": "원격 근무 제도를 도입할 때 위험 요소가 뭐야?", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-06", "category": "routing", "query": "데이터 엔지니어 포트폴리오 주제를 추천해줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-07", "category": "routing", "query": "우리 앱 이탈률을 줄일 전략을 세워줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-08", "category": "routing", "query": "자체 서버와 클라우드의 비용을 비교해줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-09", "category": "routing", "query": "회의 시간을 줄이는 운영 방안을 짜줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-exp-10", "category": "routing", "query": "면접까지 4주 남았는데 준비 계획을 세워줘", "expect": {"agent": "expert_agent"}}
+{"id": "h-cod-01", "category": "routing", "query": "자바스크립트로 배열을 무작위로 섞는 함수 만들어줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-02", "category": "routing", "query": "판다스에서 날짜별로 합계를 구하는 방법", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-03", "category": "routing", "query": "KeyError가 왜 나는지 알려줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-04", "category": "routing", "query": "이차방정식 x^2-5x+6=0 풀어줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-05", "category": "routing", "query": "도커 컨테이너가 바로 꺼지는데 로그 확인하는 명령어 알려줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-06", "category": "routing", "query": "CSS로 가운데 정렬하는 코드", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-07", "category": "routing", "query": "1부터 100까지 홀수의 합은?", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-08", "category": "routing", "query": "정규식으로 전화번호만 뽑아줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-09", "category": "routing", "query": "파이썬 제너레이터로 피보나치를 구현해줘", "expect": {"agent": "coding_math_agent"}}
+{"id": "h-cod-10", "category": "routing", "query": "SQL 조인이 느린데 인덱스를 어떻게 걸어야 해?", "expect": {"agent": "coding_math_agent"}}

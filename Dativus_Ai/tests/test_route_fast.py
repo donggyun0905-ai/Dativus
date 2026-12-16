@@ -55,3 +55,17 @@ def test_sweep():
     assert t[0.0]["decided"] == 3 and abs(t[0.0]["accuracy"] - 2 / 3) < 1e-9
     assert t[0.1]["decided"] == 2 and t[0.1]["accuracy"] == 1.0
     assert t[1.0]["decided"] == 1  # 규칙만
+
+
+def test_definition_is_short_subject_only():
+    from ai_core.route_fast import DEFINITION_RE as d
+    for q in ("React가 뭐야?", "블록체인이 뭐야", "Kafka가 뭔가요?", "React Native가 뭐야?", "C++이 무엇인가요?"):
+        assert d.match(q), q
+    for q in ("원격 근무 제도를 도입할 때 위험 요소가 뭐야?", "기술 스택 선택 기준이 뭐야?", "어제 내가 본 문서가 뭐야?"):
+        assert not d.match(q), q
+
+
+def test_route_holdout_cases_are_valid():
+    from evalset import scoring
+    cases = scoring.load_cases(scoring.CASES_PATH.with_name("cases_route_holdout.jsonl"))
+    assert len(cases) == 30 and scoring.validate_cases(cases) == []
