@@ -4,6 +4,7 @@ import { apiClient } from '../api/axiosInstance';
 import dativusLogo from '../assets/Dativus_logo.png';
 import PersonaCard from '../components/mypage/PersonaCard';
 import QualityDashboard from '../components/mypage/QualityDashboard';
+import AiImportCard from '../components/mypage/AiImportCard';
 
 export default function MyPage() {
   const navigate = useNavigate();
@@ -58,6 +59,7 @@ export default function MyPage() {
             personaMemo={personaMemo} setPersonaMemo={setPersonaMemo}
             onSave={handleSavePersona}
           />
+          <AiImportCard />
           <QualityDashboard stats={stats} docList={docList} agentList={agentList} agentUsage={agentUsage} dailyStats={dailyStats} />
         </div>
       </div>
