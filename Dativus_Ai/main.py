@@ -613,11 +613,14 @@ async def upload_document(
         background_tasks: BackgroundTasks,
         document_id: str = Form(...),
         file: UploadFile = File(...),
+        workspace_id: Optional[str] = Form(None),
         token_payload: dict = Depends(verify_token)
 ):
-    workspace_id = token_payload.get("workspace_id")
     # 업로드 요청의 Bearer 토큰을 백그라운드 태스크에 전달 → 웹훅 인증에 사용
     bearer_token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    # 화면에서 고른 팀의 문서로 기억한다. 토큰에 적힌 팀은 다시 로그인하면 첫 팀으로 바뀌므로 믿지 않는다
+    workspace_id = workspace_id or token_payload.get("workspace_id")
+    await require_member(workspace_id, token_payload, bearer_token)
     UPLOAD_DIR = "temp_uploads"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     # 보낸 파일 이름을 경로에 그대로 쓰지 않는다 (../ 로 다른 파일을 덮어쓰는 것 방지)
@@ -769,11 +772,13 @@ from database.graph_store import load_pending as _load_pending, clear_pending as
 from ai_core.nodes import _extract_triples as _graph_extract_triples
 
 @app.post("/api/v1/graph/flush-pending")
-async def flush_pending_graph(token_payload: dict = Depends(verify_token)):
+async def flush_pending_graph(request: Request, workspace_id: Optional[str] = None,
+                              token_payload: dict = Depends(verify_token)):
     """사용자 확인 후 pending 그래프 큐를 일괄 처리."""
-    workspace_id = token_payload.get("workspace_id")
+    workspace_id = workspace_id or token_payload.get("workspace_id")
     if not workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id 없음")
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
 
     def _do_flush():
         pending = _load_pending(workspace_id)
@@ -802,11 +807,13 @@ async def flush_pending_graph(token_payload: dict = Depends(verify_token)):
 
 
 @app.get("/api/v1/graph/data")
-async def get_graph_data(token_payload: dict = Depends(verify_token)):
+async def get_graph_data(request: Request, workspace_id: Optional[str] = None,
+                         token_payload: dict = Depends(verify_token)):
     """워크스페이스 지식 그래프 데이터를 nodes/edges 형태로 반환 (시각화용)."""
-    workspace_id = token_payload.get("workspace_id")
+    workspace_id = workspace_id or token_payload.get("workspace_id")
     if not workspace_id:
         raise HTTPException(status_code=400, detail="workspace_id 없음")
+    await require_member(workspace_id, token_payload, request.headers.get("Authorization", "").replace("Bearer ", ""))
 
     rows = await asyncio.to_thread(_get_triples_raw, workspace_id, 60)
 

@@ -98,20 +98,20 @@ export default function Sidebar({
         if (res.ok) {
           const data = await res.json();
           setSessions(data);
-          // 최초 로드 시 팀/개인 채널 자동 선택 (마지막 방문 채널 복원)
+          // 최초 로드 시 팀/개인 채널 자동 선택 (마지막 방문 채널 복원). 방만 고르고 보던 탭은 바꾸지 않는다
           if (!hasAutoSelected.current) {
             hasAutoSelected.current = true;
             if (data.teamChannels.length > 0 && !teamSessionId) {
               const lastId = localStorage.getItem('lastTeamSessionId');
               const restored = lastId && data.teamChannels.find(ch => ch.id === lastId);
               const target = restored || data.teamChannels[0];
-              onSelectTeamSession?.(target.id, target.channelMode || 'AI');
+              onSelectTeamSession?.(target.id, target.channelMode || 'AI', false);
             }
             if (data.personalChats.length > 0 && !privateSessionId) {
               const lastId = localStorage.getItem('lastPrivateSessionId');
               const restored = lastId && data.personalChats.find(c => c.id === lastId);
               const target = restored || data.personalChats[0];
-              onSelectPrivateSession?.(target.id);
+              onSelectPrivateSession?.(target.id, false);
             }
           }
         }
@@ -598,7 +598,7 @@ export default function Sidebar({
 
         <div style={{ fontSize: '11px', fontWeight: '600', color: '#888', marginBottom: '2px' }}>초대 코드로 합류</div>
         <input
-          type="text" placeholder="6자리 코드 입력" value={inviteCode}
+          type="text" placeholder="초대 코드 입력" value={inviteCode}
           onChange={(e) => setInviteCode(e.target.value)}
           style={{ padding: '9px 10px', borderRadius: '6px', border: '1px solid #ddd', fontSize: '12px', outline: 'none' }}
         />

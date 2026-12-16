@@ -20,11 +20,13 @@ public class WorkspaceService {
     private final WorkspaceRepository workspaceRepository;
     private final UserRepository userRepository;
     private final ChatSessionRepository chatSessionRepository;
+    private final com.dativus.server.repository.WorkspaceMemberRepository memberRepository;
+    private final com.dativus.server.security.InviteLimiter inviteLimiter;
 
     // 1. 팀 생성 및 랜덤 초대코드 발급
     @Transactional
-    public Workspace createWorkspace(String name) {
-        String inviteCode = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+    public Workspace createWorkspace(String name, UUID creatorId) {
+        String inviteCode = com.dativus.server.security.InviteCodes.create();
         Workspace workspace = new Workspace(name, inviteCode);
         Workspace saved = workspaceRepository.save(workspace);
 
@@ -35,6 +37,10 @@ public class WorkspaceService {
         defaultChannel.setSessionType("TEAM_CHANNEL");
         chatSessionRepository.save(defaultChannel);
 
+        // 만든 사람은 바로 팀원이 된다 (웹은 이어서 join을 불러 이 팀의 토큰을 받는다)
+        User creator = userRepository.findById(creatorId).orElseThrow(() -> new RuntimeException("유저를 찾을 수 없습니다."));
+        memberRepository.save(new WorkspaceMember(creator, saved, "OWNER"));
+
         return saved;
     }
 
@@ -42,14 +48,15 @@ public class WorkspaceService {
     @Transactional
     public Workspace joinWorkspace(UUID userId, String inviteCode) { // 👈 반환 타입을 Workspace로!
         User user = userRepository.findById(userId).orElseThrow();
-        Workspace workspace = workspaceRepository.findByInviteCode(inviteCode)
-                .orElseThrow(() -> new RuntimeException("잘못된 초대 코드입니다."));
+        Workspace workspace = workspaceRepository.findByInviteCode(com.dativus.server.security.InviteCodes.clean(inviteCode)).orElse(null);
 
         // 이미 입장권이 있는지 확인 (중복 입장 방지)
-        boolean alreadyMember = user.getWorkspaceMembers().stream()
-                .anyMatch(m -> m.getWorkspace().getId().equals(workspace.getId()));
+        boolean alreadyMember = workspace != null && memberRepository.existsByUser_IdAndWorkspace_Id(userId, workspace.getId());
 
         if (!alreadyMember) {
+            inviteLimiter.take(userId); // 여러 번 틀렸으면 맞는 코드여도 여기서 막힌다
+            if (workspace == null) throw new RuntimeException("잘못된 초대 코드입니다.");
+            inviteLimiter.giveBack(userId);
             // 💡 새 입장권 발급 및 연결
             WorkspaceMember member = new WorkspaceMember(user, workspace, "MEMBER");
             user.getWorkspaceMembers().add(member);
