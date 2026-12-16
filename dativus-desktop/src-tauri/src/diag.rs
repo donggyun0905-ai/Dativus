@@ -18,7 +18,8 @@ pub static USER_CLOSE: AtomicBool = AtomicBool::new(false);
 /// 사용자가 닫지 않았는데 창이 없어져 다시 띄운 시각들(초). 너무 자주면 포기한다.
 static RECREATED: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 
-pub fn init(dir: &std::path::Path) {
+/// version: 설치 파일 버전 (app.package_info(). Cargo.toml 버전은 빌드 때 안 바뀐다)
+pub fn init(dir: &std::path::Path, version: &str) {
     let _ = std::fs::create_dir_all(dir);
     let _ = LOG_PATH.set(dir.join("dati.log"));
     let prev = std::panic::take_hook();
@@ -26,7 +27,7 @@ pub fn init(dir: &std::path::Path) {
         log(&format!("panic: {info}"));
         prev(info);
     }));
-    log(&format!("시작 v{}", env!("CARGO_PKG_VERSION")));
+    log(&format!("시작 v{version} (pid {})", std::process::id()));
 }
 
 pub fn now_secs() -> u64 {

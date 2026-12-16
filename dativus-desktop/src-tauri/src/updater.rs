@@ -39,6 +39,17 @@ pub struct Pending(pub Mutex<Option<Update>>);
 /// 새 버전이 있으면 {version, current, notes}, 없거나 업데이트가 꺼져 있으면 null
 #[tauri::command]
 pub async fn check_update(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<serde_json::Value>, String> {
+    // 결과를 dati.log에 남긴다 (0.2.2에서 확인이 조용히 실패해 이유를 몰랐다, 2026-12-13)
+    let r = check_update_inner(app, pending).await;
+    match &r {
+        Ok(Some(v)) => crate::diag::log(&format!("업데이트 확인: 새 버전 {}", v["version"])),
+        Ok(None) => crate::diag::log("업데이트 확인: 최신"),
+        Err(e) => crate::diag::log(&format!("업데이트 확인 실패: {e}")),
+    }
+    r
+}
+
+async fn check_update_inner(app: AppHandle, pending: State<'_, Pending>) -> Result<Option<serde_json::Value>, String> {
     if pubkey().is_none() {
         return Ok(None);
     }
@@ -62,10 +73,14 @@ pub async fn check_update(app: AppHandle, pending: State<'_, Pending>) -> Result
 #[tauri::command]
 pub async fn install_update(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
     let update = pending.0.lock().unwrap().take().ok_or("먼저 업데이트를 확인해 주세요")?;
+    crate::diag::log(&format!("업데이트 설치 시작: {}", update.version));
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            crate::diag::log(&format!("업데이트 설치 실패: {e}"));
+            e.to_string()
+        })?;
     app.restart();
 }
 

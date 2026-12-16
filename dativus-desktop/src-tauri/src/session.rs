@@ -189,20 +189,44 @@ fn from_response(api: String, ai: String, r: LoginResponse) -> Session {
 }
 
 async fn post(url: &str, body: serde_json::Value) -> Result<LoginResponse, String> {
+    post_classified(url, body).await.map_err(|e| e.message)
+}
+
+/// 실패 이유. rejected = 서버가 토큰을 거절(아래 is_rejection). 아니면 서버가 잠깐 안 되는 것(연결 실패, 5xx, 429, 중간 서버의 HTML)
+struct PostError {
+    rejected: bool,
+    message: String,
+}
+
+/// 서버가 "이 토큰은 안 된다"고 직접 답했을 때만 거절로 본다: 400·401이고 본문이 우리 서버의 {"error": ...}.
+/// 429(너무 잦음)나 터널·방화벽이 내는 403 같은 것에 로그인을 지우면 안 된다.
+fn is_rejection(status: u16, body: Option<&serde_json::Value>) -> bool {
+    matches!(status, 400 | 401) && body.is_some_and(|v| v.get("error").is_some_and(|e| e.is_string()))
+}
+
+async fn post_classified(url: &str, body: serde_json::Value) -> Result<LoginResponse, PostError> {
     let res = reqwest::Client::new()
         .post(url)
         .json(&body)
         .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
-        .map_err(|e| format!("Dativus 서버에 연결할 수 없어요: {e}"))?;
+        .map_err(|e| PostError { rejected: false, message: format!("Dativus 서버에 연결할 수 없어요: {e}") })?;
     let status = res.status();
-    let v: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+    let v: serde_json::Value = res
+        .json()
+        .await
+        .map_err(|e| PostError { rejected: false, message: format!("서버 응답을 읽지 못했어요 ({status}): {e}") })?;
     if !status.is_success() {
-        return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("로그인 실패").to_string());
+        let message = v.get("error").and_then(|e| e.as_str()).unwrap_or("로그인 실패").to_string();
+        return Err(PostError { rejected: is_rejection(status.as_u16(), Some(&v)), message });
     }
-    serde_json::from_value(v).map_err(|e| e.to_string())
+    serde_json::from_value(v).map_err(|e| PostError { rejected: false, message: e.to_string() })
 }
+
+/// 갱신은 한 번에 하나만. 두 요청이 같은 refresh token으로 동시에 갱신하면
+/// 서버가 토큰을 바꿔 끼우면서(rotation) 두 번째가 거절돼 로그인이 풀린다
+static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 링크의 일회용 코드를 토큰으로 바꾸고 저장
 pub async fn login_with_link(link: LoginLink) -> Result<Session, String> {
@@ -226,16 +250,24 @@ pub async fn access_token() -> Result<Option<(String, Session)>, String> {
     if s.expires_at > now() + 60 {
         return Ok(Some((s.access_token.clone(), s)));
     }
-    match post(&format!("{}/api/v1/auth/refresh", s.api), serde_json::json!({ "refresh_token": s.refresh_token })).await {
+    let _guard = REFRESH_LOCK.lock().await;
+    // 기다리는 동안 다른 요청이 이미 갱신했으면 그걸 쓴다
+    let Some(s) = load() else { return Ok(None) };
+    if s.expires_at > now() + 60 {
+        return Ok(Some((s.access_token.clone(), s)));
+    }
+    match post_classified(&format!("{}/api/v1/auth/refresh", s.api), serde_json::json!({ "refresh_token": s.refresh_token })).await {
         Ok(r) => {
             let n = from_response(s.api.clone(), s.ai.clone(), r);
             save(&n)?;
             Ok(Some((n.access_token.clone(), n)))
         }
-        Err(e) => {
-            clear(); // refresh도 만료: 웹에서 다시 'Dati 켜기'
-            Err(format!("로그인이 만료됐어요. 웹에서 'Dati 켜기'를 다시 눌러 주세요. ({e})"))
+        Err(e) if e.rejected => {
+            clear(); // refresh도 만료·거절: 웹에서 다시 'Dati 켜기'
+            Err(format!("로그인이 만료됐어요. 웹에서 'Dati 켜기'를 다시 눌러 주세요. ({})", e.message))
         }
+        // 서버 재시작 중(502 등)이거나 인터넷이 끊긴 것: 로그인은 지우지 않고 다음에 다시 갱신한다
+        Err(e) => Err(e.message),
     }
 }
 
@@ -281,6 +313,18 @@ mod tests {
         assert!(parse_link("dativus://login?api=http%3A%2F%2Fa&ai=http%3A%2F%2Fb").is_none(), "코드 없음");
         assert!(parse_link("dativus://login?code=x&api=file%3A%2F%2F%2Fc&ai=http%3A%2F%2Fb").is_none(), "http(s)만");
         assert!(parse_link("https://login?code=x").is_none());
+    }
+
+    #[test]
+    fn only_clear_rejections_end_login() {
+        let err = serde_json::json!({ "error": "유효하지 않은 Refresh Token입니다." });
+        assert!(is_rejection(401, Some(&err)));
+        assert!(is_rejection(400, Some(&err)));
+        for code in [403, 404, 408, 429, 500, 502, 503] {
+            assert!(!is_rejection(code, Some(&err)), "{code}");
+        }
+        assert!(!is_rejection(401, Some(&serde_json::json!({ "message": "x" }))), "우리 서버 형식이 아님");
+        assert!(!is_rejection(401, None));
     }
 
     #[test]

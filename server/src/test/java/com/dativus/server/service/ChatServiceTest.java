@@ -91,7 +91,7 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "백엔드-논의", "TEAM_CHANNEL", null, "AI");
+                    WORKSPACE_ID.toString(), "백엔드-논의", "TEAM_CHANNEL", null, null);
 
             assertThat(result.getTitle()).isEqualTo("백엔드-논의");
             assertThat(result.getSessionType()).isEqualTo("TEAM_CHANNEL");
@@ -105,7 +105,7 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "내 채팅", "PERSONAL", USER_ID.toString(), "AI");
+                    WORKSPACE_ID.toString(), "내 채팅", "PERSONAL", USER_ID.toString(), null);
 
             assertThat(result.getSessionType()).isEqualTo("PERSONAL");
             assertThat(result.getUserId()).isEqualTo(USER_ID);
@@ -118,9 +118,22 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "테스트방", null, null, "AI");
+                    WORKSPACE_ID.toString(), "테스트방", null, null, null);
 
             assertThat(result.getSessionType()).isEqualTo("TEAM_CHANNEL");
+            assertThat(result.getChannelMode()).isEqualTo("AI");
+        }
+
+        @Test
+        @DisplayName("channelMode를 주면 그대로 저장된다")
+        void channelMode_saved() {
+            given(workspaceRepository.findById(WORKSPACE_ID)).willReturn(Optional.of(workspace));
+            given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
+
+            ChatSession result = chatService.createSession(
+                    WORKSPACE_ID.toString(), "사람끼리", "TEAM_CHANNEL", null, "HUMAN");
+
+            assertThat(result.getChannelMode()).isEqualTo("HUMAN");
         }
 
         @Test
@@ -129,7 +142,7 @@ class ChatServiceTest {
             given(workspaceRepository.findById(WORKSPACE_ID)).willReturn(Optional.empty());
 
             assertThatThrownBy(() ->
-                chatService.createSession(WORKSPACE_ID.toString(), "방", "TEAM_CHANNEL", null, "AI")
+                chatService.createSession(WORKSPACE_ID.toString(), "방", "TEAM_CHANNEL", null, null)
             ).isInstanceOf(RuntimeException.class)
              .hasMessageContaining("워크스페이스를 찾을 수 없습니다");
         }

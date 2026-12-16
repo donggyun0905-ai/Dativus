@@ -36,10 +36,8 @@ body { font-family: 'Pretendard', 'Malgun Gothic', system-ui, sans-serif; }
   max-height: 84px; overflow-y: auto; white-space: pre-wrap; word-break: keep-all;
 }
 .bubble.show { pointer-events: auto; }
-.stage.chatting .bubble { top: 46px; max-height: 50px; }
-
-/* 캐릭터를 클릭하면 뜨는 입력 칸 */
-.chat { position: absolute; left: 8px; right: 8px; top: 8px; }
+/* 깃펜을 누르면 뜨는 입력 칸: 창 아래쪽(캐릭터 발치)에 띄워 위쪽 말풍선과 겹치지 않게 */
+.chat { position: absolute; left: 8px; right: 8px; bottom: 10px; z-index: 5; }
 .chat input {
   width: 100%; box-sizing: border-box; padding: 8px 12px; border: 2px solid #333; border-radius: 14px;
   font: 13px 'Malgun Gothic', sans-serif; outline: none; background: #fff;

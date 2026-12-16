@@ -3,12 +3,15 @@ package com.dativus.server.controller;
 import com.dativus.server.dto.LoginRequest;
 import com.dativus.server.dto.LoginResponse;
 import com.dativus.server.service.AuthService;
+import com.dativus.server.service.RefreshRejectedException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
@@ -35,8 +38,12 @@ public class AuthController {
             }
             LoginResponse response = authService.refresh(refreshToken);
             return ResponseEntity.ok(response);
-        } catch (RuntimeException e) {
+        } catch (RefreshRejectedException e) {
             return ResponseEntity.status(401).body(Map.of("error", e.getMessage()));
+        } catch (RuntimeException e) {
+            // DB가 잠깐 안 되는 것 등은 토큰 거절이 아니다. 401로 답하면 Dati가 로그인을 지운다 (2026-12-15)
+            log.warn("토큰 갱신 실패 (서버 쪽 문제)", e);
+            return ResponseEntity.status(503).body(Map.of("error", "서버가 잠깐 바빠요. 조금 뒤에 다시 시도해 주세요."));
         }
     }
 

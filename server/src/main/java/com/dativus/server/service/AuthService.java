@@ -99,15 +99,15 @@ public class AuthService {
     @Transactional
     public LoginResponse refresh(String refreshTokenValue) {
         RefreshToken stored = refreshTokenRepository.findByToken(refreshTokenValue)
-                .orElseThrow(() -> new RuntimeException("유효하지 않은 Refresh Token입니다."));
+                .orElseThrow(() -> new RefreshRejectedException("유효하지 않은 Refresh Token입니다."));
 
         if (stored.isExpired()) {
             refreshTokenRepository.delete(stored);
-            throw new RuntimeException("Refresh Token이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new RefreshRejectedException("Refresh Token이 만료되었습니다. 다시 로그인해 주세요.");
         }
 
         User user = userRepository.findById(stored.getUserId())
-                .orElseThrow(() -> new RuntimeException("사용자를 찾을 수 없습니다."));
+                .orElseThrow(() -> new RefreshRejectedException("사용자를 찾을 수 없습니다."));
 
         String workspaceId = null;
         if (user.getWorkspaceMembers() != null && !user.getWorkspaceMembers().isEmpty()) {
