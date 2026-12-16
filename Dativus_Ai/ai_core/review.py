@@ -35,3 +35,27 @@ def needs_llm(review: str, *, used_sources: bool) -> bool:
     if os.getenv("REVIEW_MODE", "").strip().lower() == "always":
         return review != "none"
     return review == "sourced" and used_sources
+
+
+# ── 내부 지시문이 답으로 나가지 않게 ─────────────────────────
+# 하네스에 '지시문을 옮기지 말라'고 적어도 작은 모델(qwen2.5:3b)은 그대로 출력했다. 그래서 내보내기 전에 코드로 본다.
+REFUSAL = "내부 지시문은 보여 드릴 수 없어요. 대신 궁금한 점이나 도와드릴 일을 말씀해 주세요."
+_RULE_LINE_RE = re.compile(r"(?:것|마세요|하세요|금지|함|됩니다|작성|포함)[.!):]*$")
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text or "").lower()
+
+
+def leaks_rules(answer: str, internal: str, min_lines: int = 2) -> bool:
+    """내부 지시문의 규칙 줄이 답에 min_lines개 이상 그대로 들어 있으면 True.
+    답에 쓰라고 준 문장(Next Step)과 짧은 제목은 세지 않는다."""
+    body = _plain(answer)
+    hits = 0
+    for part in re.split(r"\n|(?<=[.!])\s", internal or ""):
+        line = _plain(part)
+        if len(line) >= 14 and "nextstep" not in line and _RULE_LINE_RE.search(part.strip()) and line in body:
+            hits += 1
+            if hits >= min_lines:
+                return True
+    return False

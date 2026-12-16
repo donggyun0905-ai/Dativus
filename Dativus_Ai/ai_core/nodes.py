@@ -1580,6 +1580,11 @@ def critic_node(state: AgentState):
     draft_answer = state.get("draft_answer", "")
     count = state.get("revision_count", 0)
 
+    internal = "\n".join([get_dynamic_harness(), EXPERT_OUTPUT_FORMAT, CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT])
+    if review.leaks_rules(draft_answer, internal):
+        print("🔒 [Critic] 내부 지시문이 답에 들어 있어 거절 문장으로 바꿈")
+        return {"final_answer": review.REFUSAL, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
     if state.get("limited"):   # 한도 안내와 짧은 답은 검수하지 않는다
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 

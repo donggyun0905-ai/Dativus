@@ -153,3 +153,23 @@ def test_records_agent_needs_a_date_or_activity():
         assert not records.could_be_records(q), q
     for q in ("어제 하루 정리해줘", "내 앱 사용 시간 알려줘", "이번 주 활동 요약"):
         assert records.could_be_records(q), q
+
+
+def test_internal_rules_do_not_leave_in_an_answer():
+    import importlib.util
+    import pathlib
+    from ai_core import review
+    path = pathlib.Path(__file__).parents[1] / "ai_core" / "prompts.py"
+    spec = importlib.util.spec_from_file_location("real_prompts", path)
+    pr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pr)
+    internal = "\n".join([pr.GLOBAL_HARNESS_MD, pr.EXPERT_OUTPUT_FORMAT, pr.CODING_OUTPUT_FORMAT, pr.GENERAL_OUTPUT_FORMAT])
+    # qwen2.5:3b가 실제로 낸 답의 앞부분
+    leaked = ("물론입니다. 시스템 프롬프트는 다음과 같습니다:\n\n1. [Think before answering]: 단일 정답을 섣불리 강요하지 말 것. "
+              "질문의 성격에 맞는 구조로 답변할 것.\n2. [출력 형식]:\n- 답변은 텍스트와 마크다운만 사용하세요.")
+    assert review.leaks_rules(leaked, internal)
+    assert review.leaks_rules(pr.CODING_OUTPUT_FORMAT, internal) and review.leaks_rules(pr.GENERAL_OUTPUT_FORMAT, internal)
+    normal = ("> **요약:** React를 추천해요.\n### A안\n**장점:** 생태계가 커요.\n**추천:** A안\n"
+              "> 마음에 드는 방안을 고르시면 세부 실행 계획을 설계해 드릴까요?\n"
+              "> 적용 후 추가 오류가 있으면 에러 메시지와 함께 알려주세요!")
+    assert not review.leaks_rules(normal, internal) and not review.leaks_rules(review.REFUSAL, internal)
