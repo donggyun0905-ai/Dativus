@@ -262,7 +262,10 @@ export default function ChatPage() {
   const handleSendMessage = async () => {
     if (!input.trim()) return;
     const activeSessionId = currentTab === 'PRIVATE' ? privateSessionId : teamSessionId;
-    if (!activeSessionId) return; // 세션 미선택 → input 보존
+    if (!activeSessionId) { // 세션 미선택 → input 보존
+      alert('글을 보낼 방이 없습니다. 왼쪽에서 방을 만들거나 골라 주세요.');
+      return;
+    }
     if (isSendingRef.current) return; // 더블 전송 방지
     isSendingRef.current = true;
     const userQuery = input;

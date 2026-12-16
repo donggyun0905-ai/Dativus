@@ -111,7 +111,8 @@ export default function Sidebar({
               const lastId = localStorage.getItem('lastPrivateSessionId');
               const restored = lastId && data.personalChats.find(c => c.id === lastId);
               const target = restored || data.personalChats[0];
-              onSelectPrivateSession?.(target.id, false);
+              // 팀 방이 하나도 없으면 개인 공간을 연다 (빈 팀 탭에서는 글을 보낼 수 없다)
+              onSelectPrivateSession?.(target.id, data.teamChannels.length === 0);
             }
           }
         }
