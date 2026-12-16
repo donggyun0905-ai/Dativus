@@ -37,7 +37,7 @@ def test_숫자는_기록에서_센다():
     charts = {c["id"]: c for c in d["charts"]}
     score = {x["name"]: x["value"] for x in charts["work_score"]["data"]}
     assert score["작업 시간"] == "1시간 40분"          # github 40분 + code 60분
-    assert score["쉬는 시간 (영상·게임·메신저)"] == "20분"   # youtube
+    assert score["쉬는 시간"] == "20분"   # youtube
     places = {x["name"]: x["value"] for x in charts["work_places"]["data"]}
     assert places == {"VS Code": 60, "github.com": 40, "youtube.com": 20}
     kinds = {x["name"]: x["value"] for x in charts["work_kinds"]["data"]}
@@ -79,7 +79,7 @@ def test_게임은_작업_시간에_안_들어간다():
     d, _ = wd.build_dashboard(segs, "어제")
     score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
     assert score["작업 시간"] == "11분"
-    assert score["쉬는 시간 (영상·게임·메신저)"] == "30분"
+    assert score["쉬는 시간"] == "30분"
     assert score["가장 긴 집중"].startswith("11분")   # 게임은 집중으로 안 친다
     assert score["가장 오래 쓴 곳"] == "Endfield"
 
@@ -130,20 +130,19 @@ def test_집중은_앱이_바뀌어도_이어서_센다():
     assert blocks[0]["start"].strftime("%H:%M") == "09:00"
     assert len(blocks) == 2 and round(blocks[1]["minutes"]) == 15
     d, text = wd.build_dashboard(segs, "오늘")
-    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
-    assert score["가장 긴 집중"].startswith("1시간 (09:00~10:01, ")
-    assert "등)" in score["가장 긴 집중"]
+    focus = {x["name"]: x for x in d["charts"][0]["data"]}["가장 긴 집중"]
+    assert focus["value"] == "1시간" and focus["note"].startswith("09:00~10:01 · ") and focus["note"].endswith(" 등")
 
 
 def test_이전_기간과_비교():
     now = [seg("code", "2026-12-13 09:00:00", 3600)]
     before = [seg("code", "2026-12-12 09:00:00", 1800)]
     d, text = wd.build_dashboard(now, "오늘", before)
-    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
-    assert score["작업 시간"] == "1시간 (+30분)"
+    score = {x["name"]: x for x in d["charts"][0]["data"]}
+    assert score["작업 시간"]["value"] == "1시간" and score["작업 시간"]["note"] == "이전보다 30분 많음"
     assert "30분 늘었어요" in text
     d2, text2 = wd.build_dashboard(now, "오늘", [])
-    assert {x["name"]: x["value"] for x in d2["charts"][0]["data"]}["작업 시간"] == "1시간"
+    assert "note" not in {x["name"]: x for x in d2["charts"][0]["data"]}["작업 시간"]
     assert "늘었" not in text2
 
 
@@ -169,10 +168,9 @@ def test_오늘은_어제도_같은_시각까지만_비교():
     now = [seg("code", "2026-12-13 09:00:00", 3600)]
     before = [seg("code", "2026-12-12 09:00:00", 3600), seg("code", "2026-12-12 20:00:00", 3600)]
     d, text = wd.build_dashboard(now, "오늘", before, prev_until="12:00:00")
-    score = {x["name"]: x["value"] for x in d["charts"][0]["data"]}
-    assert score["작업 시간"] == "1시간 (이전과 같음)"
+    assert d["charts"][0]["data"][0]["note"] == "이전과 같음"
     d2, _ = wd.build_dashboard(now, "오늘", before)
-    assert {x["name"]: x["value"] for x in d2["charts"][0]["data"]}["작업 시간"] == "1시간 (-1시간)"
+    assert d2["charts"][0]["data"][0]["note"] == "이전보다 1시간 적음"
 
 
 def test_팀_채널에서는_기록을_읽지도_않는다(monkeypatch):
@@ -184,3 +182,29 @@ def test_팀_채널에서는_기록을_읽지도_않는다(monkeypatch):
     assert dash == {} and text == wd.TEAM_NOTICE and not read
     dash, _ = wd.make_for_chat("u", "어제 작업 대시보드", True)
     assert dash["charts"] and read
+
+
+def _chart(d, cid):
+    return {c["id"]: c for c in d["charts"]}[cid]["data"]
+
+
+def test_기록이_없는_날도_자리를_둔다():
+    segs = [seg("code", "2026-12-12 09:00:00", 3600), seg("code", "2026-12-14 09:00:00", 1800)]
+    d, _ = wd.build_dashboard(segs, "최근 3일", period=(dt.date(2026, 12, 12), dt.date(2026, 12, 14)))
+    days = _chart(d, "work_days")
+    assert [x["name"] for x in days] == ["12/12", "12/13", "12/14"] and [x.get("empty", False) for x in days] == [False, True, False]
+    score = d["charts"][0]["data"][0]
+    assert score["value"] == "45분" and "기록이 있는 2일 기준" in score["note"]      # 빈 날로 평균을 깎지 않는다
+
+
+def test_자정을_넘겨도_이어진_시간만_그린다():
+    night = [seg("code", "2026-12-12 23:10:00", 7200)]
+    one, _ = wd.build_dashboard(night, "어제", period=(dt.date(2026, 12, 12), dt.date(2026, 12, 12)))
+    assert _chart(one, "work_hours") == [{"name": "23시", "value": 50}, {"name": "0시", "value": 60}, {"name": "1시", "value": 10}]
+    week, _ = wd.build_dashboard(night + [seg("code", "2026-12-13 21:00:00", 600)], "최근 7일")
+    assert [x["name"] for x in _chart(week, "work_hours")] == ["21시", "22시", "23시", "0시", "1시"]
+
+
+def test_활동_대시보드_알아보기():
+    d, _ = wd.build_dashboard([seg("code", "2026-12-12 09:00:00", 3600)], "어제")
+    assert wd.is_activity(d) and not wd.is_activity({"charts": [{"id": "chart_1"}]}) and not wd.is_activity(None) and not wd.is_activity({})

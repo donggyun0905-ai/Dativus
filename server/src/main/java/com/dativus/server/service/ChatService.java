@@ -209,6 +209,7 @@ public class ChatService {
     // 3-a. 팀 채널 캔버스 저장 + WebSocket 브로드캐스트
     @Transactional
     public void saveCanvas(String sessionIdStr, Map<String, Object> canvasData) {
+        if (isActivityDashboard(canvasData)) return; // 개인 활동 기록은 팀원에게 보내지 않는다
         ChatSession session = chatSessionRepository.findById(UUID.fromString(sessionIdStr))
                 .orElseThrow(() -> new RuntimeException("세션 없음"));
         try {
@@ -228,13 +229,22 @@ public class ChatService {
         } catch (Exception ignored) {}
     }
 
-    // 3-b. 팀 채널 캔버스 조회
+    // Dati 활동 기록으로 만든 대시보드인지 (AI 서버 work_dashboard.py의 차트 id)
+    static boolean isActivityDashboard(Object canvas) {
+        return canvas instanceof Map<?, ?> m && m.get("charts") instanceof List<?> charts
+                && charts.stream().anyMatch(c -> c instanceof Map<?, ?> chart && "work_score".equals(chart.get("id")));
+    }
+
+    // 3-b. 팀 채널 캔버스 조회 (예전에 저장된 활동 대시보드는 돌려주지 않는다)
     public Object getCanvas(String sessionIdStr) {
         return chatSessionRepository.findById(UUID.fromString(sessionIdStr))
                 .map(s -> {
                     String json = s.getCanvasData();
                     if (json == null || json.isBlank()) return null;
-                    try { return objectMapper.readValue(json, Object.class); }
+                    try {
+                        Object data = objectMapper.readValue(json, Object.class);
+                        return isActivityDashboard(data) ? null : data;
+                    }
                     catch (Exception e) { return null; }
                 })
                 .orElse(null);

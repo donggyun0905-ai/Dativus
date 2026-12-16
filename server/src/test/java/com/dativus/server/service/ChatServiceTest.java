@@ -91,7 +91,7 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "백엔드-논의", "TEAM_CHANNEL", null);
+                    WORKSPACE_ID.toString(), "백엔드-논의", "TEAM_CHANNEL", null, "AI");
 
             assertThat(result.getTitle()).isEqualTo("백엔드-논의");
             assertThat(result.getSessionType()).isEqualTo("TEAM_CHANNEL");
@@ -105,7 +105,7 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "내 채팅", "PERSONAL", USER_ID.toString());
+                    WORKSPACE_ID.toString(), "내 채팅", "PERSONAL", USER_ID.toString(), "AI");
 
             assertThat(result.getSessionType()).isEqualTo("PERSONAL");
             assertThat(result.getUserId()).isEqualTo(USER_ID);
@@ -118,7 +118,7 @@ class ChatServiceTest {
             given(chatSessionRepository.save(any())).willAnswer(inv -> inv.getArgument(0));
 
             ChatSession result = chatService.createSession(
-                    WORKSPACE_ID.toString(), "테스트방", null, null);
+                    WORKSPACE_ID.toString(), "테스트방", null, null, "AI");
 
             assertThat(result.getSessionType()).isEqualTo("TEAM_CHANNEL");
         }
@@ -129,7 +129,7 @@ class ChatServiceTest {
             given(workspaceRepository.findById(WORKSPACE_ID)).willReturn(Optional.empty());
 
             assertThatThrownBy(() ->
-                chatService.createSession(WORKSPACE_ID.toString(), "방", "TEAM_CHANNEL", null)
+                chatService.createSession(WORKSPACE_ID.toString(), "방", "TEAM_CHANNEL", null, "AI")
             ).isInstanceOf(RuntimeException.class)
              .hasMessageContaining("워크스페이스를 찾을 수 없습니다");
         }
@@ -464,5 +464,21 @@ class ChatServiceTest {
             verify(chatMessageRepository)
                     .findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, true);
         }
+    }
+
+    @Test
+    @DisplayName("개인 활동 대시보드는 팀 채널에 저장하지도, 예전 것을 돌려주지도 않는다")
+    void activityDashboardStaysPrivate() {
+        Map<String, Object> activity = Map.of("title", "어제", "charts", List.of(Map.of("id", "work_score")));
+        chatService.saveCanvas(SESSION_ID.toString(), activity);
+        verify(chatSessionRepository, never()).save(any());
+        verify(chatWebSocketHandler, never()).broadcast(any(), any());
+
+        ChatSession old = mock(ChatSession.class);
+        given(chatSessionRepository.findById(SESSION_ID)).willReturn(Optional.of(old));
+        given(old.getCanvasData()).willReturn("{\"charts\":[{\"id\":\"work_score\"}]}");
+        assertThat(chatService.getCanvas(SESSION_ID.toString())).isNull();
+        given(old.getCanvasData()).willReturn("{\"charts\":[{\"id\":\"chart_1\"}]}");
+        assertThat(chatService.getCanvas(SESSION_ID.toString())).isNotNull();
     }
 }

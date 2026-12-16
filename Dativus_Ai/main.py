@@ -342,7 +342,7 @@ async def chat_with_ai_stream(
             "custom_agent_prompt": body.target_agent_prompt or "",
             "custom_agent_type": body.target_agent_type or "",
             "custom_agents_list": body.custom_agents_list or [],
-            "existing_dashboard": body.existing_dashboard or {},
+            "existing_dashboard": {} if _work_dashboard.is_activity(body.existing_dashboard) else body.existing_dashboard or {},   # 활동 차트에 다른 차트를 섞지 않는다
             "persona_expertise": body.persona_expertise or "",
             "persona_tone": body.persona_tone or "",
             "persona_decision_style": body.persona_decision_style or "",
