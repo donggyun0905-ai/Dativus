@@ -1363,6 +1363,9 @@ def records_agent_node(state: AgentState):
     """내 기록 담당 — 앱·사이트·작업 시간 기록을 찾아 답한다.
     개인 기록이라 말투 변환·검수(외부 LLM)를 거치지 않고 여기서 끝낸다. 답은 코드가 쓴다 (records.py)."""
     query = state["query"]
+    if not state.get("is_private"):      # 팀 채널의 답은 팀원 모두에게 간다
+        return {"draft_answer": records.TEAM_NOTICE, "final_answer": records.TEAM_NOTICE,
+                "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
     login = github_activity.login_for(state.get("user_id", "")) if github_activity.is_relevant(query) else ""
     parts = []
     if not github_activity.is_direct(query):

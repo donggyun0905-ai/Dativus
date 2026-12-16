@@ -131,6 +131,9 @@ def from_summaries(text: str) -> Records:
     return Records(_merge(items), dict(cats), partial, raw)
 
 
+TEAM_NOTICE = "활동 기록은 본인만 볼 수 있게 팀 채널에서는 말하지 않아요. 개인 공간에서 같은 말로 물어봐 주세요."
+
+
 def gather(workspace_id: str, user_id: str, query: str, today=None) -> tuple[Records, list[str]]:
     """(기록, 찾아본 날짜들). 읽기에 실패하면 RuntimeError — '기록이 없다'와 '못 읽었다'를 구분한다."""
     import datetime as dt

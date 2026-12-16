@@ -71,6 +71,7 @@ class ChatRequest(BaseModel):
     prev_agent: Optional[str] = None
     custom_agents_list: Optional[list] = []    # 자동 매칭용 전체 커스텀 에이전트 목록
     existing_dashboard: Optional[dict] = None
+    is_private: bool = False                   # 개인 공간인지. 없으면 팀 채널로 본다 (활동 기록을 공개하지 않는 쪽)
     # Phase 1 개인화: 드롭다운 3개 + 자유 입력 메모
     persona_expertise: Optional[str] = ""       # 전문 분야
     persona_tone: Optional[str] = ""            # 대화 어조
@@ -157,7 +158,8 @@ async def chat_with_ai(
     inputs = {
         "query": body.query,
         "workspace_id": workspace_id,
-        "user_id": user_id
+        "user_id": user_id,
+        "is_private": True,   # Dati 전용 창구라 본인만 본다
     }
     result = await asyncio.to_thread(langgraph_app.invoke, inputs, {"recursion_limit": RECURSION_LIMIT})
 
@@ -339,6 +341,7 @@ async def chat_with_ai_stream(
             "query": body.query,
             "workspace_id": workspace_id,
             "user_id": user_id,
+            "is_private": body.is_private,
             "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",

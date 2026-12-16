@@ -97,6 +97,7 @@ def _full_once(case: dict) -> dict:
         "history": case.get("history", []),
         "workspace_id": scoring.case_workspace(case, WORKSPACE_ID),
         "user_id": USER_ID,
+        "is_private": True,
         "force_agent": "",
     }, {"recursion_limit": RECURSION_LIMIT})
     dt = time.perf_counter() - t0

@@ -37,6 +37,7 @@ class AgentState(TypedDict):
     # ==========================================
     # 📊 4. 융합 및 대시보드 (Summary & Dashboard)
     # ==========================================
+    is_private: bool  # 개인 공간인지 (팀 채널에서는 활동 기록을 답하지 않는다)
     existing_dashboard: dict  # 프론트엔드가 보낸 현재 캔버스 데이터 (병합용)
     dashboard_data: dict  # 프론트엔드 대시보드 렌더링용 JSON 데이터
 
