@@ -280,6 +280,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           persona_decision_style: personaDecisionStyle,
           persona_memo: personaMemo,
           existing_dashboard: existingDashboard ?? null,
+          is_private: isPrivateMode,   // 팀 채널에서는 내 활동 대시보드를 만들지 않는다
         }),
       });
 

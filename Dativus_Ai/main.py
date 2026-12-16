@@ -69,6 +69,7 @@ class ChatRequest(BaseModel):
     prev_agent: Optional[str] = None
     custom_agents_list: Optional[list] = []    # 자동 매칭용 전체 커스텀 에이전트 목록
     existing_dashboard: Optional[dict] = None
+    is_private: bool = False                   # 개인 공간인지. 없으면 팀 채널로 본다 (활동 기록을 공개하지 않는 쪽)
     # Phase 1 개인화: 드롭다운 3개 + 자유 입력 메모
     persona_expertise: Optional[str] = ""       # 전문 분야
     persona_tone: Optional[str] = ""            # 대화 어조
@@ -317,7 +318,7 @@ async def chat_with_ai_stream(
         if _work_dashboard.is_work_dashboard_query(body.query):  # 꺼져 있어도 일반 AI로 넘기지 않는다 (가짜 대시보드 방지)
             import json as _json
             yield "data: [LOG]📊 [작업 대시보드] Dati 작업 기록을 세는 중...\n\n"
-            dash, text = await asyncio.to_thread(_work_dashboard.make, user_id or "", body.query)
+            dash, text = await asyncio.to_thread(_work_dashboard.make_for_chat, user_id or "", body.query, body.is_private)
             if dash:
                 yield f"data: [DASHBOARD]{_json.dumps(dash, ensure_ascii=False)}\n\n"
                 await asyncio.sleep(0.01)

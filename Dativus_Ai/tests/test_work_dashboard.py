@@ -173,3 +173,14 @@ def test_오늘은_어제도_같은_시각까지만_비교():
     assert score["작업 시간"] == "1시간 (이전과 같음)"
     d2, _ = wd.build_dashboard(now, "오늘", before)
     assert {x["name"]: x["value"] for x in d2["charts"][0]["data"]}["작업 시간"] == "1시간 (-1시간)"
+
+
+def test_팀_채널에서는_기록을_읽지도_않는다(monkeypatch):
+    read = []
+    monkeypatch.setenv("BRAIN_CLICKHOUSE_URL", "http://x")
+    monkeypatch.setattr(wd, "fetch_segments", lambda *a, **k: read.append(a) or [
+        {"app": "Code", "title": "비밀 제목", "host": "", "category": "work", "start": "2026-12-15 10:00:00", "seconds": 600}])
+    dash, text = wd.make_for_chat("u", "어제 작업 대시보드", False)
+    assert dash == {} and text == wd.TEAM_NOTICE and not read
+    dash, _ = wd.make_for_chat("u", "어제 작업 대시보드", True)
+    assert dash["charts"] and read

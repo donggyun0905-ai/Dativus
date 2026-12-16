@@ -399,6 +399,14 @@ def fetch_segments(user_id: str, start: dt.date, end: dt.date, tz: str | None = 
     return [json.loads(line) for line in body.splitlines() if line.strip()]
 
 
+TEAM_NOTICE = "작업 대시보드에는 본 창 제목까지 들어 있어서 팀 채널에서는 보여 드리지 않아요. 개인 공간에서 같은 말로 물어봐 주세요."
+
+
+def make_for_chat(user_id: str, query: str, is_private: bool) -> tuple[dict, str]:
+    """웹 채팅용. 팀 채널의 답과 대시보드는 팀원 모두에게 가므로 기록을 아예 읽지 않는다 (2026-12-16)"""
+    return make(user_id, query) if is_private else ({}, TEAM_NOTICE)
+
+
 def make(user_id: str, query: str, today: dt.date | None = None) -> tuple[dict, str]:
     """질문 → (대시보드, 설명). 꺼져 있거나 실패하면 ({}, 안내 글)"""
     if not is_enabled():
