@@ -51,7 +51,7 @@ public class UserService {
         userRepository.save(user);
 
         // 💡 [변경 2] 개인 샌드박스 방을 단독으로 생성합니다.
-        String inviteCode = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String inviteCode = com.dativus.server.security.InviteCodes.create();
         Workspace personalWorkspace = new Workspace(request.getUsername() + "의 샌드박스", inviteCode);
 
         // 샌드박스 방 DB에 저장

@@ -490,7 +490,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
 
   const flushPendingGraph = async () => {
     try {
-      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/flush-pending`, {
+      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/flush-pending?workspace_id=${encodeURIComponent(localStorage.getItem('workspace_id') || '')}`, {
         method: 'POST',
       });
       const data = await res.json();

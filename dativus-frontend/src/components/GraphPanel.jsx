@@ -95,7 +95,7 @@ export default function GraphPanel({ isOpen, width = 380, onClose, hitNodes = []
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/data`);
+      const res = await authFetch(`${AI_BASE_URL}/api/v1/graph/data?workspace_id=${encodeURIComponent(localStorage.getItem('workspace_id') || '')}`);
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
       setGraphData(data);

@@ -598,7 +598,7 @@ export default function Sidebar({
 
         <div style={{ fontSize: '11px', fontWeight: '600', color: '#888', marginBottom: '2px' }}>초대 코드로 합류</div>
         <input
-          type="text" placeholder="6자리 코드 입력" value={inviteCode}
+          type="text" placeholder="초대 코드 입력" value={inviteCode}
           onChange={(e) => setInviteCode(e.target.value)}
           style={{ padding: '9px 10px', borderRadius: '6px', border: '1px solid #ddd', fontSize: '12px', outline: 'none' }}
         />

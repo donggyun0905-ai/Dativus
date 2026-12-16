@@ -26,7 +26,7 @@ public class WorkspaceController {
 
     @PostMapping
     public ResponseEntity<?> createWorkspace(@RequestBody Map<String, String> request) {
-        Workspace ws = workspaceService.createWorkspace(request.get("name"));
+        Workspace ws = workspaceService.createWorkspace(request.get("name"), access.me());
         return ResponseEntity.ok(Map.of(
                 "workspaceId", ws.getId().toString(),
                 "inviteCode", ws.getInviteCode(),

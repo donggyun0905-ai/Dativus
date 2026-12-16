@@ -25,7 +25,7 @@ public class Workspace {
     @Column(nullable = false)
     private String name;
 
-    // 💡 v4.0 추가: 팀원들이 입력하고 들어올 6자리 초대 코드
+    // 💡 v4.0 추가: 팀원들이 입력하고 들어올 초대 코드 (새 코드 10자리, 예전 코드 6자리)
     @Column(name = "invite_code", unique = true, nullable = false)
     private String inviteCode;
 
