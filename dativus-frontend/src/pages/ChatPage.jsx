@@ -320,17 +320,19 @@ export default function ChatPage() {
   };
 
   // 팀 채팅방 클릭 → 팀 탭 세션 교체 + 탭 전환
-  const handleSelectTeamSession = (id, channelMode = 'AI') => {
+  const handleSelectTeamSession = (id, channelMode = 'AI', switchTab = true) => {
     setTeamSessionId(id);
     setTeamChannelMode(channelMode);
+    if (!switchTab) return;
     setCurrentTab('TEAM');
     setTeamCanvas(prev => ({ ...prev, isOpen: false }));
     setClarifyData(null);
   };
 
   // 개인 AI 채팅 클릭 → 개인 탭 세션 교체 + 탭 전환
-  const handleSelectPrivateSession = (id) => {
+  const handleSelectPrivateSession = (id, switchTab = true) => {
     setPrivateSessionId(id);
+    if (!switchTab) return;
     setCurrentTab('PRIVATE');
     setPrivateCanvas(prev => ({ ...prev, isOpen: false }));
     setClarifyData(null);
