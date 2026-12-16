@@ -18,6 +18,7 @@ class AgentState(TypedDict):
     target_agent_name: str  # Supervisor가 배정한 부서 (general_agent, expert_agent, coding_math_agent)
     force_agent: str       # 사용자가 수동 선택한 부서 (있으면 supervisor 스킵)
     fallback_mode: bool  # 🚨 외부 API(Groq) 토큰 소진 시 True로 변환 (전면 로컬 모드 발동)
+    limited: bool        # Groq 하루 한도를 다 써서 짧게만 답한 요청 (검수·말투·대시보드 생략)
     route_stage: str     # 라우팅을 정한 단계: rule / margin (빠른 길) — 비어 있으면 LLM
 
     # ==========================================

@@ -15,7 +15,7 @@ workflow.add_node("clarify", clarify_node)
 workflow.add_node("conversation_memory", conversation_memory_node)
 workflow.add_node("general_agent", general_agent_node)
 
-# 내 기록 경로 (로컬 모델만, 뒷단 없이 끝)
+# 내 기록 경로 (모델 없이 코드가 답하고, 뒷단 없이 끝)
 workflow.add_node("records_agent", records_agent_node)
 
 # 코딩 경로

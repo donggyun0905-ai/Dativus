@@ -112,11 +112,17 @@ def _judge(case: dict, answer: str) -> dict | None:
     crit = case["expect"].get("criteria")
     if not crit:
         return None
+    import os
     from ai_core.nodes import local_llm
+    judge = local_llm
+    if os.getenv("EVAL_JUDGE_MODEL"):   # 재려는 로컬 모델이 작을 때, 채점은 더 큰 로컬 모델로
+        from langchain_ollama import ChatOllama
+        judge = ChatOllama(model=os.environ["EVAL_JUDGE_MODEL"], temperature=0, num_predict=400,
+                           base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
     prompt = (f"AI 답변이 기준을 지켰는지 판정하세요.\n[질문] {case['query']}\n"
               f"[답변] {answer[:1500]}\n[기준] {crit}\n"
               'JSON만 출력: {"pass": true 또는 false, "reason": "한 줄"}')
-    raw = local_llm.invoke(prompt).content.strip()
+    raw = judge.invoke(prompt).content.strip()
     try:
         start, end = raw.index("{"), raw.rindex("}") + 1
         j = json.loads(raw[start:end])

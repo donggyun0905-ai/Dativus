@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
-from ai_core import cards, records, review, route_fast
+from ai_core import cards, groq_limit, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -50,7 +50,6 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolNode
 from sentence_transformers import SentenceTransformer
-from langchain_community.tools import DuckDuckGoSearchResults
 
 
 # ==========================================
@@ -85,6 +84,8 @@ _local_model = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b")  # GPU 없는 서버�
 local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
 clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+# Groq 하루 한도가 끝났을 때의 짧은 답 전용
+short_llm = ChatOllama(model=_local_model, temperature=0, num_predict=200, base_url=_ollama_url)
 # Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
 # 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
 GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
@@ -127,10 +128,7 @@ def rag_search(query: str) -> str:
 def web_search_tool(query: str) -> str:
     """Search the web for recent, external, or up-to-date information using DuckDuckGo. Use when the question needs current data, trends, or information not available internally."""
     try:
-        search = DuckDuckGoSearchResults(num_results=3)
-        raw = search.invoke(query)
-        snippets = re.findall(r"snippet:\s*([^,\]]+)", raw)
-        result = " ".join(s.strip() for s in snippets[:3])[:600] if snippets else raw[:500]
+        result = web_search.search(query)[:900] or "검색 결과가 없습니다."
         print(f"[Tool:web_search] '{query[:30]}' → {len(result)}자")
         return result
     except Exception as e:
@@ -172,8 +170,36 @@ def pop_pending_logs() -> list:
 # ==========================================
 # 🧩 2. 공통 유틸리티 (지휘관님 원본 복구)
 # ==========================================
+def _groq_model(llm) -> str:
+    """Groq 모델이면 이름, 로컬이면 "". bind()로 감싼 것은 안쪽을 본다."""
+    inner = getattr(llm, "bound", llm)
+    name = getattr(inner, "model_name", "")
+    return name if isinstance(name, str) else ""
+
+
+def _limited_answer(state: dict) -> dict:
+    """하루 한도를 다 썼을 때의 답. 긴 지시문 없이 짧게 묻고, 뒤의 검수·말투·대시보드는 건너뛴다."""
+    facts = (state.get("semantic_context", "") or "")[:300]
+    prompt = (
+        "한국어로만, 두세 문장으로 짧게 답하세요. 모르면 모른다고 하세요. 최신 정보나 가격은 지어내지 마세요.\n"
+        + (f"[사용자에 대해 아는 것] {facts}\n" if facts else "")
+        + format_history((state.get("history") or [])[-4:])
+        + f"질문: {state['query']}"
+    )
+    try:
+        text = short_llm.invoke(prompt).content
+    except Exception as e:  # noqa: BLE001
+        print(f"[한도] 짧은 답 실패: {type(e).__name__}")
+        text = ""
+    return {"draft_answer": groq_limit.short_reply(text), "fallback_mode": True, "limited": True}
+
+
 def _invoke_with_backoff(llm, prompt, max_retries=3):
-    """Groq 413/rate_limit 에러 시 지수 백오프 재시도. 모두 실패 시 로컬 Ollama 자동 폴백."""
+    """Groq 413/분당 한도 에러 시 지수 백오프 재시도. 모두 실패 시 로컬 Ollama 자동 폴백.
+    하루 한도를 다 썼으면 로컬로 넘기지 않고 DailyLimit을 올린다. 답하는 노드는 짧은 답으로 바꾸고, 곁일은 건너뛴다."""
+    groq_model = _groq_model(llm)
+    if groq_model and groq_limit.spent(groq_model):
+        raise groq_limit.DailyLimit(groq_model)
     last_err = None
     for attempt in range(max_retries):
         try:
@@ -183,6 +209,10 @@ def _invoke_with_backoff(llm, prompt, max_retries=3):
         except Exception as e:
             last_err = e
             err = str(e)
+            if groq_model and groq_limit.note(groq_model, e):
+                print(f"[Groq] {groq_model} 하루 한도 소진")
+                _push_log("[WARN]⚠️ " + groq_limit.NOTICE)
+                raise groq_limit.DailyLimit(groq_model) from e
             # tool_use_failed(400): LLM이 잘못된 tool call 생성 — 재시도해도 같은 결과, 즉시 탈출
             if "tool_use_failed" in err or ("400" in err and "tool" in err.lower()):
                 break
@@ -499,6 +529,77 @@ def _semantic_score(query: str) -> dict:
     return scores
 
 
+_ROUTE_EXAMPLES = """"이 프로젝트 목표를 정해줘" → expert_agent
+"React vs Vue 비교해줘" → expert_agent
+"Python이랑 JavaScript 중 뭐 배우는 게 나아?" → expert_agent
+"파이썬 리스트에서 인덱스 찾는 법" → coding_math_agent
+"파이썬 에러 고쳐줘" → coding_math_agent
+"피보나치 수열 짜줘" → coding_math_agent
+"안녕하세요" → general_agent
+"방금 내가 뭐 물어봤지?" → general_agent
+"지난주에 코딩 얼마나 했어?" → records_agent
+"React가 뭐야?" → general_agent  (시맨틱이 expert 높아도 의도는 단순 정의 → general)
+"딥러닝이란?" → general_agent
+"Docker가 뭔가요?" → general_agent"""
+
+
+def _parse_agent(text: str, query: str) -> str:
+    """LLM이 고른 부서. 내 기록 담당은 기록을 묻는 질문일 때만."""
+    agent = cards.parse_choice(text)
+    if agent == "records_agent" and not records.could_be_records(query):
+        return "general_agent"
+    return agent
+
+
+def _clarify_state(clarify: dict) -> dict:
+    return {
+        "target_agent_name": "clarify",
+        "need_clarification": True,
+        "clarify_question": clarify["question"],
+        "clarify_options": clarify["options"],
+        "clarify_multi_select": clarify["multi_select"],
+        "fallback_mode": False,
+    }
+
+
+def _route_or_ask(query: str, history_str: str, scores: dict) -> tuple[str, dict | None]:
+    """(부서, 되물을 내용 또는 None). Groq 한 번으로 둘 다 정한다. 실패하면 예외."""
+    prompt = f"""당신은 Dativus 시스템의 라우팅 관리자입니다. 질문의 대상과 알맞은 부서를 정하고 JSON만 출력하세요.
+
+[1. 대상]
+질문이나 이전 대화에서 질문의 대상(제품, 기술, 주제, 할 일)을 찾아 subject에 옮겨 적습니다.
+- "이거", "그거", "둘", "좋은 거"처럼 가리키기만 하는 말은 대상이 아닙니다. 대상이 없으면 "".
+- 대상이 있으면 needed는 false입니다. 답이 여러 개일 수 있거나 조건이 덜 적혀 있어도 되묻지 않습니다.
+- 대상이 ""일 때만 needed는 true이고, 빠진 대상을 묻는 question(한국어 20자 이내)과 options(한국어 3~4개)를 적습니다.
+  사용자 말을 그대로 되풀이하지 말고, 무엇을 말하는지 자연스럽게 물으세요.
+
+[2. 부서] agent에 하나만
+{cards.departments_block()}
+
+[시맨틱 유사도 참고값] (의도 우선)
+{cards.scores_block(scores)}
+
+[부서 예시]
+{_ROUTE_EXAMPLES}
+
+[출력 예시]
+질문: 자취생이 쓸 밥솥 추천해줘
+{{"subject": "밥솥", "needed": false, "agent": "expert_agent"}}
+질문: 엑셀에서 빈 행을 한꺼번에 지우려면 어떻게 해?
+{{"subject": "엑셀 빈 행 지우기", "needed": false, "agent": "coding_math_agent"}}
+질문: 이게 왜 이래?
+{{"subject": "", "needed": true, "question": "무엇이 잘 안 되나요?", "options": ["코드 오류", "프로그램 동작", "문서 내용"], "agent": "general_agent"}}
+
+[이전 대화] {history_str[:300].strip() if history_str else "없음"}
+질문: {query}
+출력(JSON만):"""
+    raw = _invoke_with_backoff(external_llm.bind(response_format={"type": "json_object"}), prompt).content
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("JSON 객체가 아님")
+    return _parse_agent(str(data.get("agent", "")), query), clean_clarification(data)
+
+
 def supervisor_node(state):
     query = state["query"]
     history_str = format_history(state.get("history", []))
@@ -524,21 +625,8 @@ def supervisor_node(state):
         print(f"[Supervisor] 정의 질문 패턴 감지 → general_agent 직행")
         return {"target_agent_name": "general_agent", "fallback_mode": False}
 
-    # --- 1단계: 지시 대명사 감지 → 역질문 트리거 ---
-    history_list = state.get("history", [])
-    if _needs_clarification_precheck(query, history_list):
-        print(f"[Supervisor] 지시 대명사 감지 → 모호성 LLM 판단 중...")
-        clarify = _check_and_generate_clarification(query, history_str)
-        if clarify:
-            print(f"[Supervisor] 역질문 트리거: {clarify.get('question', '')}")
-            return {
-                "target_agent_name": "clarify",
-                "need_clarification": True,
-                "clarify_question": clarify.get("question", "무엇을 도와드릴까요?"),
-                "clarify_options": clarify.get("options", []),
-                "clarify_multi_select": clarify.get("multi_select", False),
-                "fallback_mode": False,
-            }
+    # --- 1단계: 대상이 빠졌을 수 있는 질문인지 (낱말만 보고) ---
+    maybe_vague = _needs_clarification_precheck(query, state.get("history", []))
 
     # --- 시맨틱 점수 (+만족도 가산점). 1단계 빠른 길이 규칙으로 끝나면 계산하지 않는다 ---
     _scores_cache: dict = {}
@@ -554,6 +642,32 @@ def supervisor_node(state):
                 pass
             _scores_cache.update(sc)
         return _scores_cache
+
+    def _semantic_choice(stage: str) -> dict:
+        sc = _scores()
+        return {"target_agent_name": _parse_agent(max(sc, key=sc.get), query), "fallback_mode": False, "route_stage": stage}
+
+    # --- 하루 한도를 다 썼으면 부서를 나눌 필요가 없다. 일반 대화가 짧게 답한다 ---
+    if groq_limit.spent(GROQ_MAIN_MODEL) and groq_limit.spent(GROQ_FAST_MODEL):
+        clarify = _check_and_generate_clarification(query, history_str) if maybe_vague else None
+        return _clarify_state(clarify) if clarify else {
+            "target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "limit"}
+
+    # --- 대상이 빠졌을 수 있으면 부서 고르기와 되묻기 판단을 Groq 한 번으로 (로컬 호출 없음) ---
+    if maybe_vague:
+        try:
+            agent, clarify = _route_or_ask(query, history_str, _scores())
+        except Exception as e:  # noqa: BLE001 - Groq이 안 되면 로컬 모델이 판단만 한다
+            print(f"[Supervisor] 부서+되묻기 판단 실패: {type(e).__name__} → 로컬로 되묻기만 판단")
+            clarify = _check_and_generate_clarification(query, history_str)
+            agent = ""
+        if clarify:
+            print(f"[Supervisor] 역질문 트리거: {clarify['question']}")
+            return _clarify_state(clarify)
+        if agent:
+            print(f"[Supervisor] LLM 결정: {agent} (되묻기 불필요)")
+            return {"target_agent_name": agent, "fallback_mode": False}
+        return _semantic_choice("semantic")
 
     # --- 2단계 라우팅의 1단계: 규칙·점수 차이로 확실하면 LLM 없이 (ROUTE_FAST, 기본 off) ---
     fast = route_fast.fast_route(query, _scores)
@@ -576,30 +690,25 @@ def supervisor_node(state):
 {cards.scores_block(scores)}
 
 [판단 예시]
-"이 프로젝트 목표를 정해줘" → expert_agent
-"React vs Vue 비교해줘" → expert_agent
-"Python이랑 JavaScript 중 뭐 배우는 게 나아?" → expert_agent
-"파이썬 리스트에서 인덱스 찾는 법" → coding_math_agent
-"파이썬 에러 고쳐줘" → coding_math_agent
-"피보나치 수열 짜줘" → coding_math_agent
-"안녕하세요" → general_agent
-"방금 내가 뭐 물어봤지?" → general_agent
-"지난주에 코딩 얼마나 했어?" → records_agent
-"React가 뭐야?" → general_agent  (시맨틱이 expert 높아도 의도는 단순 정의 → general)
-"딥러닝이란?" → general_agent
-"Docker가 뭔가요?" → general_agent
+{_ROUTE_EXAMPLES}
 
 질문: {query}
 출력(부서 이름만):"""
 
     try:
-        decision = cards.parse_choice(external_llm.invoke(prompt).content)
+        if groq_limit.spent(GROQ_FAST_MODEL):
+            raise groq_limit.DailyLimit(GROQ_FAST_MODEL)
+        decision = _parse_agent(external_llm.invoke(prompt).content, query)
         print(f"[Supervisor] LLM 결정: {decision}")
         return {"target_agent_name": decision, "fallback_mode": False}
     except Exception as e:
+        # 하루 한도면 로컬로 전면 전환하지 않는다. 부서는 점수로 고르고, 답할 때 한도를 다시 본다
+        if isinstance(e, groq_limit.DailyLimit) or groq_limit.note(GROQ_FAST_MODEL, e):
+            print("[Supervisor] 하루 한도 소진 → 시맨틱 점수로 결정")
+            return _semantic_choice("semantic")
         print(f"[Supervisor] 외부 LLM 실패: {e} → 로컬 폴백")
         try:
-            decision = cards.parse_choice(local_llm.invoke(prompt).content)
+            decision = _parse_agent(local_llm.invoke(prompt).content, query)
             return {"target_agent_name": decision, "fallback_mode": True}
         except Exception:
             return {"target_agent_name": "general_agent", "fallback_mode": True}
@@ -808,10 +917,7 @@ def selective_search_node(state: AgentState):
 
     def _web_one(q: str) -> str:
         try:
-            search = DuckDuckGoSearchResults(num_results=3)
-            raw = search.invoke(q)
-            snippets = re.findall(r"snippet:\s*([^,\]]+)", raw)
-            return " ".join(s.strip() for s in snippets[:2])[:400] if snippets else raw[:350]
+            return web_search.search(q, limit=2)[:500]
         except Exception as e:
             print(f"[SelectiveSearch] web 실패({q[:20]}): {e}")
             return ""
@@ -1040,6 +1146,8 @@ def expert_agent_react_node(state: AgentState):
         print(f"🤖 [ReAct] LLM 호출 (메시지 {len(messages)}개, 도구 {current_tool_rounds}회차)")
     try:
         response = _invoke_with_backoff(active_llm_for_react, messages)
+    except groq_limit.DailyLimit:
+        return _limited_answer(state)
     except Exception as e:
         # tool_use_failed: LLM이 잘못된 tool call 생성 → 도구 제거 후 텍스트 강제 재시도
         if "tool_use_failed" in str(e) or ("400" in str(e) and "tool" in str(e).lower()):
@@ -1121,7 +1229,10 @@ def expert_agent_node(state: AgentState):
     [외부 웹 정보]: {web_ctx}
     [사용자 질문]: {query}
     """
-    response = _invoke_with_backoff(active_llm, prompt).content
+    try:
+        response = _invoke_with_backoff(active_llm, prompt).content
+    except groq_limit.DailyLimit:
+        return _limited_answer(state)
     return {"draft_answer": response}
 
 
@@ -1193,56 +1304,28 @@ def general_agent_node(state: AgentState):
         SystemMessage(content=system_content),
         HumanMessage(content=query),
     ]
-    response = _invoke_with_backoff(active_llm, messages).content
+    try:
+        response = _invoke_with_backoff(active_llm, messages).content
+    except groq_limit.DailyLimit:
+        return _limited_answer(state)
     return {"draft_answer": response}
 
 
 def records_agent_node(state: AgentState):
     """내 기록 담당 — 앱·사이트·작업 시간 기록을 찾아 답한다.
-    개인 기록이라 로컬 모델만 쓰고, 말투 변환·검수(외부 LLM)를 거치지 않고 여기서 끝낸다."""
+    개인 기록이라 말투 변환·검수(외부 LLM)를 거치지 않고 여기서 끝낸다. 답은 코드가 쓴다 (records.py)."""
     query = state["query"]
-    done = {"critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
     try:
-        facts, days, items = records.gather(state.get("workspace_id", ""), state.get("user_id", ""), query)
+        rec, days = records.gather(state.get("workspace_id", ""), state.get("user_id", ""), query)
+        when = records.day_label(days, query)
+        print(f"🗂️ [내 기록] {when} | 기록 {'있음' if rec else '없음'}")
+        answer = records.answer(query, when, rec) if rec else \
+            f"{when} 활동 기록이 없어요. Dati를 켜 두면 그날 쓴 앱과 사이트가 기록돼요."
     except Exception as e:
         print(f"🗂️ [내 기록] 읽기 실패: {e}")
-        return {**done, "final_answer": "지금은 활동 기록을 읽지 못했어요. 잠시 뒤 다시 물어봐 주세요."}
-    when = records.day_label(days, query)
-    print(f"🗂️ [내 기록] {when} | 기록 {'있음' if facts else '없음'}")
-    if not facts:
-        return {**done, "final_answer": f"{when} 활동 기록이 없어요. Dati를 켜 두면 그날 쓴 앱과 사이트가 기록돼요."}
-
-    # 시간을 물으면 모델은 항목만 고르고, 더하기는 코드가 한다
-    if items and records.is_time_question(query):
-        try:
-            chosen = records.picked(clarify_llm.invoke(records.pick_prompt(query, items)).content, items)
-        except Exception as e:
-            print(f"🗂️ [내 기록] 항목 고르기 실패: {e}")
-            chosen = None
-        if chosen is not None:
-            answer = records.time_answer(when, chosen, items)
-            return {**done, "draft_answer": answer, "final_answer": answer}
-
-    system = "\n".join(filter(None, [
-        "당신은 사용자의 활동 기록을 읽어 주는 비서입니다. 한국어로 1~4문장, 짧고 친근하게 답하세요.",
-        "아래 [기록]에 적힌 것만 말하세요. 기록에 없는 활동, 시간, 이유는 절대 만들지 마세요.",
-        "시간은 적힌 그대로 옮기고 직접 더하지 마세요. 여러 날을 물으면 [기간 합계]를 쓰세요.",
-        "휴식·영상·SNS·메신저는 공부나 일이 아닙니다.",
-        f"날짜는 '{when}' 하나로만 말하세요. 제목과 대괄호는 답에 쓰지 마세요.",
-        build_persona_style_block(state),
-        f"[기록]\n{facts}",
-    ]))
-    try:
-        answer = local_llm.invoke([SystemMessage(content=system), HumanMessage(content=query)]).content.strip()
-    except Exception as e:
-        print(f"🗂️ [내 기록] 로컬 모델 실패 → 기록 그대로: {e}")
-        answer = ""
-    wrong = records.made_up_times(answer, facts)
-    if wrong:
-        print(f"🗂️ [내 기록] 기록에 없는 시간 {sorted(wrong)}분 → 기록 그대로 답함")
-    if not answer or wrong:
-        answer = f"{when} 기록이에요.\n{facts}"
-    return {**done, "draft_answer": answer, "final_answer": answer}
+        answer = "지금은 활동 기록을 읽지 못했어요. 잠시 뒤 다시 물어봐 주세요."
+    return {"draft_answer": answer, "final_answer": answer,
+            "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
 def coding_math_agent_node(state: AgentState):
@@ -1271,7 +1354,10 @@ def coding_math_agent_node(state: AgentState):
     [참고 문서(레퍼런스)]: {search_ctx if search_ctx else '없음'}
     [사용자 질문]: {query}
     """
-    response = _invoke_with_backoff(active_llm, prompt).content
+    try:
+        response = _invoke_with_backoff(active_llm, prompt).content
+    except groq_limit.DailyLimit:
+        return _limited_answer(state)
     return {"draft_answer": response}
 
 
@@ -1306,6 +1392,8 @@ def _merge_dashboards(existing: dict, new: dict) -> dict:
 
 
 def dashboard_select_node(state: AgentState):
+    if state.get("limited"):
+        return {"dashboard_data": {}}
     draft = state.get("draft_answer", "")
     query = state.get("query", "")
     history_str = format_history(state.get("history", []))
@@ -1492,6 +1580,9 @@ def critic_node(state: AgentState):
     draft_answer = state.get("draft_answer", "")
     count = state.get("revision_count", 0)
 
+    if state.get("limited"):   # 한도 안내와 짧은 답은 검수하지 않는다
+        return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
     # 폴백 모드: 하네스 없는 단순 프롬프트로 qwen 간이 검수
     if state.get("fallback_mode", False):
         print("⚠️ [Critic] 폴백 모드 — qwen 간이 검수 실행")
@@ -1609,7 +1700,10 @@ def revision_agent_node(state: AgentState):
 - JSON, 대시보드 데이터는 포함하지 마세요.
 - 서론("수정된 답변:" 등) 없이 수정된 본문만 출력하세요."""
 
-    response = _invoke_with_backoff(active_llm, prompt).content
+    try:
+        response = _invoke_with_backoff(active_llm, prompt).content
+    except groq_limit.DailyLimit:
+        return {"draft_answer": draft, "revision_count": 99}   # 못 고치면 있던 답을 그대로
     return {"draft_answer": response}
 
 
@@ -1631,6 +1725,8 @@ _CUSTOM_AGENT_AUTO_THRESHOLD = 0.38  # 이 유사도 이상이면 자동 선택
 
 def custom_agent_gate_node(state: AgentState):
     """커스텀 에이전트 게이트 — 수동 선택 또는 자동 매칭 후 메인 답변 뒤에 관점 추가."""
+    if state.get("limited"):
+        return {}
     query = state["query"]
     draft = state.get("draft_answer", "")
     history_str = format_history(state.get("history", []))

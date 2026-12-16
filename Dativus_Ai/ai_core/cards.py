@@ -16,7 +16,7 @@ class AgentCard:
     entry: str            # 그래프에서 처음 갈 노드
     review: str           # none | code(코드 블록 규칙) | sourced(찾은 자료를 썼을 때만 LLM 검수)
     semantic: bool = True # 예시 문장 유사도로도 고르는지
-    private: bool = False # True면 자료를 외부 LLM으로 보내지 않는다 (로컬 모델만)
+    private: bool = False # True면 자료를 외부 LLM으로 보내지 않는다
 
 
 CARDS: tuple[AgentCard, ...] = (
