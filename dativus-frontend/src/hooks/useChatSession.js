@@ -167,6 +167,17 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
     privateLoadedRef.current = null;
     if (!privateSessionId) return;
 
+    // 이 개인 방에 저장된 캔버스 복원 (서버에 방별로 저장. 같은 컴퓨터의 다른 계정에게 보이지 않게 브라우저에는 두지 않는다)
+    apiClient.get(`/api/v1/chats/session/${privateSessionId}/canvas`)
+      .then(res => {
+        if (!res.ok) throw new Error(`canvas ${res.status}`);
+        return res.status === 204 ? null : res.json();
+      })
+      .then(data => {
+        if (privateSessionIdRef.current === privateSessionId) setDashboardData({ tab: 'PRIVATE', data, restore: true });
+      })
+      .catch(() => {});
+
     if (privateLoadedSet.current.has(privateSessionId)) {
       privateLoadedRef.current = privateSessionId;
       return;
@@ -340,8 +351,8 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
             try {
               const parsed = JSON.parse(dataText.substring(11));
               if (showUI) setDashboardData({ tab: isPrivateMode ? 'PRIVATE' : 'TEAM', data: parsed });
-              // 팀 채널: 백엔드에 저장 → 다른 팀원에게 WS 브로드캐스트
-              if (!isPrivateMode) {
+              // 방에 저장: 팀 채널은 다른 팀원에게 WS 브로드캐스트, 개인 방은 나만 (새로고침해도 남는다)
+              if (activeSessionId) {
                 apiClient.put(`/api/v1/chats/session/${activeSessionId}/canvas`, parsed).catch(() => {});
               }
             } catch (e) {
@@ -534,7 +545,13 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
     }
   }, [setSessionMsgs, setPrivateSessionMsgs]);
 
-  const resetDashboard = () => setDashboardData(null);
+  // 개인 방 캔버스는 서버에 저장된 것도 비운다 (팀 채널은 다른 팀원 화면까지 지우지 않도록 그대로)
+  const resetDashboard = (tab) => {
+    setDashboardData(null);
+    if (tab === 'PRIVATE' && privateSessionIdRef.current) {
+      apiClient.put(`/api/v1/chats/session/${privateSessionIdRef.current}/canvas`, {}).catch(() => {});
+    }
+  };
 
   return {
     sessionId: teamSessionId,  // 팀 공유 등 기존 코드 호환용

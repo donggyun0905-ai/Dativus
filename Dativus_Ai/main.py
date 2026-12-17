@@ -412,6 +412,7 @@ async def chat_with_ai_stream(
             "expert_tools":         "도구 실행",
             # 공통 후처리
             "dashboard_select":     "대시보드 분석",
+            "dashboard_build":      "대시보드 그리기",
             "summary":              "문서 요약병",
             "critic":               "품질 검수 요원",
             "revision_agent":       "재작성 요원",
@@ -502,10 +503,13 @@ async def chat_with_ai_stream(
                                 current_final_answer = output["final_answer"]
 
                             # dashboard_select 노드에서 대시보드 데이터 캡처
-                            if node_name == "dashboard_select" and is_dict:
+                            if node_name in ("dashboard_select", "dashboard_build") and is_dict:
                                 d = output.get("dashboard_data")
                                 if d and isinstance(d, dict) and d.get("charts"):
                                     current_dashboard_data = d
+                                    # 검수 뒤에 만든 차트는 답 글을 보낸 다음에 보낸다
+                                    if node_name == "dashboard_build":
+                                        yield f"data: [DASHBOARD]{json.dumps(d, ensure_ascii=False)}\n\n"
 
                             agent_name = node_kor_name.get(node_name, node_name)
 

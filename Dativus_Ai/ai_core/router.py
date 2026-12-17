@@ -33,7 +33,8 @@ workflow.add_node("expert_tools",       expert_tools_node)   # ToolNode
 
 # 공통 후처리
 workflow.add_node("custom_agent_gate", custom_agent_gate_node)
-workflow.add_node("dashboard_select",  dashboard_select_node)
+workflow.add_node("dashboard_select",  dashboard_select_node)   # 답 속 차트 태그만 떼어 냄
+workflow.add_node("dashboard_build",   dashboard_build_node)    # 검수 통과한 최종 답으로 차트
 workflow.add_node("summary",           summary_node)
 workflow.add_node("persona_agent",     persona_agent_node)
 workflow.add_node("critic",            critic_node)
@@ -126,8 +127,9 @@ workflow.add_edge("persona_agent",     "critic")
 workflow.add_conditional_edges(
     "critic",
     check_critic_approval,
-    {"end": END, "revision": "revision_agent"}
+    {"end": "dashboard_build", "revision": "revision_agent"}
 )
+workflow.add_edge("dashboard_build", END)
 workflow.add_edge("revision_agent", "persona_agent")
 
 # recursion_limit: invoke 시 config로 전달 (LangGraph 1.x 방식)
