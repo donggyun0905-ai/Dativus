@@ -31,6 +31,17 @@ from ai_core.private import PLACEHOLDER as PRIVATE_PLACEHOLDER, is_private_turn,
 from database.memory import record_exchange as _record_exchange
 from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
+from ai_core import live_stream as _live
+from ai_core import review as _review
+import json
+
+
+def _leaks_rules(text: str) -> bool:
+    """바로 보내는 글에 내부 지시문이 새는지 (critic_node와 같은 기준)."""
+    from ai_core.nodes import get_dynamic_harness
+    from ai_core.prompts import EXPERT_OUTPUT_FORMAT, CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT
+    internal = "\n".join([get_dynamic_harness(), EXPERT_OUTPUT_FORMAT, CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT])
+    return _review.leaks_rules(text, internal)
 _graph_ensure()
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -413,10 +424,25 @@ async def chat_with_ai_stream(
         routed_agent = body.force_agent or ""   # 이번 턴을 맡은 경로 (기억 기록용)
         clarify_text = ""
 
+        # 일반 대화 답은 모델이 쓰는 글자를 바로 보낸다 (ai_core/live_stream.py)
+        live = _live.can_stream(inputs)
+        relay = _live.TokenRelay(leaks=_leaks_rules)
+
         async def run_langgraph():
             try:
-                async for event in langgraph_app.astream(inputs, config={"recursion_limit": RECURSION_LIMIT}):
-                    await queue.put(("event", event))
+                cfg = {"recursion_limit": RECURSION_LIMIT}
+                if live:
+                    async for mode, payload in langgraph_app.astream(inputs, config=cfg,
+                                                                     stream_mode=["updates", "messages"]):
+                        if mode == "messages":
+                            chunk, meta = payload
+                            await queue.put(("token", ((meta or {}).get("langgraph_node", ""),
+                                                       _live.chunk_text(chunk))))
+                        else:
+                            await queue.put(("event", payload))
+                else:
+                    async for event in langgraph_app.astream(inputs, config=cfg):
+                        await queue.put(("event", event))
             except Exception as e:
                 import traceback
                 traceback.print_exc()
@@ -451,6 +477,15 @@ async def chat_with_ai_stream(
                         yield f"data: [LOG]{data}\n\n"
                         yield "data: [DONE]\n\n"
                         break
+                    elif msg_type == "token":
+                        node, text = data
+                        out = relay.add(node, text)
+                        if out:
+                            if not relay.sent[len(out):]:   # 첫 글자: 진행 로그 대신 답이 보이기 시작
+                                _tracer.record_node_timing(_trace_id, "first_token",
+                                                           round((time.time() - start_time) * 1000))
+                            yield f"data: [TOK]{json.dumps(out, ensure_ascii=False)}\n\n"
+                        continue
                     elif msg_type == "event":
                         event = data
                         for node_name, output in event.items():
@@ -567,8 +602,14 @@ async def chat_with_ai_stream(
                                     await asyncio.sleep(0.01)
                                 # 스트리밍 전 경량 오염 클린업
                                 answer_to_stream = _clean_final_answer(current_final_answer)
-                                async for chunk in _stream_answer(answer_to_stream):
-                                    yield chunk
+                                if relay.streamed:
+                                    # 이미 글자를 바로 보냈다. 최종 답과 다를 때만 통째로 바꾼다
+                                    replace = relay.final(answer_to_stream)
+                                    if replace is not None:
+                                        yield f"data: [REPLACE]{json.dumps(replace, ensure_ascii=False)}\n\n"
+                                else:
+                                    async for chunk in _stream_answer(answer_to_stream):
+                                        yield chunk
                                 # 다중 에이전트 응답 — 각각 별도 버블로 순차 스트리밍
                                 for agent_resp in current_multi_agent_responses:
                                     await asyncio.sleep(0.1)

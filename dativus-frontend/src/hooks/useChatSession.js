@@ -375,6 +375,19 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
               finalLatency = parseFloat(logMsg.match(/소요 시간:\s*([\d.]+)초/)?.[1] || 0);
               finalTokens = parseInt(logMsg.match(/소모 토큰:\s*(\d+)/)?.[1] || 0);
             }
+          } else if (dataText.startsWith('[REPLACE]')) {
+            // 바로 보낸 글이 최종 답과 다를 때 서버가 최종 답으로 통째로 바꾸라고 알린다
+            try {
+              aiFullText = JSON.parse(dataText.substring(9));
+              setTargetMsgs(prev => {
+                if (prev.length === 0) return [{ sender: 'ai', text: aiFullText }];
+                const newMsgs = [...prev];
+                newMsgs[newMsgs.length - 1].text = aiFullText;
+                return newMsgs;
+              });
+            } catch (e) {
+              console.warn('REPLACE 파싱 실패:', e);
+            }
           } else if (dataText.startsWith('[AGENT_START:')) {
             if (currentAgentName && currentAgentText) {
               completedAgentResponses.push({ name: currentAgentName, text: currentAgentText });
@@ -392,7 +405,11 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
             }
           } else {
             if (showUI && aiFullText === '' && !inMultiAgent) setCurrentTrace('');
-            const chunk = dataText === '' ? '\n' : dataText;
+            // [TOK]은 모델이 쓰는 글자를 바로 보낸 것 (JSON 문자열이라 줄바꿈도 그대로)
+            let chunk = dataText === '' ? '\n' : dataText;
+            if (dataText.startsWith('[TOK]')) {
+              try { chunk = JSON.parse(dataText.substring(5)); } catch { chunk = ''; }
+            }
             if (!inMultiAgent) {
               aiFullText += chunk;
               setTargetMsgs(prev => {
