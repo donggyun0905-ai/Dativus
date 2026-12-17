@@ -7,7 +7,13 @@ const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
 // ── localStorage 캐시 헬퍼 ──────────────────────────────────────────────────
 // v3: v2 테스트 도중 오염된 캐시를 추가 무효화
-const CACHE_VERSION = 'v3';
+// v4: 서버가 '내 글' 여부(mine)를 주기 시작해서, 팀원 글이 내 글로 저장된 옛 캐시(v3)는 버린다
+const CACHE_VERSION = 'v4';
+try {
+  Object.keys(localStorage)
+    .filter(k => k.startsWith('dativus_chat_v3_'))
+    .forEach(k => localStorage.removeItem(k));
+} catch {}
 const sessionCacheKey = (sessionId) => `dativus_chat_${CACHE_VERSION}_${sessionId}`;
 
 function saveMsgs(key, msgs) {
@@ -27,6 +33,8 @@ function transformMsg(msg) {
     text:      content,
     agentName: senderName.startsWith('AGENT:') ? senderName.slice(6) : undefined,
     senderName: senderType === 'USER' ? senderName : undefined,
+    // 서버가 알려 준 '내 글' 여부 (없으면 이름으로 판단)
+    mine:      senderType === 'USER' && msg.mine !== undefined ? String(msg.mine) === 'true' : undefined,
   };
 }
 

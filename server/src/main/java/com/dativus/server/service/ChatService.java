@@ -267,6 +267,10 @@ public class ChatService {
             boolean isCustomAgent = msg.getSenderName() != null && msg.getSenderName().startsWith("AGENT:");
             if (msg.getSenderType().equals("USER")) {
                 m.put("sender", "user");
+                // 팀 방에서 새로고침해도 누가 쓴 글인지 구분되게 이름과 '내 글' 여부를 같이 보낸다
+                m.put("senderName", msg.getSenderName());
+                boolean mine = msg.getUser() != null && viewerId != null && viewerId.equals(msg.getUser().getId());
+                m.put("mine", String.valueOf(mine));
             } else if (isCustomAgent) {
                 m.put("sender", "custom_agent");
                 m.put("agentName", msg.getSenderName().substring(6)); // "AGENT:" 접두사 제거

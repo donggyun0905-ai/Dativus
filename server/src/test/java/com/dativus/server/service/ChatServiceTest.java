@@ -433,6 +433,28 @@ class ChatServiceTest {
         }
 
         @Test
+        @DisplayName("팀원 USER 메시지 → senderName과 mine=false, 내 메시지 → mine=true")
+        void userMessage_carriesAuthorAndMine() {
+            com.dativus.server.entity.User me = new com.dativus.server.entity.User();
+            org.springframework.test.util.ReflectionTestUtils.setField(me, "id", USER_ID);
+            com.dativus.server.entity.User mate = new com.dativus.server.entity.User();
+            org.springframework.test.util.ReflectionTestUtils.setField(mate, "id", UUID.randomUUID());
+            ChatMessage mine = newMessage("USER", "동균", "내 글", false, 0);
+            mine.setUser(me);
+            ChatMessage theirs = newMessage("USER", "민지", "팀원 글", false, 0);
+            theirs.setUser(mate);
+            given(chatMessageRepository.findBySessionIdAndIsPrivateOrderByCreatedAtAsc(SESSION_ID, false, USER_ID))
+                    .willReturn(List.of(mine, theirs));
+
+            List<Map<String, String>> result = chatService.getChatHistory(SESSION_ID.toString(), false, USER_ID);
+
+            assertThat(result.get(0).get("mine")).isEqualTo("true");
+            assertThat(result.get(0).get("senderName")).isEqualTo("동균");
+            assertThat(result.get(1).get("mine")).isEqualTo("false");
+            assertThat(result.get(1).get("senderName")).isEqualTo("민지");
+        }
+
+        @Test
         @DisplayName("LOCAL_AI 메시지 → sender: 'ai'")
         void aiMessage_senderIsAi() {
             ChatMessage msg = newMessage("LOCAL_AI", "AI 어시스턴트", "답변입니다.", false, 0);
