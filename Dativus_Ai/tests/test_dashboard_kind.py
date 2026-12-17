@@ -10,6 +10,9 @@ from ai_core.dashboard_kind import chart_ok, dashboard_kind
     ("PostgreSQL vs MySQL", "compare"),
     ("맥북과 그램 비교해줘", "compare"),
     ("Docker와 Podman 차이가 뭐야?", "compare"),
+    ("파이썬과 자바 중 뭐가 좋아", "compare"),
+    ("React랑 Vue 비교", "compare"),
+    ("스프링하고 장고 중에 어느 게 배우기 쉬워?", "compare"),
     ("React 장단점 알려줘", "compare"),
     ("한 달 토익 공부 계획 짜줘", "plan"),
     ("3주 여행 일정 세워줘", "plan"),
@@ -24,6 +27,8 @@ def test_wants_dashboard(q, want):
 @pytest.mark.parametrize("q", [
     "안녕", "이거 왜 이래?", "파이썬 리스트 뒤집는 법", "오늘 며칠이야?", "37 곱하기 43은?",
     "오늘 뭐 했어?", "내일 일정 알려줘", "이 링크 요약해줘", "회의 결과 정리해줘", "친구와 싸웠어",
+    "친구랑 볼 영화 추천해줘", "엄마랑 갈 맛집 추천", "팀원과 회의 중 뭐가 문제였지", "동생이랑 싸웠는데 어떻게 하지",
+    "오늘 서울 대 부산 경기 결과",
 ])
 def test_no_dashboard(q):
     assert dashboard_kind(q) == ""
