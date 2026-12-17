@@ -1,0 +1,20 @@
+{"id": "cl-clear-01", "category": "clarify", "query": "PostgreSQL이랑 MySQL 중에 결제 데이터 저장에는 뭐가 더 안전해?", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-02", "category": "clarify", "query": "3년 차 백엔드 개발자가 이직 준비할 때 읽을 책 세 권 추천해줘", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-03", "category": "clarify", "query": "Docker Compose랑 Kubernetes 차이 알려줘", "expect": {"agent_not": "clarify"}}
+{"id": "cl-clear-04", "category": "clarify", "query": "월 예산 20만 원으로 AWS에 작은 쇼핑몰을 올리려면 어떻게 하면 돼?", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-05", "category": "clarify", "query": "REST와 GraphQL을 모바일 앱 기준으로 비교해줘", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-06", "category": "clarify", "query": "파이썬에서 리스트 중복을 순서대로 지우려면 어떻게 해?", "expect": {"agent_not": "clarify", "agent": "coding_math_agent"}}
+{"id": "cl-clear-07", "category": "clarify", "query": "신입 2명 온보딩 일정을 2주로 잡으려는데 첫 주에 뭘 하면 좋을지 정해줘", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-08", "category": "clarify", "query": "TypeScript랑 JavaScript 중 5명짜리 새 프로젝트에는 어떤 게 좋아?", "expect": {"agent_not": "clarify", "agent": "expert_agent"}}
+{"id": "cl-clear-09", "category": "clarify", "query": "git rebase랑 merge는 뭐가 달라?", "expect": {"agent_not": "clarify"}}
+{"id": "cl-clear-10", "category": "clarify", "query": "SQL에서 같은 이메일로 가입한 회원을 찾으려면 어떻게 해야 해?", "expect": {"agent_not": "clarify", "agent": "coding_math_agent"}}
+{"id": "cl-clear-11", "category": "clarify", "query": "서울에서 부산까지 KTX랑 비행기 중 출장에는 어느 쪽이 나아?", "expect": {"agent_not": "clarify"}}
+{"id": "cl-clear-12", "category": "clarify", "query": "발표 시간이 10분일 때 슬라이드는 몇 장이 좋은지 정해줘", "expect": {"agent_not": "clarify"}}
+{"id": "cl-vague-01", "category": "clarify", "query": "저거 왜 안 돼?", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-02", "category": "clarify", "query": "그거 다시 해줘", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-03", "category": "clarify", "query": "둘 중에 골라줘", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-04", "category": "clarify", "query": "좋은 거 추천해줘", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-05", "category": "clarify", "query": "저게 맞는 거야?", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-06", "category": "clarify", "query": "뭐가 더 나아?", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-07", "category": "clarify", "query": "그게 무슨 뜻이야?", "expect": {"agent": "clarify"}}
+{"id": "cl-vague-08", "category": "clarify", "query": "비교해줘", "expect": {"agent": "clarify"}}

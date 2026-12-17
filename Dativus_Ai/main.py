@@ -21,11 +21,13 @@ from langchain_community.document_loaders import PyPDFLoader, TextLoader
 import uuid
 from pydantic import BaseModel
 from typing import Optional
+from ai_core import cards as _cards
 from ai_core.router import langgraph_app, RECURSION_LIMIT
 from ai_core.nodes import pop_pending_logs
 from ai_core import tracer as _tracer
 from database.graph_store import ensure_constraints as _graph_ensure, save_triples as graph_save_triples
 from ai_core.llms import local_llm as _local_llm
+from ai_core.private import PLACEHOLDER as PRIVATE_PLACEHOLDER, is_private_turn, mask_history
 from database.memory import record_exchange as _record_exchange
 from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
@@ -184,7 +186,8 @@ async def chat_with_ai(
     inputs = {
         "query": body.query,
         "workspace_id": workspace_id,
-        "user_id": user_id
+        "user_id": user_id,
+        "is_private": True,   # Dati 전용 창구라 본인만 본다
     }
     result = await asyncio.to_thread(langgraph_app.invoke, inputs, {"recursion_limit": RECURSION_LIMIT})
 
@@ -222,6 +225,8 @@ def _remember_exchange(workspace_id, user_id, query: str, answer: str, agent: st
     """이번 턴을 단기 기억에 적고 Brain_Data로 보낸다. 응답을 막지 않도록 백그라운드 스레드에서."""
     if not workspace_id or not answer:
         return
+    if is_private_turn(query, answer, agent):
+        answer = PRIVATE_PLACEHOLDER   # 단기 기억은 외부 LLM 문맥에 들어간다
     import threading as _th
     _th.Thread(
         target=_record_exchange,
@@ -365,7 +370,8 @@ async def chat_with_ai_stream(
             "query": body.query,
             "workspace_id": workspace_id,
             "user_id": user_id,
-            "history": body.history,
+            "is_private": body.is_private,
+            "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",
             "custom_agent_prompt": body.target_agent_prompt or "",
@@ -386,6 +392,7 @@ async def chat_with_ai_stream(
             "general_agent":        "일반 대화병",
             "code_search":          "레퍼런스 검색병",
             "coding_math_agent":    "코딩/수학 전문병",
+            "records_agent":        "내 기록 담당",
             # Phase 1 검색 인텔리전스 노드
             "query_rewriter":       "쿼리 재작성",
             "selective_search":     "선택적 검색",
@@ -470,7 +477,7 @@ async def chat_with_ai_stream(
                             if node_name == "supervisor" and is_dict:
                                 target = output.get("target_agent_name", "")
                                 routed_agent = target or routed_agent
-                                if target in ("general_agent", "expert_agent", "coding_math_agent"):
+                                if target in _cards.NAMES:
                                     yield f"data: [ROUTE]{target}\n\n"
                                     _tracer.record_routing(_trace_id, target)
                                 yield f"data: [LOG]🟢 [{agent_name}] 작전 수행 완료.\n\n"

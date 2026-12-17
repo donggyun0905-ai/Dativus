@@ -1,0 +1,24 @@
+{"id": "ch-vague-01", "category": "clarify", "query": "이거 왜 이래?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-02", "category": "clarify", "query": "어떤 거 써야 할까?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-03", "category": "clarify", "query": "그거 좀 설명해줘", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-04", "category": "clarify", "query": "뭘 써야 돼?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-05", "category": "clarify", "query": "이것도 바꿔줘", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-06", "category": "clarify", "query": "어떻게 하면 좋을까?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-07", "category": "clarify", "query": "어느 쪽이 좋아?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-08", "category": "clarify", "query": "저거 고쳐줘", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-09", "category": "clarify", "query": "이거랑 그거 차이가 뭐야?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-10", "category": "clarify", "query": "하나만 골라줘", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-11", "category": "clarify", "query": "그거 얼마야?", "expect": {"agent": "clarify"}}
+{"id": "ch-vague-12", "category": "clarify", "query": "이게 최선이야?", "expect": {"agent": "clarify"}}
+{"id": "ch-clear-01", "category": "clarify", "query": "장마철에 신을 운동화 추천해줘", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-02", "category": "clarify", "query": "Redis랑 Memcached 중 세션 저장에는 뭐가 나아?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-03", "category": "clarify", "query": "엑셀 파일 두 개를 합치려면 어떻게 해?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-04", "category": "clarify", "query": "Airflow DAG가 자꾸 실패하는데 어떻게 하면 좋을까?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-05", "category": "clarify", "query": "맥북 에어랑 프로 중에 개발용으로 하나만 골라줘", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-06", "category": "clarify", "query": "Spark랑 Flink 차이가 뭐야?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-07", "category": "clarify", "query": "팀 회의 시간을 정해줘, 월수금 오전만 돼", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-08", "category": "clarify", "query": "이 문장 영어로 바꿔줘: 내일 회의는 3시입니다", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-09", "category": "clarify", "query": "노트북 배터리가 빨리 닳는데 이게 정상이야?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-10", "category": "clarify", "query": "Parquet이랑 CSV 비교해줘", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-11", "category": "clarify", "query": "이직 면접에서 연봉 얘기는 어떻게 하면 돼?", "expect": {"agent_not": "clarify"}}
+{"id": "ch-clear-12", "category": "clarify", "query": "ClickHouse에서 중복을 없애려면 뭘 써야 해?", "expect": {"agent_not": "clarify"}}

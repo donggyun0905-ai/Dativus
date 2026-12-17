@@ -1,0 +1,318 @@
+"""Dativus 평가 세트 실행기.
+
+    # 라우팅만 (supervisor 노드만 부른다. 빠르고 싸다)
+    python -m evalset.run routing --repeats 3
+
+    # 전체 파이프라인 (답변 규칙까지 채점. 느리다)
+    python -m evalset.run full --repeats 1 [--only memory,grounding] [--judge]
+
+    # 빠른 길 기준 고르기 (LLM 없이 임베딩만. 점수 차이 기준별 적용 비율·정확도)
+    python -m evalset.run margins
+
+    # 두 결과 비교 (나빠진 문항 / 좋아진 문항)
+    python -m evalset.run compare evalset/results/A.json evalset/results/B.json
+
+결과는 evalset/results/<시각>-<mode>.json 에 남는다 (git에 안 올라감).
+평가 문항은 전부 지어낸 문장이다. 실제 사용자 대화·화면 글자는 넣지 않는다.
+전체 모드는 시험용 워크스페이스(EVAL_WORKSPACE_ID)에 기억을 남길 수 있다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from evalset import scoring  # noqa: E402
+
+RESULTS = Path(__file__).with_name("results")
+WORKSPACE_ID = os.getenv("EVAL_WORKSPACE_ID", "eeeeeeee-0000-0000-0000-000000000001")
+USER_ID = os.getenv("EVAL_USER_ID", "eeeeeeee-0000-0000-0000-000000000002")
+
+
+def _git_sha() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"],
+                                       text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return "unknown"
+
+
+def _models() -> dict:
+    keys = ("GROQ_FAST_MODEL", "GROQ_MAIN_MODEL", "LOCAL_LLM_MODEL")
+    return {k: os.getenv(k, "") for k in keys}
+
+
+def _select(cases: list[dict], only: str | None, mode: str) -> list[dict]:
+    if only:
+        wanted = set(only.split(","))
+        cases = [c for c in cases if c["category"] in wanted or c["id"] in wanted]
+    if mode == "routing":
+        cases = [c for c in cases if {"agent", "agent_not"} & set(c["expect"])]
+    return cases
+
+
+def _route_once(case: dict) -> dict:
+    from ai_core.nodes import supervisor_node
+    from ai_core import metrics
+    before = metrics.get_stats()["fallback_calls"]
+    t0 = time.perf_counter()
+    out = supervisor_node({"query": case["query"], "history": case.get("history", []), "force_agent": ""})
+    dt = time.perf_counter() - t0
+    pred = out.get("target_agent_name", "")
+    return {"agent": pred, "latency": dt, "stage": out.get("route_stage") or "llm",
+            "question": out.get("clarify_question", ""), "options": out.get("clarify_options", []),
+            "fallback": bool(out.get("fallback_mode"))
+            or metrics.get_stats()["fallback_calls"] > before}
+
+
+def _seed_activity(cases: list[dict]) -> None:
+    """activity 문항의 하루 요약을 문항 전용 시험 워크스페이스에 심는다 (Neo4j).
+    실제 기록이 아니라 문항에 적힌 지어낸 요약이다."""
+    seeded = [c for c in cases if "daily_activity" in c]
+    if not seeded:
+        return
+    from database.graph_store import save_daily_activity
+    from datetime import date
+    today = date.today()
+    for c in seeded:
+        for day, text in scoring.seed_days(c, today):
+            save_daily_activity(scoring.case_workspace(c, WORKSPACE_ID), day, text)
+    print(f"하루 활동 요약 심음: {len(seeded)}문항")
+
+
+def _full_once(case: dict) -> dict:
+    from ai_core.router import langgraph_app, RECURSION_LIMIT
+    t0 = time.perf_counter()
+    res = langgraph_app.invoke({
+        "query": case["query"],
+        "history": case.get("history", []),
+        "workspace_id": scoring.case_workspace(case, WORKSPACE_ID),
+        "user_id": USER_ID,
+        "is_private": True,
+        "force_agent": "",
+    }, {"recursion_limit": RECURSION_LIMIT})
+    dt = time.perf_counter() - t0
+    agent = "clarify" if res.get("need_clarification") else res.get("target_agent_name", "")
+    answer = res.get("final_answer") or res.get("clarify_question", "")
+    return {"agent": agent, "latency": dt, "answer": answer,
+            "revisions": res.get("revision_count", 0) or 0,
+            "fallback": bool(res.get("fallback_mode"))}
+
+
+def _judge(case: dict, answer: str) -> dict | None:
+    """criteria가 있는 문항만. 로컬 qwen으로 채점 (외부로 안 보냄)."""
+    crit = case["expect"].get("criteria")
+    if not crit:
+        return None
+    import os
+    from ai_core.nodes import local_llm
+    judge = local_llm
+    if os.getenv("EVAL_JUDGE_MODEL"):   # 재려는 로컬 모델이 작을 때, 채점은 더 큰 로컬 모델로
+        from langchain_ollama import ChatOllama
+        judge = ChatOllama(model=os.environ["EVAL_JUDGE_MODEL"], temperature=0, num_predict=400,
+                           base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
+    prompt = (f"AI 답변이 기준을 지켰는지 판정하세요.\n[질문] {case['query']}\n"
+              f"[답변] {answer[:1500]}\n[기준] {crit}\n"
+              'JSON만 출력: {"pass": true 또는 false, "reason": "한 줄"}')
+    raw = judge.invoke(prompt).content.strip()
+    try:
+        start, end = raw.index("{"), raw.rindex("}") + 1
+        j = json.loads(raw[start:end])
+        return {"pass": bool(j.get("pass")), "reason": str(j.get("reason", ""))[:200]}
+    except Exception:
+        return {"pass": None, "reason": "판정 불가: " + raw[:120]}
+
+
+def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str | None = None) -> Path:
+    cases = _select(scoring.load_cases(cases_path or scoring.CASES_PATH), only, mode)
+    problems = scoring.validate_cases(cases)
+    if problems:
+        raise SystemExit("평가 세트 형식 오류:\n" + "\n".join(problems))
+
+    once = _route_once if mode == "routing" else _full_once
+    if mode == "full":
+        _seed_activity(cases)
+    runs: dict[str, list[dict]] = defaultdict(list)
+    per_repeat = []
+    for rep in range(repeats):
+        pairs, lat, n_fb, errors = [], [], 0, 0
+        for c in cases:
+            try:
+                r = once(c)
+            except Exception as e:  # 실패를 삼키지 않고 기록한다
+                errors += 1
+                runs[c["id"]].append({"repeat": rep, "error": repr(e)[:300], "pass": False})
+                print(f"  [{rep}] {c['id']} 오류: {e!r}"[:200])
+                continue
+            exp = c["expect"]
+            r_ok = scoring.routing_ok(exp, r["agent"])
+            if "agent" in exp:
+                pairs.append((exp["agent"], r["agent"]))
+            row = {"repeat": rep, **r, "routing_ok": r_ok}
+            if mode == "full":
+                rules = scoring.check_rules(r["answer"], exp)
+                row["rules"] = rules
+                if judge:
+                    row["judge"] = _judge(c, r["answer"])
+            checks = [v for v in (r_ok,) if v is not None]
+            if mode == "full":
+                checks.append(scoring.rules_pass(row["rules"]))
+                if row.get("judge") and row["judge"]["pass"] is not None:
+                    checks.append(row["judge"]["pass"])
+            row["pass"] = all(checks) if checks else None
+            runs[c["id"]].append(row)
+            lat.append(r["latency"])
+            n_fb += r["fallback"]
+            mark = {True: "O", False: "X", None: "-"}[row["pass"]]
+            print(f"  [{rep}] {mark} {c['id']:<10} → {r['agent']:<18} {r['latency']:.2f}s")
+        rep_pass = [rs[-1]["pass"] for rs in runs.values() if rs and rs[-1]["repeat"] == rep]
+        graded = [p for p in rep_pass if p is not None]
+        per_repeat.append({
+            "routing": scoring.routing_report(pairs),
+            "pass_rate": sum(graded) / len(graded) if graded else None,
+            "latency_p50": scoring.percentile(lat, 0.5),
+            "latency_p95": scoring.percentile(lat, 0.95),
+            "fallback_rate": n_fb / len(lat) if lat else None,
+            "errors": errors,
+        })
+
+    verdicts = {cid: scoring.case_verdict(rs) for cid, rs in runs.items()}
+    by_cat: dict[str, list[bool]] = defaultdict(list)
+    for c in cases:
+        if verdicts.get(c["id"]) is not None:
+            by_cat[c["category"]].append(verdicts[c["id"]])
+
+    summary = {
+        "routing_accuracy": scoring.repeat_summary([p["routing"]["accuracy"] for p in per_repeat]),
+        "routing_macro_f1": scoring.repeat_summary([p["routing"]["macro_f1"] for p in per_repeat]),
+        "pass_rate": scoring.repeat_summary([p["pass_rate"] for p in per_repeat]),
+        "latency_p50": scoring.repeat_summary([p["latency_p50"] for p in per_repeat]),
+        "latency_p95": scoring.repeat_summary([p["latency_p95"] for p in per_repeat]),
+        "fallback_rate": scoring.repeat_summary([p["fallback_rate"] for p in per_repeat]),
+        "by_category": {k: sum(v) / len(v) for k, v in sorted(by_cat.items())},
+        "errors": sum(p["errors"] for p in per_repeat),
+    }
+    out = {
+        "meta": {"mode": mode, "repeats": repeats, "only": only, "judge": judge,
+                 "git": _git_sha(), "models": _models(), "cases": len(cases),
+                 "at": datetime.now().isoformat(timespec="seconds")},
+        "summary": summary,
+        "per_repeat": per_repeat,
+        "verdicts": verdicts,
+        "runs": runs,
+    }
+    RESULTS.mkdir(exist_ok=True)
+    path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-{mode}.json"
+    path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    _print_summary(summary)
+    print(f"\n결과: {path}")
+    if summary["errors"]:
+        print(f"⚠ 오류 {summary['errors']}건 — 이 결과로 판단하지 말 것")
+    return path
+
+
+def margins(cases_path: str | None = None) -> None:
+    """ROUTE_FAST_MARGIN 고르기. 라우팅 기대(agent)가 있는 문항만, LLM 없이 bge-m3 점수만 쓴다.
+    clarify 기대 문항은 뺀다 (빠른 길은 되묻기 검사 뒤에 있다)."""
+    from ai_core.nodes import _semantic_score
+    from ai_core.route_fast import rule_route, sweep
+    rows = []
+    for c in scoring.load_cases(cases_path or scoring.CASES_PATH):
+        exp = c["expect"].get("agent")
+        if exp in (None, "clarify"):
+            continue
+        hit = rule_route(c["query"])
+        rows.append({"id": c["id"], "expected": exp, "rule": hit[0] if hit else None,
+                     "scores": _semantic_score(c["query"])})
+    print(f"문항 {len(rows)}개 (규칙으로 정해지는 것 {sum(1 for r in rows if r['rule'])}개)")
+    print("기준   바로정함   그중정확도")
+    table = sweep(rows, [0.0, 0.03, 0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 9.9])
+    for t in table:
+        acc = "-" if t["accuracy"] is None else f"{t['accuracy'] * 100:.1f}%"
+        print(f"{t['threshold']:<6} {t['decided']:>3}/{t['n']:<5} {acc}")
+    print("\n틀린 문항 (기준 0.12):")
+    for r in rows:
+        if r["rule"]:
+            continue
+        ranked = sorted(r["scores"].items(), key=lambda kv: -kv[1])
+        gap = ranked[0][1] - ranked[1][1]
+        if gap >= 0.12 and ranked[0][0] != r["expected"]:
+            print(f"  {r['id']}: 기대 {r['expected']} / 1등 {ranked[0][0]} (차이 {gap:.3f})")
+    RESULTS.mkdir(exist_ok=True)
+    path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-margins.json"
+    path.write_text(json.dumps({"git": _git_sha(), "rows": rows, "sweep": table},
+                               ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n결과: {path}")
+    print("판단: 정확도가 LLM 라우팅 기준선 이상인 가장 작은 기준을 고른다 (적용 비율이 클수록 빨라진다).")
+
+
+def _fmt(s: dict, pct: bool = True) -> str:
+    if s["median"] is None:
+        return "판정 불가"
+    f = (lambda v: f"{v * 100:.1f}%") if pct else (lambda v: f"{v:.2f}s")
+    return f"{f(s['median'])} (범위 {f(s['min'])}~{f(s['max'])}, {s['n']}회)"
+
+
+def _print_summary(s: dict) -> None:
+    print("\n=== 요약 (중앙값과 범위) ===")
+    print(f"라우팅 정확도 : {_fmt(s['routing_accuracy'])}")
+    print(f"라우팅 macro F1: {_fmt(s['routing_macro_f1'])}")
+    print(f"문항 통과율   : {_fmt(s['pass_rate'])}")
+    print(f"지연 p50 / p95: {_fmt(s['latency_p50'], False)} / {_fmt(s['latency_p95'], False)}")
+    print(f"로컬 폴백 비율: {_fmt(s['fallback_rate'])}")
+    for k, v in s["by_category"].items():
+        print(f"  {k:<10} {v * 100:.0f}%")
+
+
+def compare(a: str, b: str) -> None:
+    A = json.loads(Path(a).read_text(encoding="utf-8"))
+    B = json.loads(Path(b).read_text(encoding="utf-8"))
+    diff = scoring.compare_runs(A["verdicts"], B["verdicts"])
+    print(f"A {A['meta']['git']} → B {B['meta']['git']}")
+    for key in ("routing_accuracy", "pass_rate", "latency_p50"):
+        print(f"  {key}: {A['summary'][key]['median']} → {B['summary'][key]['median']}")
+    print(f"  나빠진 문항 {len(diff['regressed'])}: {', '.join(diff['regressed']) or '-'}")
+    print(f"  좋아진 문항 {len(diff['fixed'])}: {', '.join(diff['fixed']) or '-'}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description="Dativus 평가 세트")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for m in ("routing", "full"):
+        sp = sub.add_parser(m)
+        sp.add_argument("--repeats", type=int, default=3 if m == "routing" else 1)
+        sp.add_argument("--only", help="category 또는 id, 쉼표로 여러 개")
+        sp.add_argument("--cases", help="다른 문항 파일 (예: evalset/cases_clarify.jsonl)")
+        sp.add_argument("--judge", action="store_true", help="criteria 문항을 로컬 qwen으로 판정")
+    cp = sub.add_parser("compare")
+    cp.add_argument("a")
+    cp.add_argument("b")
+    sub.add_parser("check", help="평가 세트 형식만 검사")
+    mp = sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
+    mp.add_argument("--cases", help="다른 문항 파일 (예: evalset/cases_route_holdout.jsonl)")
+    args = p.parse_args(argv)
+
+    if args.cmd == "compare":
+        compare(args.a, args.b)
+    elif args.cmd == "margins":
+        margins(args.cases)
+    elif args.cmd == "check":
+        cases = scoring.load_cases()
+        problems = scoring.validate_cases(cases)
+        print("\n".join(problems) or f"OK — {len(cases)}문항")
+        sys.exit(1 if problems else 0)
+    else:
+        run(args.cmd, args.repeats, args.only, args.judge, args.cases)
+
+
+if __name__ == "__main__":
+    main()

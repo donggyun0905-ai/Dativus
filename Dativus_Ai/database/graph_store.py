@@ -609,6 +609,7 @@ def load_semantic_facts(workspace_id: str, limit: int = 10) -> str:
         result = session.run(
             """
             MATCH (f:SemanticFact {workspace_id: $ws})
+            WHERE f.fact_type <> 'daily_activity'  // 활동 기록은 외부 LLM 문맥에 넣지 않는다 (records_agent만 읽음)
             RETURN f.fact_type AS ft, f.content AS content
             ORDER BY f.updated_at DESC
             LIMIT $limit
@@ -639,7 +640,8 @@ def load_semantic_facts_for_query(workspace_id: str, query: str, model, limit: i
         return ""
     with _get_driver().session() as session:
         result = session.run(
-            "MATCH (f:SemanticFact {workspace_id: $ws}) RETURN f.fact_type AS ft, f.content AS content",
+            "MATCH (f:SemanticFact {workspace_id: $ws}) WHERE f.fact_type <> 'daily_activity' "
+            "RETURN f.fact_type AS ft, f.content AS content",
             ws=workspace_id,
         )
         rows = result.data()

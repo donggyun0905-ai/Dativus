@@ -111,7 +111,7 @@ def record_exchange(
 
 def days_in_query(query: str, today=None) -> list[str]:
     """질문에 날짜를 가리키는 말이 있으면 그 날짜들 (YYYY-MM-DD). 하루 활동 요약을 꺼낼 때 쓴다.
-    오늘 / 어제 / 그제·그저께 / N일 전 / 이번 주·요즘(최근 7일)"""
+    오늘 / 어제 / 그제·그저께 / N일 전 / 이번 주·요즘(최근 7일) / 지난주(지난 월~일)"""
     import datetime as _dt
     import re as _re
     q = query or ""
@@ -127,6 +127,9 @@ def days_in_query(query: str, today=None) -> list[str]:
         days.append(today - _dt.timedelta(days=int(m.group(1))))
     if _re.search(r"이번\s*주|요즘|최근|지난\s*며칠", q):
         days.extend(today - _dt.timedelta(days=i) for i in range(7))
+    if _re.search(r"지난\s*주|저번\s*주", q):
+        monday = today - _dt.timedelta(days=today.weekday() + 7)
+        days.extend(monday + _dt.timedelta(days=i) for i in range(7))
     return sorted({d.isoformat() for d in days})
 
 
@@ -142,16 +145,7 @@ def recall(workspace_id: str, query: str | None = None, model=None,
                                                  min_score=min_score, min_margin=min_margin)
     else:
         semantic = load_semantic_facts(workspace_id, limit=semantic_limit)
-    # "어제 뭐 했지?"처럼 날짜를 물으면 그날 활동 요약(Brain_Data 밤 정리)을 같이 넣는다
-    days = days_in_query(query or "")
-    if days:
-        try:
-            daily = load_daily_activity(workspace_id, days)
-        except Exception as e:  # Neo4j가 잠깐 안 돼도 대화는 계속
-            print(f"🧠 [DailyActivity] 읽기 실패: {e}")
-            daily = ""
-        if daily:
-            semantic = f"{semantic}\n{daily}".strip()
+    # 하루 활동 요약은 여기서 넣지 않는다. 이 문맥은 외부 LLM으로 가기 때문이다 → ai_core/records.py (로컬 모델)
     return episodic, semantic
 
 

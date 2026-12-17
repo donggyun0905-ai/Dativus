@@ -18,6 +18,8 @@ class AgentState(TypedDict):
     target_agent_name: str  # Supervisor가 배정한 부서 (general_agent, expert_agent, coding_math_agent)
     force_agent: str       # 사용자가 수동 선택한 부서 (있으면 supervisor 스킵)
     fallback_mode: bool  # 🚨 외부 API(Groq) 토큰 소진 시 True로 변환 (전면 로컬 모드 발동)
+    limited: bool        # 정해진 짧은 답으로 끝난 요청: Groq 하루 한도 소진, 내부 지시문 거절 (검수·말투·대시보드 생략)
+    route_stage: str     # 라우팅을 정한 단계: rule / margin (빠른 길) — 비어 있으면 LLM
 
     # ==========================================
     # 🗂️ 3. 데이터 수집함 (전문 대화병 / 코딩 대화병 전용)
@@ -35,6 +37,7 @@ class AgentState(TypedDict):
     # ==========================================
     # 📊 4. 융합 및 대시보드 (Summary & Dashboard)
     # ==========================================
+    is_private: bool  # 개인 공간인지 (팀 채널에서는 활동 기록을 답하지 않는다)
     existing_dashboard: dict  # 프론트엔드가 보낸 현재 캔버스 데이터 (병합용)
     dashboard_data: dict  # 프론트엔드 대시보드 렌더링용 JSON 데이터
 
