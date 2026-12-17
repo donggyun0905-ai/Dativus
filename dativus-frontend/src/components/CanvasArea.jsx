@@ -174,8 +174,35 @@ function ScorecardCard({ chart }) {
   );
 }
 
+// 비교·계획 표: rows가 줄마다 칸 배열. 글이 길 수 있어 줄바꿈한다
+function RowsTableCard({ chart }) {
+  const cols = chart.columns || [];
+  return (
+    <ChartWrapper accentColor={PALETTE[1]} title={chart.title}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', tableLayout: 'fixed' }}>
+        <thead>
+          <tr>{cols.map((c, j) => (
+            <th key={j} style={{ textAlign: 'left', color: '#888', fontWeight: 600, padding: '4px 6px', borderBottom: '1px solid #eee', wordBreak: 'keep-all' }}>{c}</th>
+          ))}</tr>
+        </thead>
+        <tbody>
+          {chart.rows.map((row, i) => (
+            <tr key={i}>{row.map((cell, j) => (
+              <td key={j} style={{
+                padding: '6px', borderBottom: '1px solid #f5f5f5', color: j === 0 ? '#666' : '#333',
+                fontWeight: j === 0 ? 600 : 400, verticalAlign: 'top', wordBreak: 'keep-all', overflowWrap: 'anywhere', lineHeight: 1.5,
+              }}>{cell}</td>
+            ))}</tr>
+          ))}
+        </tbody>
+      </table>
+    </ChartWrapper>
+  );
+}
+
 // 표: 작업 대시보드의 '가장 오래 본 창' 같은 목록. columns가 없으면 이름/값 두 칸
 function TableCard({ chart }) {
+  if (Array.isArray(chart.rows)) return <RowsTableCard chart={chart} />;
   const cols = chart.columns || ['항목', '값'];
   const keys = cols.length >= 3 ? ['name', 'place', 'value'] : ['name', 'value'];
   return (

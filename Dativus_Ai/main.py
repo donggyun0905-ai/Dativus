@@ -619,7 +619,8 @@ async def chat_with_ai_stream(
                                         yield chunk
                                     yield f"data: [AGENT_END]\n\n"
                                     await asyncio.sleep(0.05)
-                            elif node_name == "greeting" and is_dict and "final_answer" in output:
+                            elif node_name in ("greeting", "records_agent") and is_dict and "final_answer" in output:
+                                # 검수를 거치지 않고 끝나는 길 (인사, 내 기록): 여기서 바로 보낸다
                                 answer_to_stream = _clean_final_answer(current_final_answer)
                                 async for chunk in _stream_answer(answer_to_stream):
                                     yield chunk
