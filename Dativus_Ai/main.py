@@ -1030,6 +1030,32 @@ async def screen_pick(body: ScreenPickRequest, token_payload: dict = Depends(ver
 
 
 
+
+# ── Dati 화면 도우미 (오류 설명·긴 글 요약·복사한 글 정리) ──────────────
+# 화면·탭·복사한 글은 로컬 qwen으로만 처리한다. Groq로 보내지 않는다. 받은 글은 로그에 남기지 않는다.
+from ai_core import dati_assist as _dati_assist
+
+
+class DatiAssistRequest(BaseModel):
+    task: str            # error | summary | rewrite
+    text: str
+    style: str = ""      # rewrite일 때: 요약, 영어, 한국어, 일본어, 존댓말, 반말, 업무용, 맞춤법
+
+
+@app.post("/api/v1/dati/assist")
+@limiter.limit("20/minute")
+async def dati_assist(request: Request, body: DatiAssistRequest, token_payload: dict = Depends(verify_token)):
+    try:
+        r = await asyncio.to_thread(_dati_assist.run, body.task, body.text, body.style, _local_llm)
+    except _dati_assist.AssistError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # noqa: BLE001 - 로컬 모델이 꺼져 있는 등
+        print(f"🧩 [DatiAssist] 로컬 모델 실패: {type(e).__name__}")
+        raise HTTPException(status_code=503, detail="로컬 모델이 응답하지 않아요")
+    print(f"🧩 [DatiAssist] {body.task} {len(body.text)}자 → {len(r['result'])}자")
+    return r
+
+
 # ── P2: 답변 만족도 ─────────────────────────────────────────────
 def _feedback_encode(texts):
     from ai_core.nodes import model as _m
