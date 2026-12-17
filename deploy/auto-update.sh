@@ -14,7 +14,8 @@ ENV_FILE="${AUTO_UPDATE_ENV:-$HERE/auto-update.env}"
 STATE="${STATE_DIR:-$HOME/.dati-auto-update}"
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
-flock -n 9 || { echo "이미 도는 중 (잠금을 쥔 프로세스: fuser -v $STATE/lock)"; exit 0; }
+# 같은 잠금을 쓰는 다른 작업(홈랩 cron 등)과 시각이 겹치면 잠깐 기다린다 (LOCK_WAIT초, 기본 120)
+flock -w "${LOCK_WAIT:-120}" 9 || { echo "이미 도는 중 (잠금을 쥔 프로세스: fuser -v $STATE/lock)"; exit 0; }
 
 # 띄우는 명령은 잠금 파일(9번)을 닫고, 최대 UP_TIMEOUT 동안만 돌린다.
 # 닫지 않으면 그 명령이 남긴 백그라운드 프로세스가 잠금을 물려받아, 스크립트가 끝나도
