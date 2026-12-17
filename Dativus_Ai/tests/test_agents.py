@@ -50,7 +50,7 @@ def test_from_segments():
         _seg("chrome", "2026-12-15 13:00:00", 600, host="www.youtube.com", cat="video"),
         _seg("dati", "2026-12-16 09:40:00", 900), _seg("chrome", "2026-12-16 09:50:00", 5, host="a.com")])
     # Dati 자신과 15초 미만은 뺀다
-    assert [(i.name, i.minutes, i.site) for i in rec.items] == [("Code", 90, False), ("youtube.com", 10, True)]
+    assert [(i.name, i.minutes, i.site) for i in rec.items] == [("VS Code", 90, False), ("youtube.com", 10, True)]
     assert rec.cats == {"작업": 90, "영상": 10} and not rec.partial
     assert not records.from_segments([])
     assert "youtube.com, 10분" in records.answer("어제 제일 오래 본 사이트가 뭐야?", "어제", rec)
@@ -124,7 +124,7 @@ def test_gather_tells_empty_from_failure(monkeypatch):
     monkeypatch.setattr(wd, "is_enabled", lambda: True)
     monkeypatch.setattr(wd, "fetch_segments", lambda *a, **k: [_seg("Code", "2026-12-15 10:00:00", 3600)])
     monkeypatch.setattr(graph_store, "load_daily_activity", lambda ws, d: "[daily_activity] [2026-12-15] 요약 1시간")
-    assert records.gather("w", "u", "어제 뭐 했지?", today)[0].items[0].name == "Code"
+    assert records.gather("w", "u", "어제 뭐 했지?", today)[0].items[0].name == "VS Code"
 
     def boom(*a, **k):
         raise OSError("down")
