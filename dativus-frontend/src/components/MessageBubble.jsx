@@ -72,10 +72,11 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
 
   const isCustomAgent = msg.sender === 'custom_agent';
   const myName = localStorage.getItem('username') || '나';
-  const isMyMessage = msg.sender === 'user' && (!msg.senderName || msg.senderName === myName);
+  const isMyMessage = msg.sender === 'user'
+    && (msg.mine !== undefined ? msg.mine : (!msg.senderName || msg.senderName === myName));
   const isOtherUser = msg.sender === 'user' && !isMyMessage;
   const senderLabel = msg.sender === 'user'
-    ? (msg.senderName && msg.senderName !== myName ? msg.senderName : (isPrivate ? `${myName} (비밀)` : myName))
+    ? (!isMyMessage ? (msg.senderName || '팀원') : (isPrivate ? `${myName} (비밀)` : myName))
     : isCustomAgent ? msg.agentName
     : (isPrivate ? 'AI 어시스턴트 (비밀)' : 'AI 어시스턴트');
 
