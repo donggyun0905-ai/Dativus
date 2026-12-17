@@ -14,7 +14,12 @@ ENV_FILE="${AUTO_UPDATE_ENV:-$HERE/auto-update.env}"
 STATE="${STATE_DIR:-$HOME/.dati-auto-update}"
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
-flock -n 9 || { echo "이미 도는 중"; exit 0; }
+flock -n 9 || { echo "이미 도는 중 (잠금을 쥔 프로세스: fuser -v $STATE/lock)"; exit 0; }
+
+# 띄우는 명령은 잠금 파일(9번)을 닫고, 최대 UP_TIMEOUT 동안만 돌린다.
+# 닫지 않으면 그 명령이 남긴 백그라운드 프로세스가 잠금을 물려받아, 스크립트가 끝나도
+# 다음 실행이 계속 '이미 도는 중'으로 건너뛴다 (2026-12-17 서버에서 반영이 멈춘 원인 후보)
+run_up() { timeout "${UP_TIMEOUT:-30m}" bash -c "$1" 9>&-; }
 
 log() { echo "[auto-update] $(date '+%F %T') $*"; }
 
@@ -43,14 +48,14 @@ update_repo() {   # $1 이름  $2 폴더  $3 띄우는 명령  $4 건강 확인 
     log "$name: main으로 바로 못 넘어감 (서버 쪽 커밋이 있음). 건너뜀"; return 1
   fi
   log "$name: ${cur:0:7} → ${new:0:7} 다시 띄우는 중"
-  if bash -c "$up" && healthy "$health"; then
+  if run_up "$up" && healthy "$health"; then
     log "$name: 완료 ${new:0:7}"
     return 0
   fi
   log "$name: 실패. ${cur:0:7}로 되돌림, ${new:0:7}은 다시 받지 않음"
   echo "$new" >> "$STATE/bad-commits"
   git reset -q --hard "$cur"
-  bash -c "$up" && healthy "$health" && log "$name: 되돌리기 완료" || log "$name: 되돌리기도 실패. 손으로 확인 필요"
+  run_up "$up" && healthy "$health" && log "$name: 되돌리기 완료" || log "$name: 되돌리기도 실패. 손으로 확인 필요"
   return 1
 }
 
