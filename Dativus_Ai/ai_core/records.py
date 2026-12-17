@@ -75,9 +75,13 @@ def _merge(items: list[Item]) -> list[Item]:
     return sorted((first[n]._replace(minutes=m) for n, m in total.items()), key=lambda i: -i.minutes)
 
 
+# Dati가 붙여 보내는 구간 종류 코드 → 한국어 (작업 대시보드는 2026-12-16에 더 잘게 나눠서 따로 둔다)
+CATEGORY_KO = {"work": "작업", "ai_chat": "AI 대화", "video": "영상", "game": "게임", "other": "기타", "": "기타"}
+
+
 def from_segments(segments: list[dict]) -> Records:
     """창·탭 구간 → 앱·사이트별, 종류별 시간."""
-    from ai_core.work_dashboard import CATEGORY_KO, _clean, _place
+    from ai_core.work_dashboard import _clean, _place
     items, cats = [], defaultdict(float)
     for s in _clean(segments):
         m = s["seconds"] / 60
