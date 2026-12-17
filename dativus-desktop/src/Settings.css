@@ -1,0 +1,43 @@
+/* 설정창 (Settings.jsx). 윈도우의 밝은/어두운 모드를 따른다 */
+html.settings-window {
+  color-scheme: light dark;
+  --bg: #fff; --side: #f4f5f7; --ink: #1f2328; --sub: #666d76; --line: #e5e7eb; --ctl: #fff; --edge: #cfd4dc; --accent: #2563eb; --on: #e6edfd; --bad: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  html.settings-window { --bg: #1f2125; --side: #17181b; --ink: #eceef1; --sub: #a2a9b4; --line: #34373d; --ctl: #2a2d33; --edge: #4a4f58; --accent: #6b9bff; --on: #2b3650; --bad: #ff8a80; }
+}
+html.settings-window, html.settings-window body, html.settings-window #root { margin: 0; width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+.settings { display: flex; height: 100%; color: var(--ink); font: 14px/1.45 'Malgun Gothic', sans-serif; word-break: keep-all; user-select: none; }
+.settings.loading { align-items: center; justify-content: center; color: var(--sub); }
+.settings nav { flex: 0 0 168px; box-sizing: border-box; padding: 18px 10px; background: var(--side); display: flex; flex-direction: column; gap: 2px; }
+.settings h1 { font-size: 18px; margin: 0 10px 12px; }
+.settings nav button { border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.settings nav button:hover { background: var(--line); }
+.settings nav button.on { background: var(--on); font-weight: 700; }
+.settings main { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 26px 30px; }
+.settings h2 { font-size: 18px; margin: 0 0 8px; }
+.settings h3 { font-size: 14px; margin: 24px 0 2px; }
+.settings .lead { margin: 0 0 4px; color: var(--sub); }
+.settings .row { display: flex; align-items: center; gap: 18px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.settings .row-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.settings .row-text small { display: block; margin-top: 2px; font-size: 12px; color: var(--sub); }
+.settings .row-ctl { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+.settings .row-ctl button, .settings select { border: 1px solid var(--edge); background: var(--ctl); color: inherit; font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 7px; cursor: pointer; }
+.settings .row-ctl button:hover:not(:disabled) { border-color: var(--accent); }
+.settings .row-ctl button.danger { color: var(--bad); border-color: var(--bad); }
+.settings .row-ctl button.main { background: #2563eb; border-color: #2563eb; color: #fff; }
+.settings :disabled { opacity: .45; cursor: default !important; }
+.settings :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings .seg { display: flex; }
+.settings .seg button { border-radius: 0; margin-left: -1px; }
+.settings .seg button:first-child { border-radius: 7px 0 0 7px; margin-left: 0; }
+.settings .seg button:last-child { border-radius: 0 7px 7px 0; }
+.settings .seg button.on { background: var(--on); border-color: var(--accent); font-weight: 700; position: relative; }
+.settings .num { width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+.settings input[type=range] { width: 150px; accent-color: var(--accent); }
+.settings .switch { appearance: none; width: 40px; height: 22px; margin: 0; border-radius: 11px; background: #8b929c; position: relative; cursor: pointer; transition: background .15s; }
+.settings .switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.settings .switch:checked { background: #2563eb; }
+.settings .switch:checked::after { transform: translateX(18px); }
+.settings .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 14px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.settings .toast.show { opacity: 1; }

@@ -176,6 +176,42 @@ pub async fn dativus_screen(kind: String, body: serde_json::Value) -> Result<ser
     res.json().await.map_err(|e| e.to_string())
 }
 
+/// 오류 설명·요약·글 정리: 서버의 로컬 qwen만 쓰는 API (Dativus PR 25). 일반 대화와 달리 바깥 AI로 가지 않는다.
+/// 돌려주는 값: { result, clipped, ... }
+#[tauri::command]
+pub async fn dati_assist(task: String, text: String, style: String) -> Result<serde_json::Value, String> {
+    let (base, token) = auth().await?;
+    assist_at(&base, &token, &task, &text, &style).await
+}
+
+async fn assist_at(base: &str, token: &str, task: &str, text: &str, style: &str) -> Result<serde_json::Value, String> {
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/v1/dati/assist"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({ "task": task, "text": text, "style": style }))
+        .timeout(std::time::Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Dativus {}", res.status()));
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
+/// 손으로만: PR 25 서버를 이 PC에 띄우고 DATI_TEST_AI_URL을 준 뒤 cargo test assist_round_trip -- --ignored --nocapture
+#[cfg(test)]
+mod assist_tests {
+    #[test]
+    #[ignore]
+    fn assist_round_trip() {
+        let base = std::env::var("DATI_TEST_AI_URL").unwrap();
+        let go = |task: &str, style: &str| tauri::async_runtime::block_on(super::assist_at(&base, "test", task, "내일 회의는 세시야", style));
+        println!("{:?}", go("rewrite", "존댓말").unwrap());
+        assert!(go("rewrite", "없는말투").unwrap_err().contains("400"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(debug_assertions)]

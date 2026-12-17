@@ -1,6 +1,10 @@
+mod autostart;
 mod diag;
 mod helper;
 mod locate;
+mod pcinfo;
+mod research;
+mod panes;
 mod penhit;
 mod winctl;
 mod tabsbridge;
@@ -102,6 +106,18 @@ async fn browser_activate(client: u64, tab_id: i64, window_id: i64) -> Result<Op
     Ok(tauri::async_runtime::spawn_blocking(move || winctl::front_by_title(&title)).await.ok().flatten())
 }
 
+/// 같은 프로필의 브라우저에 새 탭으로 연다. 확장이 없거나 옛 버전이면 false → 기본 브라우저로 연다.
+#[tauri::command]
+async fn browser_open(url: String, profile: String, browser: String) -> bool {
+    tabsbridge::open(&url, &profile, &browser).await
+}
+
+/// 지금 보는 탭의 본문 (긴 글 요약). 확장이 옛 버전이면 None
+#[tauri::command]
+async fn browser_read(client: u64, tab_id: i64) -> Option<String> {
+    tabsbridge::read(client, tab_id).await
+}
+
 /// dativus://login?... 링크를 받았을 때: 코드를 토큰으로 바꾸고 화면에 알린다
 fn handle_links(app: &tauri::AppHandle, urls: Vec<String>) {
     use tauri::{Emitter, Manager};
@@ -120,6 +136,89 @@ fn handle_links(app: &tauri::AppHandle, urls: Vec<String>) {
             }
         });
     }
+}
+
+/// 설정창. 이미 떠 있으면 앞으로 가져온다 (창 모양은 tauri.conf.json의 "settings")
+#[tauri::command]
+async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let conf = app.config().app.windows.iter().find(|w| w.label == "settings").cloned().ok_or("설정창 정보가 없어요")?;
+    let mut b = tauri::WebviewWindowBuilder::from_config(&app, &conf).map_err(|e| e.to_string())?;
+    // Dati는 '항상 위'라서 겹치면 설정 버튼을 가린다 → 옆자리에 연다
+    if let Some((x, y)) = beside_dati(&app, conf.width, conf.height) {
+        b = b.position(x, y);
+    }
+    b.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Dati 옆에 w×h 창을 둘 자리 (논리 픽셀). 양쪽 다 좁으면 None → 화면 가운데
+fn beside_dati(app: &tauri::AppHandle, w: f64, h: f64) -> Option<(f64, f64)> {
+    use tauri::Manager;
+    let main = app.get_webview_window("main")?;
+    let m = main.current_monitor().ok()??;
+    let k = m.scale_factor();
+    let (p, s) = (main.outer_position().ok()?, main.outer_size().ok()?);
+    let area = m.work_area();
+    let left = area.position.x as f64 / k;
+    let top = area.position.y as f64 / k;
+    beside(
+        (left, top, left + area.size.width as f64 / k, top + area.size.height as f64 / k),
+        (p.x as f64 / k, p.y as f64 / k, s.width as f64 / k, s.height as f64 / k),
+        (w + 16.0, h + 40.0), // 창 테두리와 제목 줄
+    )
+}
+
+/// area = (왼, 위, 오른, 아래), dati = (x, y, 너비, 높이). 넓은 쪽에, 아래 끝을 Dati와 맞춘다
+fn beside(area: (f64, f64, f64, f64), dati: (f64, f64, f64, f64), (w, h): (f64, f64)) -> Option<(f64, f64)> {
+    const GAP: f64 = 8.0;
+    let (room_l, room_r) = (dati.0 - area.0, area.2 - (dati.0 + dati.2));
+    if room_l.max(room_r) < w + GAP {
+        return None;
+    }
+    let x = if room_l >= room_r { dati.0 - GAP - w } else { dati.0 + dati.2 + GAP };
+    let y = (dati.1 + dati.3 - h).min(area.3 - h).max(area.1);
+    Some((x, y))
+}
+
+#[cfg(test)]
+mod beside_tests {
+    use super::beside;
+
+    const AREA: (f64, f64, f64, f64) = (0.0, 0.0, 1920.0, 1040.0);
+
+    #[test]
+    fn 설정창은_dati와_겹치지_않는다() {
+        for x in [0.0, 300.0, 800.0, 1004.0, 1660.0] {
+            let (wx, wy) = beside(AREA, (x, 588.0, 260.0, 420.0), (736.0, 600.0)).unwrap();
+            assert!(wx + 736.0 <= x || wx >= x + 260.0, "{x} → {wx}");
+            assert!(wx >= 0.0 && wx + 736.0 <= 1920.0 && wy >= 0.0 && wy + 600.0 <= 1040.0);
+        }
+    }
+
+    #[test]
+    fn 자리가_없으면_가운데() {
+        assert_eq!(beside((0.0, 0.0, 1280.0, 700.0), (500.0, 200.0, 260.0, 420.0), (736.0, 600.0)), None);
+    }
+}
+
+/// Dati 크기(1 = 260x420)와 항상 위. 그림 크기는 화면 쪽(CSS zoom)이 맞춘다
+#[tauri::command]
+async fn set_look(app: tauri::AppHandle, scale: f64, on_top: bool, head_x: f64, head_y: f64) -> Result<(), String> {
+    use tauri::Manager;
+    let scale = scale.clamp(0.5, 2.0);
+    let main = app.get_webview_window("main").ok_or("Dati 창이 없어요")?;
+    main.set_size(tauri::LogicalSize::new(260.0 * scale, 420.0 * scale)).map_err(|e| e.to_string())?;
+    for w in [Some(main), app.get_webview_window("pen")].into_iter().flatten() {
+        w.set_always_on_top(on_top).map_err(|e| e.to_string())?;
+    }
+    panes::set_on_top(&app, on_top);
+    panes::set_head(&app, head_x, head_y);
+    Ok(())
 }
 
 /// 지금 로그인 상태 (화면 표시용: 토큰은 넘기지 않는다)
@@ -177,6 +276,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             use std::sync::atomic::Ordering;
             use tauri::Manager;
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                match window.label() {
+                    "main" => panes::follow(window.app_handle()),
+                    "panel" => panes::panel_moved(window.app_handle()),
+                    _ => {}
+                }
+            }
             if window.label() != "main" {
                 return;
             }
@@ -218,16 +324,38 @@ pub fn run() {
             helper::dativus_chat,
             helper::dativus_observe,
             helper::dativus_screen,
+            helper::dati_assist,
             helper::server_status,
             helper::voice_status,
             helper::voice_speak,
             penhit::pen_clickable,
+            penhit::pen_covered,
             locate_on_screen,
             refine_point,
             list_windows,
             activate_window,
             browser_tabs,
             browser_activate,
+            browser_open,
+            browser_read,
+            pcinfo::resource_usage,
+            pcinfo::downloads_old,
+            pcinfo::downloads_trash,
+            pcinfo::clipboard_text,
+            pcinfo::screen_text,
+            pcinfo::open_url,
+            pcinfo::launch_app,
+            pcinfo::local_llm,
+            pcinfo::about_info,
+            open_settings,
+            set_look,
+            panes::bubble_fit,
+            panes::panel_show,
+            panes::site_open,
+            panes::sites_keep,
+            research::research_fetch,
+            autostart::autostart_get,
+            autostart::autostart_set,
             session_info,
             logout,
             updater::check_update,

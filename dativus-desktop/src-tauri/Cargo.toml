@@ -32,4 +32,8 @@ tauri-plugin-updater = "2"
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
 uiautomation = "0.26"
-windows = { version = "0.61", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization"] }
+winreg = "0.56"   # autostart.rs: 시작 프로그램에 넣고 빼기
+windows = { version = "0.61", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Foundation_Collections", "Globalization",
+  # pcinfo.rs: 자원 사용량, 휴지통, 복사한 글, 다시 열기
+  "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

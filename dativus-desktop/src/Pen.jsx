@@ -20,10 +20,15 @@ export default function Pen() {
   const home = useRef(null)
   const raf = useRef(0)
   const busy = useRef(false)
+  const trip = useRef(0)                       // 날아가기 번호 (새로 시작하면 앞의 것은 그만둔다)
+  const settle = useRef(null)                  // 지금 움직임을 끝났다고 알리는 함수
+  const [hover, setHover] = useState(false)    // 마우스가 깃펜 위인지 (penhit.rs가 알려 준다)
 
   // 목표 지점까지 부드럽게 이동. arc>0이면 위로 포물선을 그리며 난다.
   const moveTo = (tx, ty, { ms = 450, arc = 0 } = {}) => new Promise((resolve) => {
     cancelAnimationFrame(raf.current)
+    settle.current?.()                         // 끊긴 움직임도 끝내 준다 (안 그러면 기다리던 쪽이 영영 멈춘다)
+    settle.current = resolve
     const from = { ...pos.current }
     const t0 = performance.now()
     const step = (now) => {
@@ -45,20 +50,24 @@ export default function Pen() {
     getWindowPos().then((p) => { pos.current = p })
     const offs = []
     listenAll('pen-tone', setTone).then((u) => offs.push(u))
+    listenAll('pen-hover', setHover).then((u) => offs.push(u))
     listenAll('pen-busy', (on) => setWriting(!!on)).then((u) => offs.push(u))
     listenAll('dati-home', (p) => {
       home.current = p
       if (!busy.current) moveTo(p.x, p.y, { ms: 260 })
     }).then((u) => offs.push(u))
     listenAll('pen-goto', async ({ x, y, label: text }) => {
+      const my = ++trip.current
       busy.current = true
       setPenClickable(false)
       setLabel(text || '')
       setMode('fly')
       const dist = Math.hypot(x - SIZE / 2 - pos.current.x, y - SIZE / 2 - pos.current.y)
       await moveTo(x - SIZE / 2, y - SIZE / 2, { ms: Math.min(1200, 400 + dist * 0.5), arc: Math.min(160, dist * 0.25) })
+      if (trip.current !== my) return
       setMode('mark')
       await new Promise((r) => setTimeout(r, MARK_MS))
+      if (trip.current !== my) return
       setMode('follow')
       busy.current = false
       if (home.current) await moveTo(home.current.x, home.current.y, { ms: 700, arc: 60 })
@@ -68,7 +77,7 @@ export default function Pen() {
   }, [])
 
   return (
-    <div className={`pen-stage mode-${mode} tone-${tone} ${writing && mode === 'follow' ? 'writing' : ''}`}>
+    <div className={`pen-stage mode-${mode} tone-${tone} ${writing && mode === 'follow' ? 'writing' : ''} ${hover ? 'hover' : ''}`}>
       {mode === 'mark' && (
         <svg className="mark" viewBox="0 0 120 120">
           <circle cx="60" cy="60" r="44" />

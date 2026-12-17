@@ -108,6 +108,12 @@ export async function focusSelf() {
   if (t) await t.current.setFocus().catch(() => {})
 }
 
+// 메뉴·카드가 깃펜 자리를 덮는 중인지. 덮는 동안은 Dati 창이 위로 온다
+export async function setPenCovered(on) {
+  const t = await api()
+  if (t) await t.core.invoke('pen_covered', { on })
+}
+
 // 깃펜을 누를 수 있는지. 켜도 깃펜 그림 위에서만 클릭을 받고 빈 곳은 통과한다 (src-tauri/src/penhit.rs)
 export async function setPenClickable(on) {
   const t = await api()

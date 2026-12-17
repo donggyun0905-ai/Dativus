@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Dati 탭 도우미",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "데스크톱 캐릭터 Dati가 \"그 탭 찾아줘\" 했을 때 열린 탭의 제목·주소·본문 앞부분을 PC 안에서만 읽어 찾고, 그 탭으로 옮겨 줍니다.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "scripting", "storage", "alarms"],

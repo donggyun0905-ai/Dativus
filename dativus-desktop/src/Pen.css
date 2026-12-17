@@ -3,7 +3,7 @@ html.pen-window, html.pen-window body, html.pen-window #root { margin: 0; width:
 .pen-stage { position: relative; width: 120px; height: 120px; pointer-events: none; }
 /* 깃펜 그림만 누를 수 있다 */
 .mode-follow .quill { pointer-events: auto; cursor: pointer; }
-.mode-follow .quill:hover { filter: drop-shadow(0 0 6px #ffd54f) !important; }
+.mode-follow.hover .quill { filter: drop-shadow(0 0 6px #ffd54f) !important; }
 
 /* 기다리는 동안: 종이에 글씨 쓰듯 빠르게 끄적임 */
 .writing .quill { animation: scribble .5s ease-in-out infinite; }
