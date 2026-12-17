@@ -42,11 +42,31 @@ _VERB_ENDINGS = re.compile(
 )
 
 
+# 조사처럼 보이는 글자로 끝나지만 원래 그런 낱말 ("회의"가 "회"로 잘리던 문제, 2026-12-17)
+_KEEP_ENDINGS = (
+    "회의", "강의", "정의", "협의", "논의", "합의", "토의", "주의", "동의", "건의", "문의",
+    "결과", "효과", "성과", "학과", "사과", "교과", "부과", "통과",
+    "평가", "국가", "작가", "대가", "단가", "원가", "휴가", "전문가", "가가",
+    "고양이", "어린이", "원숭이", "아이", "나이", "오이", "사이", "차이", "높이", "길이", "넓이", "깊이",
+    "경로", "도로", "미로", "진로", "회로", "통로", "항로", "노로",
+)
+
+
+def _strip_particle(name: str) -> str:
+    if name.endswith(_KEEP_ENDINGS):
+        return name
+    cleaned = _PARTICLES.sub('', name)
+    # 이/가/의/과/와/로는 낱말 끝 글자이기도 하다. 두 글자 낱말에서 떼면 한 글자만 남으니 떼지 않는다 ("국가"→"국" 방지)
+    if len(name) <= 2 and len(cleaned) < 2 and name[-1:] in "이가의과와로":
+        return name
+    return cleaned
+
+
 def normalize_entity(name: str) -> str:
     """한국어 조사/어미 제거 + 공백 정규화. 최대 2회 반복으로 중첩 조사 처리."""
     name = name.strip()
     for _ in range(2):
-        cleaned = _PARTICLES.sub('', name)
+        cleaned = _strip_particle(name)
         if cleaned == name:
             break
         name = cleaned
