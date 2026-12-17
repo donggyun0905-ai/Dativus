@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
-from ai_core import cards, github_activity, groq_limit, quick, read_link, records, review, route_fast, web_search
+from ai_core import cards, github_activity, groq_limit, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -1401,7 +1401,9 @@ def coding_math_agent_node(state: AgentState):
         return {"draft_answer": done, "limited": True}
     history_str = format_history(state.get("history", []))
     fallback_mode = state.get("fallback_mode", False)
-    active_llm = local_llm if fallback_mode else coding_llm
+    # 짧고 쉬운 코딩·수학 질문은 작은 모델로 (MODEL_TIERS=on일 때만)
+    tier = model_tiers.coding_tier(query, len(state.get("history", []) or []))
+    active_llm = local_llm if fallback_mode else model_tiers.pick(tier, external_llm, coding_llm)
     search_ctx = (state.get("search_context", "") or "")[:400]
     persona_block = build_persona_style_block(state)
 
@@ -1578,7 +1580,9 @@ def persona_agent_node(state: AgentState):
     style_block = "\n".join(style_lines)
 
     fallback_mode = state.get("fallback_mode", False)
-    active_llm = local_llm if fallback_mode else expert_llm
+    # 말투만 바꾸는 일은 작은 모델로 (MODEL_TIERS=on일 때만)
+    active_llm = local_llm if fallback_mode else model_tiers.pick(
+        model_tiers.persona_tier(is_simple), external_llm, expert_llm)
 
     # 테이블(|)과 블록쿼트(>) 행 보호 — LLM 재작성 중 구조 날아가는 것 방지
     lines = draft.split('\n')
