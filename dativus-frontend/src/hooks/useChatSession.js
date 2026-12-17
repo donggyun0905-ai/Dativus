@@ -545,6 +545,37 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
     }
   }, [setSessionMsgs, setPrivateSessionMsgs]);
 
+  // 답 아래 '표로 보기' 버튼 (MessageBubble) → 그 답으로 캔버스 차트를 만든다
+  useEffect(() => {
+    const onAsk = async (e) => {
+      const { query, answer, agent, isPrivate } = e.detail || {};
+      const tab = isPrivate ? 'PRIVATE' : 'TEAM';
+      const sessionId = isPrivate ? privateSessionIdRef.current : teamSessionIdRef.current;
+      try {
+        const res = await authFetch(`${AI_BASE_URL}/api/v1/dashboard/from-answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, answer, agent }),
+        });
+        if (!res.ok) throw new Error(`dashboard ${res.status}`);
+        const { dashboard, reason } = await res.json();
+        if (!dashboard) {
+          setGroqWarning(reason === 'private'
+            ? '활동 기록 답은 외부 AI로 보내지 않아서 표로 만들 수 없어요. "오늘 작업 대시보드"라고 물어봐 주세요.'
+            : '이 답에는 표로 정리할 내용이 없어요.');
+          return;
+        }
+        setDashboardData({ tab, data: dashboard });
+        if (sessionId) apiClient.put(`/api/v1/chats/session/${sessionId}/canvas`, dashboard).catch(() => {});
+      } catch (err) {
+        console.warn('표로 보기 실패:', err);
+        setGroqWarning('지금은 표를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+      }
+    };
+    window.addEventListener('dativus:dashboard-from-answer', onAsk);
+    return () => window.removeEventListener('dativus:dashboard-from-answer', onAsk);
+  }, []);
+
   // 개인 방 캔버스는 서버에 저장된 것도 비운다 (팀 채널은 다른 팀원 화면까지 지우지 않도록 그대로)
   const resetDashboard = (tab) => {
     setDashboardData(null);
