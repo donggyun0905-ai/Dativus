@@ -1437,9 +1437,7 @@ def coding_math_agent_node(state: AgentState):
 # ==========================================
 # 대시보드는 사용자가 '눈으로 보는 정리'를 바랄 때만 만든다.
 # (예전엔 '방법·기술·단계' 같은 흔한 말에도 매번 Groq를 한 번 더 불러 느리고, 없는 숫자를 지어냈다)
-_DASHBOARD_KEYWORDS = ['대시보드', '차트', '그래프', '시각화', '한눈에', '비교표', '현황판', '지표', '로드맵']
-
-
+from ai_core.dashboard_kind import dashboard_kind, chart_ok as _chart_ok
 def _clean_json_from_draft(text: str) -> str:
     # <DASHBOARD> 태그 제거
     text = re.sub(r'<DASHBOARD>[\s\S]*?</DASHBOARD>', '', text)
@@ -1488,8 +1486,17 @@ def dashboard_select_node(state: AgentState):
     clean_draft = _clean_json_from_draft(draft)
 
     # --- 2단계: 키워드 체크 ---
-    if not any(kw in query for kw in _DASHBOARD_KEYWORDS):
+    kind = dashboard_kind(query)
+    if not kind:
         return {"dashboard_data": {}, "draft_answer": clean_draft}
+    kind_hint = {
+        "compare": ('This is a COMPARISON question. Output exactly: one "table" chart comparing the options '
+                    '(columns: ["기준", option A, option B, ...], rows: one array per criterion, short Korean phrases taken from Context), '
+                    'then one "scorecard" chart titled "추천" with the recommended option as value and a short reason in "note". '
+                    'Do NOT give scores, percentages or pie charts for a comparison.'),
+        "plan": ('This is a PLAN / SCHEDULE question. Output one "table" chart with columns like ["단계", "할 일", "기간"] '
+                 'and one row array per step, taken from Context. Add a scorecard only for totals stated in Context.'),
+    }.get(kind, "")
 
     # --- 3단계: Groq JSON Mode로 대시보드 생성 ---
     print("[Dashboard] JSON Mode로 대시보드 생성 중...")
@@ -1505,6 +1512,7 @@ Conversation History: {history_str}
 Uploaded Documents: {search_ctx[:600]}
 Context (the answer the user will read): {draft[:2000]}
 {existing_hint}
+{kind_hint}
 
 If a visual dashboard is useful, output:
 {{"needed": true, "title": "한국어 제목", "description": "한국어 설명", "charts": [
@@ -1522,7 +1530,9 @@ If NOT useful (greetings, simple chat, code debug): {{"needed": false}}
 Rules:
 - pie/progress: value=number(0-100), include color hex
 - bar: value=number, no color
-- scorecard: value=string like "3개월","5명","1500만원"
+- scorecard: value=string like "3개월","5명","1500만원" (optional "note": one short sentence)
+- table: {{"id": "chart_n", "chartType": "table", "title": "제목", "columns": ["기준", "React", "Vue"],
+          "rows": [["러닝 커브", "중간", "낮음"], ["생태계", "매우 큼", "큼"]]}}  (every row has as many cells as columns)
 - All titles and names in Korean, 2-4 charts max
 - NEVER invent numbers. Every number must appear in Context, Uploaded Documents or Conversation History.
   If there are no real numbers, use scorecard with short text values, or output {{"needed": false}}
@@ -1532,6 +1542,8 @@ JSON:"""
         raw = json_llm.invoke(prompt)
         result = json.loads(raw.content)
 
+        if result.get("needed"):
+            result["charts"] = [c for c in (result.get("charts") or []) if _chart_ok(c)]
         if result.get("needed") and result.get("charts"):
             dashboard_data = {k: v for k, v in result.items() if k != "needed"}
             merged = _merge_dashboards(existing_dashboard, dashboard_data)
