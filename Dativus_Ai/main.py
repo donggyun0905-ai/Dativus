@@ -1085,12 +1085,18 @@ async def dashboard_from_answer(request: Request, body: DashboardFromAnswer, tok
     """답 아래 '표로 보기' 버튼: 이미 받은 답 글로 캔버스 차트를 만든다 (Groq 1번).
     활동 기록 답은 외부 모델에 보내지 않는다."""
     from ai_core.nodes import make_dashboard
-    from ai_core.dashboard_kind import dashboard_kind
+    from ai_core.dashboard_kind import dashboard_kind, markdown_tables, recommend_card
     query, answer = (body.query or "")[:2000], (body.answer or "")[:4000]
     if not answer.strip():
         raise HTTPException(status_code=400, detail="답이 비어 있습니다.")
     if is_private_turn(query, answer, body.agent or ""):
         return {"dashboard": None, "reason": "private"}
+    # 답에 이미 마크다운 표가 있으면 그대로 옮긴다 (모델 호출 없음, 답과 내용이 같다)
+    tables = markdown_tables(answer)
+    if tables:
+        charts = tables + recommend_card(answer)
+        return {"dashboard": {"title": tables[0]["title"], "description": "답에 있던 표", "charts": charts[:4]},
+                "reason": ""}
     kind = dashboard_kind(query)
     data = await asyncio.to_thread(make_dashboard, query, answer, kind if kind in ("compare", "plan") else "button")
     return {"dashboard": data or None, "reason": "" if data else "not_visual"}
