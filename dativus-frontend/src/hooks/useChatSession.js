@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient, authFetch } from '../api/axiosInstance';
 import { useTeamSync } from './useTeamSync';
+import { wantsAi } from '../api/teamAi';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
@@ -222,7 +223,9 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
   // 메시지 전송 + AI 스트리밍
   const sendMessage = async ({ userQuery, currentTab, selectedAgent, agentList = [], existingDashboard = null, channelMode = 'AI' }) => {
     const isPrivateMode = currentTab === 'PRIVATE';
-    const isChatOnly = channelMode === 'CHAT';
+    // 팀 AI 방: AI를 부르거나 묻는 글에만 답한다 (팀원끼리 나눈 말은 저장만)
+    const skipAi = !isPrivateMode && channelMode !== 'CHAT' && !selectedAgent && !wantsAi(userQuery);
+    const isChatOnly = channelMode === 'CHAT' || skipAi;
     const activeSessionId = isPrivateMode ? privateSessionId : teamSessionId;
     if (!userQuery.trim() || !activeSessionId) return;
 
@@ -262,6 +265,10 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
 
     // 팀 채팅 전용 채널: DB 저장만 하고 AI 호출 없이 종료
     if (isChatOnly) {
+      if (skipAi && !localStorage.getItem('team_ai_hint_seen')) {
+        localStorage.setItem('team_ai_hint_seen', '1');
+        setGroqWarning('팀원에게 남긴 글로 저장했어요. AI에게 물으려면 질문으로 쓰거나 앞에 @다티 를 붙여 주세요.');
+      }
       await userMsgSavePromise;
       return;
     }
