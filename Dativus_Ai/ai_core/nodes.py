@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
+from ai_core import sources
 from ai_core import cards, github_activity, groq_limit, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -115,8 +116,9 @@ def rag_search(query: str) -> str:
             query_embeddings=[emb],
             n_results=3,
             where={"workspace_id": workspace_id} if workspace_id else None,
+            include=["documents", "metadatas", "distances"],
         )
-        docs = r["documents"][0] if r["documents"] else []
+        docs = sources.tag_result(r)
         result = "\n".join(docs) if docs else "관련 문서를 찾을 수 없습니다."
         print(f"[Tool:rag_search] '{query[:30]}' → {len(docs)}건")
         return result
@@ -924,8 +926,9 @@ def selective_search_node(state: AgentState):
                 query_embeddings=[emb],
                 n_results=2,
                 where={"workspace_id": workspace_id} if workspace_id else None,
+                include=["documents", "metadatas", "distances"],
             )
-            return "\n".join(r["documents"][0]) if r["documents"] else ""
+            return "\n".join(sources.tag_result(r))
         except Exception as e:
             print(f"[SelectiveSearch] vector 실패({q[:20]}): {e}")
             return ""
