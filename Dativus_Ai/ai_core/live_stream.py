@@ -3,13 +3,14 @@
 일반 대화(general_agent)와 전문가 답(expert_agent_react, 폴백 expert_agent)을 바로 보낸다.
 말투 설정이 기본이면 말투 변환을 건너뛰고, 전문가 답의 LLM 검수는 찾은 자료를 썼을 때만 돌아서
 모델이 쓴 글이 대개 그대로 최종 답이 된다. 검수에서 고쳐 쓰면 끝에 [REPLACE]로 바꾼다.
-(12-17 노트북 시험: 비교 질문 첫 글자까지 20초 넘게 걸렸다.) 코딩 답은 아직 다 만든 뒤 보낸다.
+(12-17 노트북 시험: 비교 질문 첫 글자까지 20초 넘게 걸렸다.) 코딩 답도 바로 보낸다
+(서버 3b는 CPU에서 코딩 답 하나에 15~20초라 기다리게 하면 멈춘 것처럼 보인다, 12-18).
 
 마지막에 최종 답과 보낸 글이 다르면(후처리, 거절 문장 등) 화면 글을 통째로 바꾸라고 알린다([REPLACE]).
 """
 from __future__ import annotations
 
-STREAM_NODES = frozenset({"general_agent", "expert_agent_react", "expert_agent"})
+STREAM_NODES = frozenset({"general_agent", "expert_agent_react", "expert_agent", "coding_math_agent"})
 LEAK_CHECK_EVERY = 400   # 글자 수. 이만큼 쌓일 때마다 내부 지시문이 새는지 본다
 
 

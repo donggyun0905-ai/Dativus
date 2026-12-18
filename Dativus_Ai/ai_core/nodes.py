@@ -14,7 +14,7 @@ from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
-from ai_core import cards, github_activity, groq_limit, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import cards, github_activity, groq_limit, local_only, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -97,6 +97,18 @@ external_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), m
 expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=2000)
 # 코딩/수학 · 재작성 — 정밀도 우선
 coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=3000)
+# 개인 모드(LOCAL_ONLY=on): 외부 모델 자리를 모두 로컬 모델로 바꿔 둔다. 혹시 빠진 길이 있어도 밖으로 나가지 않게
+_json_local = ChatOllama(model=_local_model, temperature=0, num_predict=1500, format="json", base_url=_ollama_url)
+if local_only.on():
+    external_llm = expert_llm = coding_llm = local_llm
+    print(f"🔒 [개인 모드] 외부 AI 없이 로컬 {_local_model}만 씁니다")
+
+
+def _json_llm():
+    """JSON만 받는 모델. 개인 모드면 로컬 모델의 JSON 모드."""
+    if local_only.on():
+        return _json_local
+    return external_llm.bind(response_format={"type": "json_object"})
 
 
 # ==========================================
@@ -201,6 +213,9 @@ def _invoke_with_backoff(llm, prompt, max_retries=3):
     """Groq 413/분당 한도 에러 시 지수 백오프 재시도. 모두 실패 시 로컬 Ollama 자동 폴백.
     하루 한도를 다 썼으면 로컬로 넘기지 않고 DailyLimit을 올린다. 답하는 노드는 짧은 답으로 바꾸고, 곁일은 건너뛴다."""
     groq_model = _groq_model(llm)
+    if groq_model and local_only.on():   # 개인 모드에서 외부 모델이 불리면 로컬로 돌린다
+        print(f"🔒 [개인 모드] {groq_model} 대신 로컬 모델")
+        return local_llm.invoke(prompt)
     if groq_model and groq_limit.spent(groq_model):
         raise groq_limit.DailyLimit(groq_model)
     last_err = None
@@ -596,7 +611,7 @@ def _route_or_ask(query: str, history_str: str, scores: dict) -> tuple[str, dict
 [이전 대화] {history_str[:300].strip() if history_str else "없음"}
 질문: {query}
 출력(JSON만):"""
-    raw = _invoke_with_backoff(external_llm.bind(response_format={"type": "json_object"}), prompt).content
+    raw = _invoke_with_backoff(_json_llm(), prompt).content
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("JSON 객체가 아님")
@@ -604,6 +619,26 @@ def _route_or_ask(query: str, history_str: str, scores: dict) -> tuple[str, dict
 
 
 def supervisor_node(state):
+    out = _supervisor(state)
+    if local_only.on() and out.get("target_agent_name") != "clarify":
+        out = {**out, "fallback_mode": True}   # 답·검수·고쳐 쓰기 모두 로컬 길로
+    return out
+
+
+def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> dict:
+    """개인 모드 라우팅: 되묻기는 로컬 모델, 부서는 규칙 → bge-m3 점수 1등. 외부 LLM 없음."""
+    if maybe_vague:
+        clarify = _check_and_generate_clarification(query, history_str)
+        if clarify:
+            print(f"[Supervisor] 개인 모드 역질문: {clarify['question']}")
+            return _clarify_state(clarify)
+    agent, stage = local_only.pick_route(query, scores_fn)
+    agent = _parse_agent(agent, query)
+    print(f"[Supervisor] 개인 모드 → {agent} ({stage})")
+    return {"target_agent_name": agent, "fallback_mode": True, "route_stage": stage}
+
+
+def _supervisor(state):
     query = state["query"]
     history_str = format_history(state.get("history", []))
     print("\n[Supervisor] 시맨틱 라우팅으로 부서 분석 중...")
@@ -663,6 +698,10 @@ def supervisor_node(state):
     def _semantic_choice(stage: str) -> dict:
         sc = _scores()
         return {"target_agent_name": _parse_agent(max(sc, key=sc.get), query), "fallback_mode": False, "route_stage": stage}
+
+    # --- 개인 모드: 외부 LLM 없이 규칙과 점수로 ---
+    if local_only.on():
+        return _local_route(query, history_str, maybe_vague, _scores)
 
     # --- 하루 한도를 다 썼으면 부서를 나눌 필요가 없다. 일반 대화가 짧게 답한다 ---
     if groq_limit.spent(GROQ_MAIN_MODEL) and groq_limit.spent(GROQ_FAST_MODEL):
@@ -817,7 +856,8 @@ def query_rewriter_node(state: AgentState):
     has_docs = _workspace_has_docs(state.get("workspace_id", ""))
 
     # 짧고 한 가지를 묻는 질문은 LLM 없이 원문으로, 필요한 곳만 검색한다 (ai_core/search_plan.py)
-    if search_plan.rules_on() and search_plan.is_simple(query, len(state.get("history", []) or [])):
+    if local_only.on() or (search_plan.rules_on()
+                           and search_plan.is_simple(query, len(state.get("history", []) or []))):
         lanes = search_plan.lanes(query, has_docs)
         print(f"[SearchPlan] 규칙 → 다시 쓰기 생략 | 레인: {lanes}")
         return {"query_rewritten": query, "sub_queries": [], "search_plan": lanes, "search_attempts": 0}
@@ -827,7 +867,7 @@ def query_rewriter_node(state: AgentState):
         history=history_str[:300] if history_str else "없음",
     )
     try:
-        json_llm = external_llm.bind(response_format={"type": "json_object"})
+        json_llm = _json_llm()
         raw = _invoke_with_backoff(json_llm, prompt).content
         result = json.loads(raw)
         rewritten = result.get("rewritten", query).strip() or query
@@ -907,7 +947,7 @@ def _extract_triples(history_str: str, query: str, max_chars: int = 500) -> str:
 
     # Groq JSON mode 1회만 시도 — 실패 시 스킵 (Ollama 경쟁 방지)
     try:
-        json_llm = external_llm.bind(response_format={"type": "json_object"})
+        json_llm = _json_llm()
         raw = json_llm.invoke(prompt).content
         data = json.loads(raw)
         triples = data.get("triples", [])
@@ -1085,6 +1125,9 @@ def search_grader_node(state: AgentState):
         print("[SearchGrader] 수집 결과 없음 → sufficient 패스스루")
         return {"search_grade": "sufficient"}
 
+    if local_only.on():   # 개인 모드: 작은 모델로 다시 찾기를 돌리면 느리기만 하다
+        return {"search_grade": "sufficient"}
+
     # 평가 LLM은 문서·웹을 찾으라고 했는데 못 찾았을 때만 (그 밖엔 답 모델이 있는 자료로 답한다)
     if search_plan.rules_on() and not search_plan.grader_needed(
             state.get("search_plan") or [], state.get("search_context", ""), state.get("web_context", "")):
@@ -1098,7 +1141,7 @@ def search_grader_node(state: AgentState):
         graph_ctx=graph_ctx or "없음",
     )
     try:
-        json_llm = external_llm.bind(response_format={"type": "json_object"})
+        json_llm = _json_llm()
         raw = _invoke_with_backoff(json_llm, prompt).content
         result = json.loads(raw)
         grade = result.get("grade", "sufficient")
@@ -1542,6 +1585,8 @@ def make_dashboard(query: str, draft: str, kind: str, history_str: str = "", sea
                    existing_dashboard: dict | None = None) -> dict:
     """답 글로 캔버스 차트를 만든다 (Groq JSON 모드 1번). 못 만들면 {}.
     kind: 'ask'면 기존 캔버스와 병합, 'compare'/'plan'은 표, 그 밖('button')은 답 모양에 맞게."""
+    if local_only.on():   # 개인 모드: 모델 없이 답 안의 표로만
+        return local_only.dashboard_from_answer(draft)
     # 새 비교·계획은 새 주제다. 예전 비교표와 섞지 않고 새로 그린다
     existing_dashboard = (existing_dashboard or {}) if kind == "ask" else {}
     kind_hint = {
@@ -1558,7 +1603,7 @@ def make_dashboard(query: str, draft: str, kind: str, history_str: str = "", sea
     # Groq JSON Mode로 대시보드 생성
     print("[Dashboard] JSON Mode로 대시보드 생성 중...")
     try:
-        json_llm = external_llm.bind(response_format={"type": "json_object"})
+        json_llm = _json_llm()
         existing_titles = [c.get("title", "") for c in existing_dashboard.get("charts", [])]
         existing_hint = f"Existing chart titles (reuse these EXACT titles to update values): {existing_titles}" if existing_titles else "No existing charts yet."
 
@@ -1731,8 +1776,8 @@ def critic_node(state: AgentState):
     if state.get("limited"):   # 한도 안내와 짧은 답은 검수하지 않는다
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
-    # 폴백 모드: 하네스 없는 단순 프롬프트로 qwen 간이 검수
-    if state.get("fallback_mode", False):
+    # 폴백 모드: 하네스 없는 단순 프롬프트로 qwen 간이 검수 (개인 모드는 아래 코드 검사만)
+    if state.get("fallback_mode", False) and not local_only.on():
         print("⚠️ [Critic] 폴백 모드 — qwen 간이 검수 실행")
         simple_prompt = (
             f"아래 [답변]이 [질문]에 제대로 답하고 있으면 PASS, 핵심 내용이 빠졌거나 엉뚱하면 FAIL만 출력하세요.\n\n"
@@ -1753,8 +1798,8 @@ def critic_node(state: AgentState):
             print(f"⚠️ [Critic] qwen 간이 검수 실패 → 자동 PASS: {e}")
             return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
-    # 수정 한도 도달 (Phase 1: 2회) → 강제 PASS
-    if count >= 2:
+    # 수정 한도 도달 (Phase 1: 2회, 개인 모드 1회) → 강제 PASS
+    if count >= (local_only.MAX_REVISIONS if local_only.on() else 2):
         print("🚨 [Critic] 수정 한도 도달(2회). 강제 PASS!")
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
@@ -1774,7 +1819,7 @@ def critic_node(state: AgentState):
 
     # LLM 검수는 찾은 자료를 써서 답했을 때만
     used_sources = bool(state.get("search_context") or state.get("web_context") or state.get("tool_calls_history"))
-    if not review.needs_llm(how, used_sources=used_sources):
+    if local_only.on() or not review.needs_llm(how, used_sources=used_sources):
         print("✅ [Critic] 규칙 검사 통과 — LLM 검수 생략")
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
@@ -1784,7 +1829,7 @@ def critic_node(state: AgentState):
     prompt = CRITIC_SYSTEM_PROMPT_JSON.format(query=state.get("query", ""), draft=critic_draft)
 
     try:
-        json_llm = external_llm.bind(response_format={"type": "json_object"})
+        json_llm = _json_llm()
         raw = _invoke_with_backoff(json_llm, prompt).content
         result = json.loads(raw)
         if result.get("pass"):
