@@ -117,7 +117,8 @@ def _local_answer(kind: str, query: str, **ctx) -> str:
         system, user = local_only.compare_prompt(query, opts)
         try:
             raw = _answer_llms["compare"].invoke([SystemMessage(content=system), HumanMessage(content=user)],
-                                                 format=local_only.compare_schema(opts)).content
+                                                 format=local_only.compare_schema(opts),
+                                                 config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
             text = local_only.compare_answer(json.loads(raw), opts)
         except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
             print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
@@ -674,6 +675,10 @@ def supervisor_node(state):
 
 def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> dict:
     """개인 모드 라우팅: 되묻기는 로컬 모델, 부서는 규칙 → bge-m3 점수 1등. 외부 LLM 없음."""
+    # 선택지가 보이는 비교·계획 질문은 대상이 분명하다. 되묻기(3b, 약 6초)도 점수도 보지 않고 전문가에게
+    if local_only.kind_of("expert", query) in ("compare", "plan"):
+        print("[Supervisor] 개인 모드 → expert_agent (비교·계획 규칙)")
+        return {"target_agent_name": "expert_agent", "fallback_mode": True, "route_stage": "rule"}
     if maybe_vague and len(query.strip()) <= local_only.CLARIFY_MAX_CHARS:
         clarify = _check_and_generate_clarification(query, history_str)
         if clarify:
