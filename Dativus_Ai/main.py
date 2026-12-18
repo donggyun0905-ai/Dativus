@@ -274,6 +274,7 @@ def _clean_final_answer(text: str) -> str:
     text = re.sub(r'\n{3,}', '\n\n', text)
     # llama 모델이 표 셀에 중국어(CJK)를 출력하는 버그 후처리 — 한국어 전용 서비스이므로 제거
     text = re.sub(r'[一-鿿㐀-䶿豈-﫿]+', '', text)
+    text = _review.tidy_answer(text)   # 지어낸 별점 → 말, 깨진 '추천:' 줄 정리
     return text.strip()
 
 async def _stream_answer(text: str):
@@ -543,8 +544,8 @@ async def chat_with_ai_stream(
                                         if critic_passed:
                                             yield f"data: [LOG]✅ [품질 검수 요원] 검수 통과! 완벽한 답변입니다.\n\n"
                                         else:
-                                            reasons = ", ".join(fb.get("reasons", []))
-                                            yield f"data: [LOG]❌ [품질 검수 요원] 답변 반려: {reasons}\n\n"
+                                            # 반려 이유는 서버 로그에만. 화면에는 다듬는 중이라고만 보인다
+                                            yield f"data: [LOG]🛠️ [품질 검수 요원] 답을 한 번 더 다듬는 중이에요.\n\n"
                                     except Exception:
                                         # 레거시 문자열 포맷 호환
                                         critic_passed = "PASS" in str(critic_result).upper()

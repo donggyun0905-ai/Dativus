@@ -1135,7 +1135,7 @@ def expert_agent_react_node(state: AgentState):
 
         system_content = (
             f"{get_dynamic_harness()}\n\n"
-            f"{EXPERT_OUTPUT_FORMAT}\n"
+            f"{expert_format(query)}\n"
             f"{persona_block}\n"
             f"당신은 최고 전문가 요원입니다.\n"
             f"• 제공된 사전 정보가 충분하면 즉시 최종 답변을 작성하세요.\n"
@@ -1232,7 +1232,7 @@ def expert_agent_node(state: AgentState):
 
     prompt = f"""[전 요원 필독 하네스 룰]\n{get_dynamic_harness()}\n
     {persona_block}
-    {EXPERT_OUTPUT_FORMAT}
+    {expert_format(query)}
     당신은 최고 전문가(Logic Worker) 요원입니다.
     수집된 아래의 정보를 바탕으로 맥락을 연결(Reasoning)하여 완벽한 답변을 작성하세요.
     ⚠️ 반드시 [사용자 질문]에만 답하세요. 이전 대화는 맥락 참고용이며, 재생성 금지.
@@ -1683,7 +1683,8 @@ def critic_node(state: AgentState):
     draft_answer = state.get("draft_answer", "")
     count = state.get("revision_count", 0)
 
-    internal = "\n".join([get_dynamic_harness(), EXPERT_OUTPUT_FORMAT, CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT])
+    internal = "\n".join([get_dynamic_harness(), EXPERT_OUTPUT_FORMAT, EXPERT_COMPARE_FORMAT, EXPERT_PLAN_FORMAT,
+                          CODING_OUTPUT_FORMAT, GENERAL_OUTPUT_FORMAT])
     if review.asks_rules(state.get("query", "")) or review.leaks_rules(draft_answer, internal):
         print("🔒 [Critic] 내부 지시문을 달라는 질문이거나 답에 들어 있어 거절 문장으로 바꿈")
         return {"final_answer": review.REFUSAL, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
@@ -1739,7 +1740,8 @@ def critic_node(state: AgentState):
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
     print(f"🧐 [Critic] JSON 모드 품질 검사 중... (수정 {count}회)")
-    critic_draft = (draft_answer[:700] + "\n...(중략)...\n" + draft_answer[-300:]) if len(draft_answer) > 1000 else draft_answer
+    # 앞뒤만 잘라 보여 주면 가운데가 빠져 '완결성 부족'으로 잘못 반려했다 (12-17 노트북 시험). 거의 다 보여 준다
+    critic_draft = (draft_answer[:2600] + "\n...(중략)...\n" + draft_answer[-400:]) if len(draft_answer) > 3000 else draft_answer
     prompt = CRITIC_SYSTEM_PROMPT_JSON.format(query=state.get("query", ""), draft=critic_draft)
 
     try:
@@ -1768,10 +1770,8 @@ def revision_agent_node(state: AgentState):
     target = state.get("target_agent_name", "expert_agent")
     if target == "coding_math_agent":
         fmt_block = CODING_OUTPUT_FORMAT
-    elif target in ("expert_agent", "general_agent"):
-        fmt_block = EXPERT_OUTPUT_FORMAT
     else:
-        fmt_block = EXPERT_OUTPUT_FORMAT
+        fmt_block = expert_format(query)
 
     # Phase 1: JSON 피드백에서 fix_targets 추출
     try:

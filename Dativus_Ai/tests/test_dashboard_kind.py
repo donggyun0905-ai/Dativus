@@ -84,3 +84,19 @@ def test_markdown_tables_none():
     from ai_core.dashboard_kind import markdown_tables, recommend_card
     assert markdown_tables("그냥 글입니다 | 파이프가 있어도\n표 아님") == []
     assert recommend_card("추천할 게 없어요") == []
+
+
+def test_answer_shape():
+    from ai_core.dashboard_kind import answer_shape
+    assert answer_shape("파이썬 공부 계획 짜줘") == "plan"
+    assert answer_shape("3개월 파이썬 학습 계획 알려줘") == "plan"
+    assert answer_shape("React랑 Vue 중 관리자 페이지에 뭐가 나아?") == "compare"
+    assert answer_shape("React vs Vue") == "compare"
+    assert answer_shape("우리 팀 마케팅 전략 분석해줘") == ""
+    assert answer_shape("친구랑 볼 영화 추천해줘") == ""
+
+
+def test_recommend_card_first_sentence_only():
+    from ai_core.dashboard_kind import recommend_card
+    v = recommend_card("**추천:** A안을 권장합니다. 매일 짧게 학습하면 좋습니다.")[0]["data"][0]["value"]
+    assert v == "A안을 권장합니다"
