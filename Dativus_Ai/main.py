@@ -811,7 +811,10 @@ async def optimize_system_prompt(request: OptimizeRequest, http_request: Request
     _verify_brain_token(http_request)   # 모든 사람의 답변 규칙을 바꾸므로 사용자 로그인으로는 부르지 못한다
     print("🧠 [Auto-Optimizer] 오답 노트 분석 및 프롬프트 자가 진화 시작...")
 
-    optimizer_llm = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
+    from ai_core import local_only
+    # 개인 모드에서는 오답 노트(사용자 질문·답)도 밖으로 보내지 않는다
+    optimizer_llm = _local_llm if local_only.on() else ChatGroq(
+        temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b"))
 
     log_text = ""
     for i, log in enumerate(request.logs):
