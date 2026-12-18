@@ -90,6 +90,14 @@ class TestNormalizeEntity(unittest.TestCase):
     def test_whitespace_stripped(self):
         self.assertEqual(normalize_entity("  Claude  "), "Claude")
 
+    def test_words_ending_like_particles_kept(self):
+        # "회의"가 "회"로 잘려 지식 그래프에 저장되던 문제 (2026-12-17 노트북 테스트)
+        for word in ("회의", "강의", "결과", "평가", "국가", "고양이", "경로", "전문가", "주간회의", "경영학과"):
+            self.assertEqual(normalize_entity(word), word)
+        self.assertEqual(normalize_entity("회의가"), "회의")
+        self.assertEqual(normalize_entity("회의의"), "회의")
+        self.assertEqual(normalize_entity("결과를"), "결과")
+
     def test_double_particle(self):
         # "이고" 처리: "사용이고" → "사용"
         self.assertEqual(normalize_entity("사용이고"), "사용")
