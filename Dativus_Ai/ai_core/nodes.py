@@ -1492,11 +1492,19 @@ def dashboard_build_node(state: AgentState):
     kind = dashboard_kind(query)
     if not kind:
         return {}
-    draft = state.get("final_answer") or state.get("draft_answer", "")
-    history_str = format_history(state.get("history", []))
-    search_ctx = state.get("search_context", "")
+    data = make_dashboard(query, state.get("final_answer") or state.get("draft_answer", ""), kind,
+                          history_str=format_history(state.get("history", [])),
+                          search_ctx=state.get("search_context", ""),
+                          existing_dashboard=state.get("existing_dashboard", {}))
+    return {"dashboard_data": data} if data else {}
+
+
+def make_dashboard(query: str, draft: str, kind: str, history_str: str = "", search_ctx: str = "",
+                   existing_dashboard: dict | None = None) -> dict:
+    """답 글로 캔버스 차트를 만든다 (Groq JSON 모드 1번). 못 만들면 {}.
+    kind: 'ask'면 기존 캔버스와 병합, 'compare'/'plan'은 표, 그 밖('button')은 답 모양에 맞게."""
     # 새 비교·계획은 새 주제다. 예전 비교표와 섞지 않고 새로 그린다
-    existing_dashboard = state.get("existing_dashboard", {}) if kind == "ask" else {}
+    existing_dashboard = (existing_dashboard or {}) if kind == "ask" else {}
     kind_hint = {
         "compare": ('This is a COMPARISON question. Output exactly: one "table" chart comparing the options '
                     '(columns: ["기준", option A, option B, ...], rows: one array per criterion, short Korean phrases taken from Context), '
@@ -1504,6 +1512,8 @@ def dashboard_build_node(state: AgentState):
                     'Do NOT give scores, percentages or pie charts for a comparison.'),
         "plan": ('This is a PLAN / SCHEDULE question. Output one "table" chart with columns like ["단계", "할 일", "기간"] '
                  'and one row array per step, taken from Context. Add a scorecard only for totals stated in Context.'),
+        "button": ('The user pressed "표로 보기" under this answer. Show the answer visually: a "table" for options, '
+                   'steps or lists, a "scorecard" for 2-4 key facts, a bar chart only for real numbers in Context.'),
     }.get(kind, "")
 
     # Groq JSON Mode로 대시보드 생성
@@ -1556,7 +1566,7 @@ JSON:"""
             dashboard_data = {k: v for k, v in result.items() if k != "needed"}
             merged = _merge_dashboards(existing_dashboard, dashboard_data)
             print(f"[Dashboard] JSON Mode 성공: {merged.get('title', '')} (차트 {len(merged.get('charts', []))}개)")
-            return {"dashboard_data": merged}
+            return merged
 
     except Exception as ex:
         print(f"[Dashboard] JSON Mode 실패: {ex}")

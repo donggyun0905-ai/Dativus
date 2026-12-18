@@ -157,6 +157,14 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
             </button>
           )}
           <div style={{ display: 'flex', gap: '8px' }}>
+            {!(isLastMsg && isStreaming) && msg.text && (
+              <button
+                title="이 답을 캔버스에 표로 정리해 보여줘요"
+                onClick={() => window.dispatchEvent(new CustomEvent('dativus:dashboard-from-answer', {
+                  detail: { query: prevMsg?.text || '', answer: msg.text, agent: msg.agent || '', isPrivate },
+                }))}
+                style={{ background:'transparent', border:'1px solid #6366f1', cursor:'pointer', borderRadius:'4px', padding:'2px 8px', fontSize:'12px', color:'#6366f1' }}>표로 보기</button>
+            )}
             <button onClick={() => handleFeedback(true, prevMsg?.text, msg.text, msg, isPrivate)} style={{ background:'transparent', border:'1px solid #4CAF50', cursor:'pointer', borderRadius:'4px', padding:'2px 8px', fontSize:'12px', color:'#4CAF50' }}>좋아요</button>
             <button onClick={() => handleFeedback(false, prevMsg?.text, msg.text, msg, isPrivate)} style={{ background:'transparent', border:'1px solid #F44336', cursor:'pointer', borderRadius:'4px', padding:'2px 8px', fontSize:'12px', color:'#F44336' }}>별로요</button>
           </div>

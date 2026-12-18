@@ -1073,6 +1073,29 @@ class FeedbackRequest(BaseModel):
     source: str = ""     # 예: "returned_to_work" (답 뒤 작업 창으로 돌아가 오래 작업)
 
 
+class DashboardFromAnswer(BaseModel):
+    query: str
+    answer: str
+    agent: Optional[str] = ""
+
+
+@app.post("/api/v1/dashboard/from-answer")
+@limiter.limit("10/minute")
+async def dashboard_from_answer(request: Request, body: DashboardFromAnswer, token_payload: dict = Depends(verify_token)):
+    """답 아래 '표로 보기' 버튼: 이미 받은 답 글로 캔버스 차트를 만든다 (Groq 1번).
+    활동 기록 답은 외부 모델에 보내지 않는다."""
+    from ai_core.nodes import make_dashboard
+    from ai_core.dashboard_kind import dashboard_kind
+    query, answer = (body.query or "")[:2000], (body.answer or "")[:4000]
+    if not answer.strip():
+        raise HTTPException(status_code=400, detail="답이 비어 있습니다.")
+    if is_private_turn(query, answer, body.agent or ""):
+        return {"dashboard": None, "reason": "private"}
+    kind = dashboard_kind(query)
+    data = await asyncio.to_thread(make_dashboard, query, answer, kind if kind in ("compare", "plan") else "button")
+    return {"dashboard": data or None, "reason": "" if data else "not_visual"}
+
+
 @app.post("/api/v1/feedback")
 async def answer_feedback(body: FeedbackRequest, token_payload: dict = Depends(verify_token)):
     """대화 밖에서 본 만족 신호 (Dati: 답 직후 작업으로 돌아가 오래 머묾 등)."""
