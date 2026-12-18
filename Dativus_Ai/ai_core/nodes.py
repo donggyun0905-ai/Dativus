@@ -82,11 +82,17 @@ class DashboardResponse(BaseModel):
 model = SentenceTransformer('BAAI/bge-m3')
 _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 _local_model = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b")  # GPU 없는 서버는 qwen2.5:7b 등으로
-local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url)
+# 개인 모드면 모델을 메모리에 계속 올려 둔다 (Ollama는 마지막 요청의 keep_alive를 따르므로 모두 같은 값)
+_keep = local_only.KEEP_ALIVE if local_only.on() else None
+local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url, keep_alive=_keep)
 # 역질문 전용 — Groq 의존 없이 항상 로컬에서 JSON 출력
-clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, format="json", base_url=_ollama_url)
+clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, format="json", base_url=_ollama_url, keep_alive=_keep)
 # Groq 하루 한도가 끝났을 때의 짧은 답 전용
-short_llm = ChatOllama(model=_local_model, temperature=0, num_predict=200, base_url=_ollama_url)
+short_llm = ChatOllama(model=_local_model, temperature=0, num_predict=200, base_url=_ollama_url, keep_alive=_keep)
+# 개인 모드의 답 전용: 짧은 지시문 + 되풀이 벌점 (local_only.prompt). 종류마다 길이 한도가 다르다
+_answer_llms = {k: ChatOllama(model=_local_model, temperature=0.2, num_predict=n, repeat_penalty=1.15,
+                              repeat_last_n=256, base_url=_ollama_url, keep_alive=_keep)
+                for k, n in local_only.ANSWER_TOKENS.items()}
 # Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
 # 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
 GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
@@ -98,10 +104,28 @@ expert_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), m
 # 코딩/수학 · 재작성 — 정밀도 우선
 coding_llm   = ChatGroq(temperature=0, groq_api_key=os.getenv("GROQ_API_KEY"), model_name=GROQ_MAIN_MODEL, max_tokens=3000)
 # 개인 모드(LOCAL_ONLY=on): 외부 모델 자리를 모두 로컬 모델로 바꿔 둔다. 혹시 빠진 길이 있어도 밖으로 나가지 않게
-_json_local = ChatOllama(model=_local_model, temperature=0, num_predict=1500, format="json", base_url=_ollama_url)
+_json_local = ChatOllama(model=_local_model, temperature=0, num_predict=1500, format="json", base_url=_ollama_url, keep_alive=_keep)
 if local_only.on():
     external_llm = expert_llm = coding_llm = local_llm
     print(f"🔒 [개인 모드] 외부 AI 없이 로컬 {_local_model}만 씁니다")
+
+
+def _local_answer(kind: str, query: str, **ctx) -> str:
+    """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
+    system, user = local_only.prompt(kind, query, now_line=quick.now_line(), **ctx)
+    llm = _answer_llms.get(kind) or _answer_llms["general"]
+    text = ""
+    for chunk in llm.stream([SystemMessage(content=system), HumanMessage(content=user)]):
+        piece = chunk.content if isinstance(chunk.content, str) else ""
+        text += piece
+        if "\n" in piece:
+            cut = local_only.repeat_cut(text)
+            if cut is not None:
+                print(f"🔒 [개인 모드] 같은 줄 되풀이 → {cut}자에서 멈춤")
+                text = text[:cut]
+                break
+    _metrics.record_llm_call()
+    return text.strip()
 
 
 def _json_llm():
@@ -627,7 +651,7 @@ def supervisor_node(state):
 
 def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> dict:
     """개인 모드 라우팅: 되묻기는 로컬 모델, 부서는 규칙 → bge-m3 점수 1등. 외부 LLM 없음."""
-    if maybe_vague:
+    if maybe_vague and len(query.strip()) <= local_only.CLARIFY_MAX_CHARS:
         clarify = _check_and_generate_clarification(query, history_str)
         if clarify:
             print(f"[Supervisor] 개인 모드 역질문: {clarify['question']}")
@@ -1300,6 +1324,10 @@ def expert_agent_node(state: AgentState):
     search_ctx = (state.get("search_context", "") or "")[:500]
     web_ctx = (state.get("web_context", "") or "")[:300]
     graph_ctx = (state.get("graph_context", "") or "")[:600]
+    if local_only.on():
+        ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
+        return {"draft_answer": _local_answer(local_only.kind_of("expert", query), query,
+                                              history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
 
     print("👔 [전문 대화병] 수집된 입체적 기억(Graph + Vector + Web)을 융합 추론합니다.")
@@ -1416,6 +1444,10 @@ def general_agent_node(state: AgentState):
 
     history_section = f"[이전 대화]\n{history_str}" if history_str else ""
 
+    if local_only.on():
+        return {"draft_answer": _local_answer("general", query, facts=semantic_ctx, history=history_str,
+                                              context=episodic_section)}
+
     print(f"🗣️ [일반 대화병] 히스토리 {len(history_list)}개 | 에피소딕={'주입' if episodic_section else '스킵'} | 시맨틱={'주입' if semantic_section else '스킵'}")
 
     # SystemMessage(instructions) + HumanMessage(query) 분리 — LLM이 instruction을 echo하지 않음
@@ -1487,6 +1519,8 @@ def coding_math_agent_node(state: AgentState):
     tier = model_tiers.coding_tier(query, len(state.get("history", []) or []))
     active_llm = local_llm if fallback_mode else model_tiers.pick(tier, external_llm, coding_llm)
     search_ctx = (state.get("search_context", "") or "")[:400]
+    if local_only.on():
+        return {"draft_answer": _local_answer("coding", query, history=history_str, context=search_ctx)}
     persona_block = build_persona_style_block(state)
 
     clarify_hint = ""
@@ -1799,8 +1833,9 @@ def critic_node(state: AgentState):
             return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
     # 수정 한도 도달 (Phase 1: 2회, 개인 모드 1회) → 강제 PASS
-    if count >= (local_only.MAX_REVISIONS if local_only.on() else 2):
-        print("🚨 [Critic] 수정 한도 도달(2회). 강제 PASS!")
+    limit = local_only.MAX_REVISIONS if local_only.on() else 2
+    if count >= limit:
+        print(f"🚨 [Critic] 수정 한도 도달({limit}회). 강제 PASS!")
         return {"final_answer": draft_answer, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
     # general_agent 답변은 짧은 대화 — Critic 불필요
