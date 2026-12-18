@@ -1138,7 +1138,8 @@ def expert_agent_react_node(state: AgentState):
 
         system_content = (
             f"{get_dynamic_harness()}\n\n"
-            f"{expert_format(query)}\n"
+            # 답 구조는 사용자가 쓴 원래 질문으로 고른다 (다시 쓴 검색용 질문엔 "계획 짜줘" 같은 말이 빠진다)
+            f"{expert_format(state['query'])}\n"
             f"{persona_block}\n"
             f"당신은 최고 전문가 요원입니다.\n"
             f"• 제공된 사전 정보가 충분하면 즉시 최종 답변을 작성하세요.\n"
