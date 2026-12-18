@@ -55,3 +55,32 @@ def test_bad_charts_dropped(c):
 
 def test_plain_charts_pass():
     assert chart_ok({"chartType": "scorecard", "title": "추천", "data": [{"name": "추천", "value": "React"}]})
+
+
+def test_markdown_tables_from_answer():
+    from ai_core.dashboard_kind import markdown_tables, recommend_card
+    text = """C안: 프로젝트 기반
+비교 표
+| 안 | 주당 학습시간 | 목표 달성도 |
+|---|---|---|
+| A안 | 5시간 | 기본 문법 |
+| **B안** | 6시간 | 심화 실습 |
+| C안 | 6시간 |
+최종 추천
+**추천:** A안을 권장합니다.
+"""
+    charts = markdown_tables(text)
+    assert len(charts) == 1
+    c = charts[0]
+    assert c["title"] == "비교 표"
+    assert c["columns"] == ["안", "주당 학습시간", "목표 달성도"]
+    assert c["rows"][1] == ["B안", "6시간", "심화 실습"]
+    assert c["rows"][2] == ["C안", "6시간", ""]
+    reco = recommend_card(text)
+    assert reco and reco[0]["data"][0]["value"] == "A안을 권장합니다"
+
+
+def test_markdown_tables_none():
+    from ai_core.dashboard_kind import markdown_tables, recommend_card
+    assert markdown_tables("그냥 글입니다 | 파이프가 있어도\n표 아님") == []
+    assert recommend_card("추천할 게 없어요") == []

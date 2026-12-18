@@ -40,3 +40,62 @@ def chart_ok(chart) -> bool:
         chart.setdefault("data", [])
         return True
     return isinstance(chart.get("data"), list) and bool(chart["data"])
+
+
+_MD_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _md_cells(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [re.sub(r"\*\*|__|`", "", c).strip() for c in s.split("|")]
+
+
+def markdown_tables(text: str, title: str = "") -> list[dict]:
+    """답 글 안의 마크다운 표를 캔버스 'table' 차트로 바꾼다 (모델 호출 없이, 답과 똑같은 내용)."""
+    lines = (text or "").splitlines()
+    charts, i = [], 0
+    while i + 1 < len(lines):
+        if "|" in lines[i] and _MD_SEP.match(lines[i + 1]):
+            cols = _md_cells(lines[i])
+            # 표 바로 위 짧은 줄(예: "비교 표", "### 일정")을 제목으로
+            head = ""
+            for j in range(i - 1, max(-1, i - 3), -1):
+                t = re.sub(r"^[#>\s*]+|[*:\s]+$", "", lines[j]).strip()
+                if t:
+                    head = t if len(t) <= 30 else ""
+                    break
+            rows, k = [], i + 2
+            while k < len(lines) and "|" in lines[k] and lines[k].strip():
+                cells = _md_cells(lines[k])
+                if len(cells) < len(cols):
+                    cells += [""] * (len(cols) - len(cells))
+                rows.append(cells[:len(cols)])
+                k += 1
+            chart = {"id": f"chart_{len(charts) + 1}", "chartType": "table",
+                     "title": head or title or "표", "columns": cols, "rows": rows}
+            if chart_ok(chart):
+                charts.append(chart)
+            i = k
+        else:
+            i += 1
+    return charts[:4]
+
+
+_RECO_RE = re.compile(r"추천\s*[:：]\s*\**\s*(.+)")
+
+
+def recommend_card(text: str) -> list[dict]:
+    """답의 '추천: …' 줄이 있으면 '추천' 카드 하나 (없으면 빈 목록)."""
+    for line in (text or "").splitlines():
+        m = _RECO_RE.search(line.replace("**", ""))
+        if m:
+            val = re.sub(r"[*_`•]", "", m.group(1)).strip().rstrip(".")
+            if val:
+                short = val if len(val) <= 20 else val[:20] + "…"
+                return [{"id": "chart_reco", "chartType": "scorecard", "title": "추천",
+                         "data": [{"name": "추천", "value": short, "note": val if short != val else ""}]}]
+    return []

@@ -1528,7 +1528,7 @@ def make_dashboard(query: str, draft: str, kind: str, history_str: str = "", sea
 Question: {query}
 Conversation History: {history_str}
 Uploaded Documents: {search_ctx[:600]}
-Context (the answer the user will read): {draft[:2000]}
+Context (the answer the user will read): {draft[:3500]}
 {existing_hint}
 {kind_hint}
 
