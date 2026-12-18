@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
-from ai_core import sources
+from ai_core import sources, search_plan
 from ai_core import cards, github_activity, groq_limit, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -790,10 +790,37 @@ def code_search_node(state: AgentState):
 # 🔎 4-2. Phase 1 — 검색 인텔리전스 노드
 # ==========================================
 
+_DOC_CACHE: dict[str, tuple[float, bool]] = {}
+
+
+def _workspace_has_docs(workspace_id: str) -> bool:
+    """이 공간에 올린 문서가 하나라도 있는지 (60초 캐시). 모르면 있다고 본다."""
+    if not workspace_id:
+        return True
+    hit = _DOC_CACHE.get(workspace_id)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        r = collection.get(where={"workspace_id": workspace_id}, limit=1, include=["metadatas"])
+        has = bool(r.get("ids"))
+    except Exception as e:
+        print(f"[SearchPlan] 문서 유무 확인 실패 → 있다고 봄: {e}")
+        return True
+    _DOC_CACHE[workspace_id] = (time.time(), has)
+    return has
+
+
 def query_rewriter_node(state: AgentState):
     """검색 최적화 쿼리 재작성 + 레인 선택 + 멀티홉 분해."""
     query = state["query"]
     history_str = format_history(state.get("history", []))
+    has_docs = _workspace_has_docs(state.get("workspace_id", ""))
+
+    # 짧고 한 가지를 묻는 질문은 LLM 없이 원문으로, 필요한 곳만 검색한다 (ai_core/search_plan.py)
+    if search_plan.rules_on() and search_plan.is_simple(query, len(state.get("history", []) or [])):
+        lanes = search_plan.lanes(query, has_docs)
+        print(f"[SearchPlan] 규칙 → 다시 쓰기 생략 | 레인: {lanes}")
+        return {"query_rewritten": query, "sub_queries": [], "search_plan": lanes, "search_attempts": 0}
 
     prompt = QUERY_REWRITER_PROMPT.format(
         query=query,
@@ -807,6 +834,8 @@ def query_rewriter_node(state: AgentState):
         lanes = result.get("search_lanes", ["vector", "web", "graph"])
         if not isinstance(lanes, list) or not lanes:
             lanes = ["vector", "web", "graph"]
+        if search_plan.rules_on():
+            lanes = search_plan.trim(lanes, query, has_docs)
         # 멀티홉 서브쿼리 — 중복·빈 값 제거
         raw_subs = result.get("sub_queries", [])
         sub_queries = [s.strip() for s in raw_subs if s.strip() and s.strip() != rewritten][:3]
@@ -1054,6 +1083,12 @@ def search_grader_node(state: AgentState):
     # 검색 결과 자체가 없으면 sufficient(검색 불가 환경)
     if not search_ctx and not web_ctx and not graph_ctx:
         print("[SearchGrader] 수집 결과 없음 → sufficient 패스스루")
+        return {"search_grade": "sufficient"}
+
+    # 평가 LLM은 문서·웹을 찾으라고 했는데 못 찾았을 때만 (그 밖엔 답 모델이 있는 자료로 답한다)
+    if search_plan.rules_on() and not search_plan.grader_needed(
+            state.get("search_plan") or [], state.get("search_context", ""), state.get("web_context", "")):
+        print("[SearchGrader] 규칙 → 평가 생략 (sufficient)")
         return {"search_grade": "sufficient"}
 
     prompt = SEARCH_GRADER_PROMPT.format(
