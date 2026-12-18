@@ -77,3 +77,34 @@ def test_repeat_cut_stops_at_second_copy():
 
 def test_repeat_cut_ignores_separators_and_normal_text():
     assert lo.repeat_cut("| a | b |\n|---|---|\n|---|---|\n|---|---|\n- 하나\n- 둘\n- 셋\n") is None
+
+
+def test_compare_schema_forces_every_cell_and_pick():
+    sc = lo.compare_schema(["React", "Vue"])
+    assert sc["required"] == ["React", "Vue", "추천", "이유"]
+    assert sc["properties"]["추천"]["enum"] == ["React", "Vue"]
+    assert sc["properties"]["Vue"]["required"] == list(lo.CRITERIA)
+
+
+def test_compare_answer_builds_table_and_reco():
+    data = {"React": {"특징": "JSX", "장점": "생태계 큼", "단점": "설정 많음", "이럴 때 좋음": "큰 팀"},
+            "Vue": {"특징": "템플릿", "장점": "배우기 쉬움", "단점": "자료 적음", "이럴 때 좋음": "작은 팀|빠른 개발"},
+            "추천": "Vue", "이유": "관리자 페이지는 빨리 만드는 게 중요해요."}
+    text = lo.compare_answer(data, ["React", "Vue"])
+    assert text.startswith("| 기준 | React | Vue |")
+    assert "| 이럴 때 좋음 | 큰 팀 | 작은 팀 빠른 개발 |" in text
+    assert text.endswith("**추천:** Vue. 관리자 페이지는 빨리 만드는 게 중요해요.")
+    from ai_core.dashboard_kind import markdown_tables, recommend_card
+    assert markdown_tables(text) and recommend_card(text)
+
+
+def test_compare_answer_empty_cells_falls_back():
+    assert lo.compare_answer({"추천": "Vue"}, ["React", "Vue"]) == ""
+    assert lo.compare_answer("not json", ["React", "Vue"]) == ""
+
+
+def test_changing_lines_come_after_fixed_rules():
+    s1, _ = lo.prompt("general", "a", now_line="지금은 18:59")
+    s2, _ = lo.prompt("general", "b", now_line="지금은 19:00")
+    fixed = s1.split("지금은")[0]
+    assert fixed and s2.startswith(fixed) and lo._KIND_RULE["general"] in fixed

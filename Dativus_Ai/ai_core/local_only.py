@@ -59,7 +59,8 @@ CRITERIA = ("특징", "장점", "단점", "이럴 때 좋음")   # 어떤 비교
 ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450}
 
 _BASE = ("당신은 사용자 한 사람만을 위한 개인 비서입니다. 한국어로 답하세요. "
-         "모르는 것은 모른다고 하고, 숫자나 사실을 지어내지 마세요. 같은 문장을 되풀이하지 마세요.")
+         "모르는 것은 모른다고 하고, 숫자나 사실을 지어내지 마세요. 같은 문장을 되풀이하지 마세요. "
+         "중국어나 한자는 쓰지 마세요.")
 _KIND_RULE = {
     "general": "짧게, 두세 문장에서 한 문단으로 답하세요.",
     "expert": "핵심부터 말하고, 필요하면 3~6개 항목으로 정리하세요. 자료가 있으면 자료를 먼저 쓰세요.",
@@ -102,9 +103,9 @@ def kind_of(dept: str, query: str) -> str:
 def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", history: str = "",
            context: str = "") -> tuple[str, str]:
     """(지시문, 사용자 글). 지시문은 몇 줄로만."""
+    # 바뀌지 않는 줄을 앞에 둔다: 앞부분이 같으면 Ollama가 지난번 계산(KV 캐시)을 다시 쓴다.
+    # 시간·기억·이전 대화처럼 매번 바뀌는 줄은 뒤로 (12-18: 지금은 시각 줄이 둘째 줄이라 매번 처음부터 읽었다)
     lines = [_BASE]
-    if now_line:
-        lines.append(now_line)
     if kind == "compare":
         opts = options(query)
         cols = " | ".join(opts)
@@ -119,6 +120,8 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
     else:
         lines.append(_KIND_RULE.get(kind, _KIND_RULE["general"]))
         user = f"질문: {query}"
+    if now_line:
+        lines.append(now_line)
     if facts:
         lines.append(f"[사용자에 대해 아는 것 — 질문에 필요할 때만 쓰기] {facts[:300]}")
     if history:
@@ -126,6 +129,48 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
     if context:
         lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:900]}")
     return "\n".join(lines), user
+
+
+# ── 비교 질문: 3b는 칸만 JSON으로, 표는 코드가 그린다 ───────────────────────────
+# 12-18 서버: 표 틀을 주었더니 3b가 표를 통째로 건너뛰고 "추천" 줄만 썼다(이유는 중국어 '理由'로).
+# Ollama에 JSON 스키마를 주면 그 모양 밖의 글자는 쓸 수 없다 (constrained decoding).
+
+def compare_schema(opts: list[str]) -> dict:
+    cell = {"type": "string", "maxLength": 40}
+    per_option = {"type": "object", "properties": {c: cell for c in CRITERIA}, "required": list(CRITERIA)}
+    return {"type": "object",
+            "properties": {**{o: per_option for o in opts},
+                           "추천": {"type": "string", "enum": list(opts)},
+                           "이유": {"type": "string", "maxLength": 80}},
+            "required": [*opts, "추천", "이유"]}
+
+
+def compare_prompt(query: str, opts: list[str]) -> tuple[str, str]:
+    system = (_BASE + "\n질문의 선택지를 비교해 JSON으로만 답하세요. 각 칸은 한국어 짧은 말(15자 안팎). "
+              f"선택지마다 {', '.join(CRITERIA)}을 쓰고, '추천'에는 선택지 이름 하나, '이유'에는 한국어 한 문장.")
+    return system, f"질문: {query}\n선택지: {', '.join(opts)}"
+
+
+def _cell(v) -> str:
+    return _re.sub(r"[|\n]+", " ", str(v or "")).strip() or "-"
+
+
+def compare_answer(data: dict, opts: list[str]) -> str:
+    """JSON 칸으로 마크다운 표 + 추천 줄. 칸이 거의 비었으면 ''(→ 보통 답으로)."""
+    if not isinstance(data, dict):
+        return ""
+    rows = [[c] + [_cell((data.get(o) or {}).get(c) if isinstance(data.get(o), dict) else "") for o in opts]
+            for c in CRITERIA]
+    filled = sum(1 for r in rows for v in r[1:] if v != "-")
+    if filled < len(opts) * 2:
+        return ""
+    lines = ["| 기준 | " + " | ".join(opts) + " |", "|---|" + "---|" * len(opts)]
+    lines += ["| " + " | ".join(r) + " |" for r in rows]
+    pick = str(data.get("추천") or "").strip()
+    why = _cell(data.get("이유")).rstrip(".")
+    if pick in opts:
+        lines += ["", f"**추천:** {pick}" + (f". {why}." if why != "-" else "")]
+    return "\n".join(lines)
 
 
 def repeat_cut(text: str, times: int = 3, window: int = 12) -> int | None:

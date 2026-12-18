@@ -112,6 +112,20 @@ if local_only.on():
 
 def _local_answer(kind: str, query: str, **ctx) -> str:
     """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
+    if kind == "compare":
+        opts = local_only.options(query)
+        system, user = local_only.compare_prompt(query, opts)
+        try:
+            raw = _answer_llms["compare"].invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                                 format=local_only.compare_schema(opts)).content
+            text = local_only.compare_answer(json.loads(raw), opts)
+        except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
+            print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
+            text = ""
+        _metrics.record_llm_call()
+        if text:
+            return text
+        kind = "expert"
     system, user = local_only.prompt(kind, query, now_line=quick.now_line(), **ctx)
     llm = _answer_llms.get(kind) or _answer_llms["general"]
     text = ""
