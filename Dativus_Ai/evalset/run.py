@@ -255,6 +255,41 @@ def margins(cases_path: str | None = None) -> None:
     print("판단: 정확도가 LLM 라우팅 기준선 이상인 가장 작은 기준을 고른다 (적용 비율이 클수록 빨라진다).")
 
 
+def router(cases_paths: list[str] | None = None) -> None:
+    """라우터 비교: 지금 방식(max-sim 1등) vs 분류기(ai_core/route_clf.py). LLM 없음.
+    분류기는 예시 문장(_AGENT_EXAMPLES)으로만 학습하고 평가 문항으로 잰다 (학습·평가 문장이 겹치지 않음).
+    규칙으로 정해지는 문항(인사·계산·코드)과 되묻기·내 기록 기대 문항은 뺀다."""
+    from ai_core import route_clf
+    from ai_core.nodes import _AGENT_EXAMPLE_EMBEDDINGS, model as _emb
+    from ai_core.route_fast import rule_route
+    clf = route_clf.fit(_AGENT_EXAMPLE_EMBEDDINGS)
+    paths = cases_paths or [str(scoring.CASES_PATH), str(Path(scoring.CASES_PATH).with_name("cases_route_holdout.jsonl"))]
+    rows = []
+    for path in paths:
+        for c in scoring.load_cases(path):
+            exp = c["expect"].get("agent")
+            if exp not in _AGENT_EXAMPLE_EMBEDDINGS or rule_route(c["query"]):
+                continue
+            q = _emb.encode(c["query"], normalize_embeddings=True)
+            ms = route_clf.max_sim(_AGENT_EXAMPLE_EMBEDDINGS, q)
+            pick, prob = route_clf.predict(clf, q)
+            rows.append({"id": c["id"], "query": c["query"], "expected": exp,
+                         "maxsim": max(ms, key=ms.get), "clf": pick, "clf_p": round(prob, 3)})
+    n = len(rows)
+    ok_ms = sum(r["maxsim"] == r["expected"] for r in rows)
+    ok_clf = sum(r["clf"] == r["expected"] for r in rows)
+    print(f"문항 {n}개 (규칙·되묻기·내 기록 제외)")
+    print(f"max-sim 1등: {ok_ms}/{n} ({ok_ms / n * 100:.1f}%)")
+    print(f"분류기:      {ok_clf}/{n} ({ok_clf / n * 100:.1f}%)")
+    for r in rows:
+        if r["maxsim"] != r["expected"] or r["clf"] != r["expected"]:
+            print(f"  {r['id']}: 기대 {r['expected']} / max-sim {r['maxsim']} / 분류기 {r['clf']}({r['clf_p']}) | {r['query'][:30]}")
+    RESULTS.mkdir(exist_ok=True)
+    out = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}-router.json"
+    out.write_text(json.dumps({"git": _git_sha(), "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n결과: {out}")
+
+
 def _fmt(s: dict, pct: bool = True) -> str:
     if s["median"] is None:
         return "판정 불가"
@@ -297,12 +332,16 @@ def main(argv: list[str] | None = None) -> None:
     cp.add_argument("a")
     cp.add_argument("b")
     sub.add_parser("check", help="평가 세트 형식만 검사")
+    rp = sub.add_parser("router", help="라우터 비교: max-sim vs 분류기 — LLM 없음")
+    rp.add_argument("--cases", nargs="*")
     mp = sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
     mp.add_argument("--cases", help="다른 문항 파일 (예: evalset/cases_route_holdout.jsonl)")
     args = p.parse_args(argv)
 
     if args.cmd == "compare":
         compare(args.a, args.b)
+    elif args.cmd == "router":
+        router(args.cases)
     elif args.cmd == "margins":
         margins(args.cases)
     elif args.cmd == "check":

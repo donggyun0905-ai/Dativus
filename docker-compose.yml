@@ -76,6 +76,7 @@ services:
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:14b}
       LOCAL_ONLY: ${LOCAL_ONLY:-off}   # on이면 Groq 등 외부 AI를 부르지 않고 로컬 모델만 (ai_core/local_only.py)
+      ROUTE_CLF: ${ROUTE_CLF:-off}   # on이면 개인 모드 라우팅을 bge-m3 분류기로 (ai_core/route_clf.py)
       # Brain_Data 연결 (비워 두면 꺼짐). docs/brain-data-integration.md 참고
       BRAIN_KAFKA_BOOTSTRAP: ${BRAIN_KAFKA_BOOTSTRAP:-}
       BRAIN_EPISODE_TOPIC: ${BRAIN_EPISODE_TOPIC:-dativus.episodes}

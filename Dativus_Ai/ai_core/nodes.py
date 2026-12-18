@@ -14,7 +14,7 @@ from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
-from ai_core import cards, github_activity, groq_limit, local_only, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import cards, github_activity, groq_limit, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -570,8 +570,17 @@ def _init_semantic_router():
     print("[SemanticRouter] 캐싱 완료 OK")
 
 _init_semantic_router()
+# 라우터 분류기 (ROUTE_CLF=on일 때만 학습). 같은 예시 문장 벡터로 학습한다 (ai_core/route_clf.py)
+_ROUTE_MODEL = route_clf.fit(_AGENT_EXAMPLE_EMBEDDINGS) if route_clf.on() else None
 
 _SEMANTIC_THRESHOLD = 0.60  # 코사인 유사도 기준 (초과 시 LLM 생략)
+
+
+def _route_proba(query: str) -> dict:
+    """분류기 확률 (부서 → 0~1, 합 1). 분류기를 안 켰으면 max-sim 점수."""
+    if _ROUTE_MODEL is None:
+        return _semantic_score(query)
+    return route_clf.proba(_ROUTE_MODEL, model.encode(query, normalize_embeddings=True))
 
 
 def _semantic_score(query: str) -> dict:
@@ -739,7 +748,8 @@ def _supervisor(state):
 
     # --- 개인 모드: 외부 LLM 없이 규칙과 점수로 ---
     if local_only.on():
-        return _local_route(query, history_str, maybe_vague, _scores)
+        scores_fn = (lambda: _route_proba(query)) if _ROUTE_MODEL is not None else _scores
+        return _local_route(query, history_str, maybe_vague, scores_fn)
 
     # --- 하루 한도를 다 썼으면 부서를 나눌 필요가 없다. 일반 대화가 짧게 답한다 ---
     if groq_limit.spent(GROQ_MAIN_MODEL) and groq_limit.spent(GROQ_FAST_MODEL):
