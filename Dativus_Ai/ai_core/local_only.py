@@ -6,7 +6,9 @@
 서버 모델은 CPU에서 도는 작은 모델(qwen2.5:3b)이라 느리고 덜 똑똑하다. 그래서 개인 모드에서는
 - 부서 고르기: 규칙 → bge-m3 점수 1등 (LLM 없음). 대상이 빠진 질문만 로컬 모델이 되묻기를 정한다.
 - 답: 로컬 모델 하나가 쓰고, 글자를 바로 보낸다.
-- 검색 계획·검색 평가·검수: 코드 규칙만 (모델 호출 없음). 고쳐 쓰기는 한 번까지.
+- 검색 계획·검색 평가: 코드 규칙만. 검수는 내부 지시문이 새는지만 보고 고쳐 쓰지 않는다.
+- 답 지시문: 담당별로 몇 줄짜리 (prompt). 비교 질문은 코드가 표 틀을 주고 3b는 칸만 채운다.
+- 같은 줄이 되풀이되면 그 자리에서 멈춘다 (repeat_cut).
 - 캔버스: 답 안의 마크다운 표와 '추천' 줄로만 만든다 (모델 호출 없음).
 웹 검색은 최신 정보가 필요한 질문에만 돈다 (search_plan.needs_web). 그때는 검색어가 검색 엔진으로 나간다.
 """
@@ -17,7 +19,7 @@ import os
 from ai_core import route_fast
 from ai_core.dashboard_kind import markdown_tables, recommend_card
 
-MAX_REVISIONS = 1   # 3b가 다시 쓰면 CPU에서 15초 넘게 더 걸린다
+MAX_REVISIONS = 0   # 3b가 다시 쓰면 CPU에서 20초 넘게 더 걸린다. 내부 지시문이 새는 것만 막고 고쳐 쓰지 않는다
 
 
 def on() -> bool:
@@ -42,3 +44,109 @@ def dashboard_from_answer(text: str) -> dict:
         return {}
     return {"title": tables[0].get("title") or "표", "description": "답에 있는 표",
             "charts": tables + recommend_card(text)}
+
+
+# ── 3b가 읽기 쉬운 짧은 지시문 (2026-12-18 서버 측정) ─────────────────────────────
+# 큰 모델용 긴 지시문을 CPU 3b에 주면 읽는 데만 8~10초가 걸리고, "(선택지 이름)" 같은 자리 표시 글을
+# 그대로 베끼다 같은 표 줄을 133초 동안 되풀이했다. 그래서 개인 모드는 짧은 지시문 + 코드가 만든 틀을 쓴다.
+import re as _re
+
+from ai_core.dashboard_kind import answer_shape
+
+CLARIFY_MAX_CHARS = 20    # 이보다 긴 질문은 대상이 적혀 있다고 보고 되묻기 판단(3b 한 번, 약 6초)을 건너뛴다
+KEEP_ALIVE = os.getenv("LOCAL_KEEP_ALIVE", "24h")   # 5분 쉬면 모델이 내려가서 다음 질문에 10초가 더 들었다
+CRITERIA = ("특징", "장점", "단점", "이럴 때 좋음")   # 어떤 비교에도 맞는 기준 (프레임워크든 밥솥이든)
+ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450}
+
+_BASE = ("당신은 사용자 한 사람만을 위한 개인 비서입니다. 한국어로 답하세요. "
+         "모르는 것은 모른다고 하고, 숫자나 사실을 지어내지 마세요. 같은 문장을 되풀이하지 마세요.")
+_KIND_RULE = {
+    "general": "짧게, 두세 문장에서 한 문단으로 답하세요.",
+    "expert": "핵심부터 말하고, 필요하면 3~6개 항목으로 정리하세요. 자료가 있으면 자료를 먼저 쓰세요.",
+    "coding": "먼저 한두 문장으로 답하고, 도움이 되면 짧은 코드 예시 하나를 ``` 블록으로 보여 주세요.",
+}
+
+# "A랑 B 중", "A vs B", "A와 B 비교" 에서 선택지 뽑기
+_OPT_SPLIT_RE = _re.compile(r"\s*(?:\bvs\.?\b|VS|대|랑|이랑|하고|와|과|,|/)\s*")
+_OPT_TAIL_RE = _re.compile(r"\s*(?:중(?:에서|에)?|둘 ?중|비교.*|차이.*|뭐가.*|어느.*|어떤.*|중 뭐.*)$")
+_OPT_WORD_RE = _re.compile(r"[A-Za-z][\w.+#-]*|[가-힣A-Za-z0-9.+#-]{1,12}")
+
+
+def options(query: str) -> list[str]:
+    """비교 질문의 선택지 2~4개. 못 찾으면 []. (예: 'React랑 Vue 중 관리자 페이지 만들 때 뭐가 나아?' → React, Vue)"""
+    q = (query or "").strip()
+    m = _re.search(r"(.+?)\s*(?:중(?:에서|에)?\s|둘 ?중|비교|차이|뭐가|어느)", q)
+    head = m.group(1) if m else q
+    parts = [p.strip(" ?!.\"'") for p in _OPT_SPLIT_RE.split(head) if p.strip(" ?!.\"'")]
+    if len(parts) < 2:
+        return []
+    out = []
+    for p in parts[-4:]:
+        w = _OPT_WORD_RE.findall(p)
+        if not w:
+            return []
+        out.append(w[-1] if len(p) > 20 else p)
+    return out if 2 <= len(out) <= 4 and len(set(out)) == len(out) else []
+
+
+def kind_of(dept: str, query: str) -> str:
+    if dept == "expert":
+        shape = answer_shape(query)
+        if shape == "compare" and options(query):
+            return "compare"
+        if shape == "plan":
+            return "plan"
+    return dept
+
+
+def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", history: str = "",
+           context: str = "") -> tuple[str, str]:
+    """(지시문, 사용자 글). 지시문은 몇 줄로만."""
+    lines = [_BASE]
+    if now_line:
+        lines.append(now_line)
+    if kind == "compare":
+        opts = options(query)
+        cols = " | ".join(opts)
+        lines.append("아래 표의 빈칸을 질문에 맞게 짧은 말(10자 안팎)로 채우고, 표 아래에 '추천:' 줄 하나를 쓰세요. "
+                     "표와 추천 줄 말고는 쓰지 마세요.")
+        user = (f"질문: {query}\n\n| 기준 | {cols} |\n|---|{'---|' * len(opts)}\n"
+                + "".join(f"| {c} |{' |' * len(opts)}\n" for c in CRITERIA)
+                + "\n추천: (하나를 고르고 이유 한 문장)")
+    elif kind == "plan":
+        lines.append("질문에 맞는 계획을 '| 단계 | 할 일 | 기간 |' 표 하나(3~6줄)로 쓰고, 표 아래에 한 줄 요약을 쓰세요.")
+        user = f"질문: {query}"
+    else:
+        lines.append(_KIND_RULE.get(kind, _KIND_RULE["general"]))
+        user = f"질문: {query}"
+    if facts:
+        lines.append(f"[사용자에 대해 아는 것 — 질문에 필요할 때만 쓰기] {facts[:300]}")
+    if history:
+        lines.append(f"[이전 대화]\n{history[-600:]}")
+    if context:
+        lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:900]}")
+    return "\n".join(lines), user
+
+
+def repeat_cut(text: str, times: int = 3, window: int = 12) -> int | None:
+    """같은 줄이 최근 window줄 안에 times번 나오면, 두 번째로 나온 줄 앞의 글자 위치를 돌려준다 (거기까지만 남긴다).
+    표 구분선(|---|)과 빈 줄은 세지 않는다. 되풀이가 없으면 None."""
+    lines = (text or "").split("\n")[:-1]     # 마지막 줄은 아직 쓰는 중
+    if len(lines) < times:
+        return None
+    recent = lines[-window:]
+    seen: dict[str, int] = {}
+    for ln in recent:
+        key = ln.strip()
+        if not key or _re.fullmatch(r"[|\-:\s—]+", key):
+            continue
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] >= times:
+            pos, count = 0, 0
+            for full in lines:
+                if full.strip() == key:
+                    count += 1
+                    if count == 2:
+                        return pos
+                pos += len(full) + 1
+    return None
