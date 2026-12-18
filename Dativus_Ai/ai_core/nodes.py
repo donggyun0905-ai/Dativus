@@ -1464,12 +1464,9 @@ def dashboard_select_node(state: AgentState):
     if state.get("limited"):
         return {"dashboard_data": {}}
     draft = state.get("draft_answer", "")
-    query = state.get("query", "")
-    history_str = format_history(state.get("history", []))
-    search_ctx = state.get("search_context", "")
     existing_dashboard = state.get("existing_dashboard", {})
 
-    # --- 1단계: <DASHBOARD> 태그 기반 파싱 ---
+    # 답 안에 <DASHBOARD> 태그로 차트가 들어 있으면 떼어 낸다
     s, e = draft.find("<DASHBOARD>"), draft.find("</DASHBOARD>")
     if s != -1 and e != -1:
         try:
@@ -1482,13 +1479,24 @@ def dashboard_select_node(state: AgentState):
         except json.JSONDecodeError:
             pass
 
-    # 태그가 없어도 draft에 JSON 코드 블록이 있을 수 있으므로 미리 제거
-    clean_draft = _clean_json_from_draft(draft)
+    # 태그가 없어도 draft에 JSON 코드 블록이 있을 수 있으므로 미리 제거.
+    # 차트를 새로 만드는 일은 검수가 끝난 뒤 dashboard_build가 한다 (글과 차트가 어긋나지 않게)
+    return {"dashboard_data": {}, "draft_answer": _clean_json_from_draft(draft)}
 
-    # --- 2단계: 키워드 체크 ---
+
+def dashboard_build_node(state: AgentState):
+    """검수를 통과한 최종 답으로 캔버스 대시보드를 만든다. 고쳐 쓴 답과 차트가 다르지 않게 마지막에 한 번만."""
+    if state.get("limited") or (state.get("dashboard_data") or {}).get("charts"):
+        return {}
+    query = state.get("query", "")
     kind = dashboard_kind(query)
     if not kind:
-        return {"dashboard_data": {}, "draft_answer": clean_draft}
+        return {}
+    draft = state.get("final_answer") or state.get("draft_answer", "")
+    history_str = format_history(state.get("history", []))
+    search_ctx = state.get("search_context", "")
+    # 새 비교·계획은 새 주제다. 예전 비교표와 섞지 않고 새로 그린다
+    existing_dashboard = state.get("existing_dashboard", {}) if kind == "ask" else {}
     kind_hint = {
         "compare": ('This is a COMPARISON question. Output exactly: one "table" chart comparing the options '
                     '(columns: ["기준", option A, option B, ...], rows: one array per criterion, short Korean phrases taken from Context), '
@@ -1498,7 +1506,7 @@ def dashboard_select_node(state: AgentState):
                  'and one row array per step, taken from Context. Add a scorecard only for totals stated in Context.'),
     }.get(kind, "")
 
-    # --- 3단계: Groq JSON Mode로 대시보드 생성 ---
+    # Groq JSON Mode로 대시보드 생성
     print("[Dashboard] JSON Mode로 대시보드 생성 중...")
     try:
         json_llm = external_llm.bind(response_format={"type": "json_object"})
@@ -1548,12 +1556,12 @@ JSON:"""
             dashboard_data = {k: v for k, v in result.items() if k != "needed"}
             merged = _merge_dashboards(existing_dashboard, dashboard_data)
             print(f"[Dashboard] JSON Mode 성공: {merged.get('title', '')} (차트 {len(merged.get('charts', []))}개)")
-            return {"dashboard_data": merged, "draft_answer": clean_draft}
+            return {"dashboard_data": merged}
 
     except Exception as ex:
         print(f"[Dashboard] JSON Mode 실패: {ex}")
 
-    return {"dashboard_data": {}, "draft_answer": clean_draft}
+    return {}
 
 
 def summary_node(state: AgentState):

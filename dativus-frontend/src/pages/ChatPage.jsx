@@ -116,9 +116,10 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
 
   // --- 캔버스 (PRIVATE / TEAM 분리) ---
+  // 개인 캔버스는 개인 방마다 서버에 저장한다 (useChatSession). 예전 브라우저 저장분은 지운다
   const [privateCanvas, setPrivateCanvas] = useState(() => {
-    try { return { isOpen: false, data: JSON.parse(localStorage.getItem('canvas_private') || 'null') }; }
-    catch { return { isOpen: false, data: null }; }
+    try { localStorage.removeItem('canvas_private'); } catch { /* 저장 공간을 못 쓰면 그냥 둔다 */ }
+    return { isOpen: false, data: null };
   });
   const [teamCanvas, setTeamCanvas] = useState(() => {
     try { return { isOpen: false, data: JSON.parse(localStorage.getItem('canvas_team') || 'null') }; }
@@ -135,6 +136,21 @@ export default function ChatPage() {
   // 현재 탭 기준 활성 캔버스 (CanvasArea에 전달)
   const activeCanvas = currentTab === 'PRIVATE' ? privateCanvas : teamCanvas;
   const isCanvasOpen = activeCanvas.isOpen;
+
+  // 캔버스와 지식 그래프를 함께 열어도 가운데 채팅이 너무 좁아지지 않게 (위 메뉴 글자가 세로로 깨지던 문제)
+  const [viewWidth, setViewWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setViewWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const CHAT_MIN = 480, PANEL_MIN = 240;
+  const panelRoom = Math.max(0, viewWidth - (isSidebarOpen ? sidebarWidth : 32) - CHAT_MIN - 16);
+  const wantCanvas = isCanvasOpen ? canvasWidth : 0;
+  const wantGraph = isGraphOpen ? graphWidth : 0;
+  const squeeze = wantCanvas + wantGraph > panelRoom ? panelRoom / (wantCanvas + wantGraph) : 1;
+  const shownCanvasWidth = isCanvasOpen ? Math.max(PANEL_MIN, Math.floor(canvasWidth * squeeze)) : canvasWidth;
+  const shownGraphWidth = isGraphOpen ? Math.max(PANEL_MIN, Math.floor(graphWidth * squeeze)) : graphWidth;
   const canvasData = activeCanvas.data;
   const setIsCanvasOpen = (open) => {
     if (currentTab === 'PRIVATE') setPrivateCanvas(prev => ({ ...prev, isOpen: open }));
@@ -181,13 +197,17 @@ export default function ChatPage() {
   // 대시보드 데이터는 지금 보는 탭이 아니라 그 데이터가 온 탭에 저장한다 (팀 것이 개인 것을 덮어쓰던 문제, 2026-12-16)
   useEffect(() => {
     if (!dashboardData) return;
-    const { tab, data } = dashboardData;
+    const { tab, data, restore } = dashboardData;
     const value = data?.charts?.length ? data : null;
-    const [setCanvas, key] = tab === 'PRIVATE' ? [setPrivateCanvas, 'canvas_private'] : [setTeamCanvas, 'canvas_team'];
-    setCanvas({ isOpen: !!value, data: value });
+    if (tab === 'PRIVATE') {
+      // 방을 열며 복원할 때는 캔버스를 저절로 펼치지 않는다
+      setPrivateCanvas(prev => ({ isOpen: restore ? prev.isOpen && !!value : !!value, data: value }));
+      return;
+    }
+    setTeamCanvas({ isOpen: !!value, data: value });
     try {
-      if (value) localStorage.setItem(key, JSON.stringify(value));
-      else localStorage.removeItem(key);
+      if (value) localStorage.setItem('canvas_team', JSON.stringify(value));
+      else localStorage.removeItem('canvas_team');
     } catch { /* 저장 공간이 없으면 화면에만 */ }
   }, [dashboardData]);
 
@@ -300,12 +320,11 @@ export default function ChatPage() {
   const handleResetCanvas = () => {
     if (currentTab === 'PRIVATE') {
       setPrivateCanvas({ isOpen: false, data: null });
-      try { localStorage.removeItem('canvas_private'); } catch {}
     } else {
       setTeamCanvas({ isOpen: false, data: null });
       try { localStorage.removeItem('canvas_team'); } catch {}
     }
-    resetDashboard();
+    resetDashboard(currentTab);
   };
 
   const handleOpenEditAgent = (agent) => {
@@ -392,14 +411,14 @@ export default function ChatPage() {
           {isCanvasOpen && <ResizeDivider onMouseDown={startCanvasResize} />}
           <CanvasArea
             isCanvasOpen={isCanvasOpen} setIsCanvasOpen={setIsCanvasOpen}
-            canvasData={canvasData} canvasWidth={canvasWidth}
+            canvasData={canvasData} canvasWidth={shownCanvasWidth}
             onReset={handleResetCanvas}
           />
           {isGraphOpen && <ResizeDivider onMouseDown={startGraphResize} />}
           <GraphPanel
             isOpen={isGraphOpen}
             onClose={handleToggleGraph}
-            width={graphWidth}
+            width={shownGraphWidth}
             hitNodes={graphHitNodes}
           />
         </div>
