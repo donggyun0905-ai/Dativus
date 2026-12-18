@@ -1,14 +1,15 @@
 """진짜 스트리밍 — 답을 다 만든 뒤 흘려보내는 대신, 모델이 쓰는 글자를 바로 보낸다 (순수 함수, 테스트 있음).
 
-지금은 일반 대화(general_agent) 답만 바로 보낸다. 그 경로는 검수(critic)를 건너뛰고,
-말투 설정이 기본이면 말투 변환도 건너뛰어서 모델이 쓴 글이 거의 그대로 최종 답이 되기 때문이다.
-전문·코딩 답은 검수·재작성이 뒤따라 바뀔 수 있어서 지금처럼 다 만든 뒤 보낸다.
+일반 대화(general_agent)와 전문가 답(expert_agent_react, 폴백 expert_agent)을 바로 보낸다.
+말투 설정이 기본이면 말투 변환을 건너뛰고, 전문가 답의 LLM 검수는 찾은 자료를 썼을 때만 돌아서
+모델이 쓴 글이 대개 그대로 최종 답이 된다. 검수에서 고쳐 쓰면 끝에 [REPLACE]로 바꾼다.
+(12-17 노트북 시험: 비교 질문 첫 글자까지 20초 넘게 걸렸다.) 코딩 답은 아직 다 만든 뒤 보낸다.
 
 마지막에 최종 답과 보낸 글이 다르면(후처리, 거절 문장 등) 화면 글을 통째로 바꾸라고 알린다([REPLACE]).
 """
 from __future__ import annotations
 
-STREAM_NODES = frozenset({"general_agent"})
+STREAM_NODES = frozenset({"general_agent", "expert_agent_react", "expert_agent"})
 LEAK_CHECK_EVERY = 400   # 글자 수. 이만큼 쌓일 때마다 내부 지시문이 새는지 본다
 
 

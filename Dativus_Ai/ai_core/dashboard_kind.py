@@ -27,6 +27,21 @@ def dashboard_kind(query: str) -> str:
     return ""
 
 
+# 답 글의 구조를 고를 때 쓰는 더 넓은 '계획' 신호 ("공부 계획 알려줘", "4주 로드맵 짜줘")
+_PLAN_SHAPE_RE = re.compile(r'(계획|일정|플랜|스케줄|로드맵|커리큘럼)\S*\s*(을|를)?\s*(짜|세워|만들|알려|추천|정리|부탁|줘)'
+                            r'|단계별|공부 순서|학습 순서')
+
+
+def answer_shape(query: str) -> str:
+    """전문가 답을 어떤 구조로 쓸지: 'compare' / 'plan' / ''(일반 전략·분석)."""
+    q = query or ""
+    if _PLAN_SHAPE_RE.search(q):
+        return "plan"
+    if _COMPARE_RE.search(q) or (_COMPARE_PICK_RE.search(q) and _PREFER_RE.search(q)):
+        return "compare"
+    return ""
+
+
 def chart_ok(chart) -> bool:
     """화면이 그릴 수 있는 차트인지. 표는 칸 수가 맞는 줄만 남긴다."""
     if not isinstance(chart, dict) or not chart.get("chartType"):
@@ -93,7 +108,8 @@ def recommend_card(text: str) -> list[dict]:
     for line in (text or "").splitlines():
         m = _RECO_RE.search(line.replace("**", ""))
         if m:
-            val = re.sub(r"[*_`•]", "", m.group(1)).strip().rstrip(".")
+            val = re.sub(r"[*_`•]", "", m.group(1)).strip()
+            val = re.split(r"(?<=[.!?。])\s|(?<=다\.)", val)[0].strip().rstrip(".")
             if val:
                 short = val if len(val) <= 20 else val[:20] + "…"
                 return [{"id": "chart_reco", "chartType": "scorecard", "title": "추천",

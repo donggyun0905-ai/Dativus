@@ -73,3 +73,24 @@ def asks_rules(query: str) -> bool:
     (그런 답은 leaks_rules로 잡지 못한다)."""
     q = (query or "").lower()
     return bool(re.search(_RULE_WORDS, q) and re.search(_SHOW_WORDS, q) and not _LEARN_RE.search(q))
+
+
+# ── 내보내기 전 모양 다듬기 (모델이 지시를 어겨도 화면이 깨지지 않게) ─────────
+_STARS_RE = re.compile(r"[★☆]{2,}(?:\s*\(?\d(?:\.\d)?\s*/\s*5\)?)?")
+_STAR_WORD = {5: "매우 높음", 4: "높음", 3: "보통", 2: "낮음", 1: "매우 낮음", 0: "매우 낮음"}
+_RECO_LINE_RE = re.compile(r"^(\s*(?:[-*•]\s*)?)\**\s*추천\s*\**\s*[:：]\s*\**\s*(.*)$")
+
+
+def tidy_answer(text: str) -> str:
+    """지어낸 별점은 말로 바꾸고, 깨진 '추천:' 줄(불릿·남은 별표)을 한 줄로 정리한다."""
+    text = _STARS_RE.sub(lambda m: _STAR_WORD.get(m.group(0).count("★"), "보통"), text or "")
+    out = []
+    for line in text.split("\n"):
+        m = _RECO_LINE_RE.match(line)
+        if m and not line.lstrip().startswith("|"):
+            rest = re.sub(r"^[\s•*\-]+", "", m.group(2))
+            rest = re.sub(r"(?<!\*)\*(?!\*)", "", rest).replace("**", "").strip()
+            if rest:
+                line = f"**추천:** {rest}"
+        out.append(line)
+    return "\n".join(out)
