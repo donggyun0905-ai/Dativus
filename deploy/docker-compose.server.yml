@@ -16,7 +16,7 @@ services:
       - "127.0.0.1:7687:7687"
   spring:
     ports: !override
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8088:8080"   # 호스트 8080은 code-server가 쓴다 (2026-12-18 충돌로 사이트 다운). 사이트는 내부 spring:8080으로 가서 영향 없음
     environment:
       CORS_ALLOWED_ORIGINS: https://${DOMAIN},http://localhost
   fastapi:
