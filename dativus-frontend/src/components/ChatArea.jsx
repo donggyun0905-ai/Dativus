@@ -656,6 +656,7 @@ export default function ChatArea({
             clarifyData ? '위 선택지를 먼저 선택해 주세요' :
             isStreaming ? '응답을 기다리는 중...' :
             (currentTab === 'TEAM' && teamChannelMode === 'CHAT') ? '팀원에게 메시지 보내기...' :
+            currentTab === 'TEAM' ? '질문하면 AI가 답해요 · 팀원에게 남기는 말은 그대로 보내세요' :
             '명령을 하달해 주십시오...'
           }
           value={input} disabled={!!clarifyData || isStreaming}
