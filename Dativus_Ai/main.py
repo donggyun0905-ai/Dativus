@@ -33,6 +33,7 @@ from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
 from ai_core import live_stream as _live
 from ai_core import review as _review
+from ai_core import sources as _sources
 import json
 
 
@@ -465,6 +466,7 @@ async def chat_with_ai_stream(
         task = asyncio.create_task(run_langgraph())
         current_final_answer = ""
         current_dashboard_data = {}
+        doc_contexts: list[str] = []   # 이번 답이 본 사내 문서 조각 (출처 표시용)
         _node_event_time = time.time()
 
         try:
@@ -502,6 +504,12 @@ async def chat_with_ai_stream(
 
                             if is_dict and "final_answer" in output:
                                 current_final_answer = output["final_answer"]
+                            if node_name == "selective_search" and is_dict and output.get("search_context"):
+                                doc_contexts.append(output["search_context"])
+                            if node_name == "expert_tools" and is_dict:
+                                for m in output.get("messages") or []:
+                                    if getattr(m, "name", "") == "rag_search":
+                                        doc_contexts.append(str(getattr(m, "content", "")))
 
                             # dashboard_select 노드에서 대시보드 데이터 캡처
                             if node_name in ("dashboard_select", "dashboard_build") and is_dict:
@@ -607,13 +615,17 @@ async def chat_with_ai_stream(
                                     await asyncio.sleep(0.01)
                                 # 스트리밍 전 경량 오염 클린업
                                 answer_to_stream = _clean_final_answer(current_final_answer)
+                                # 답에 실제로 쓴 사내 문서가 있으면 끝에 출처 한 줄
+                                src_line = _sources.footer(_sources.used(answer_to_stream, doc_contexts))
                                 if relay.streamed:
                                     # 이미 글자를 바로 보냈다. 최종 답과 다를 때만 통째로 바꾼다
                                     replace = relay.final(answer_to_stream)
                                     if replace is not None:
-                                        yield f"data: [REPLACE]{json.dumps(replace, ensure_ascii=False)}\n\n"
+                                        yield f"data: [REPLACE]{json.dumps(replace + src_line, ensure_ascii=False)}\n\n"
+                                    elif src_line:
+                                        yield f"data: [TOK]{json.dumps(src_line, ensure_ascii=False)}\n\n"
                                 else:
-                                    async for chunk in _stream_answer(answer_to_stream):
+                                    async for chunk in _stream_answer(answer_to_stream + src_line):
                                         yield chunk
                                 # 다중 에이전트 응답 — 각각 별도 버블로 순차 스트리밍
                                 for agent_resp in current_multi_agent_responses:
@@ -716,11 +728,15 @@ def process_and_store_document(file_path: str, filename: str, workspace_id: str,
             ids.append(chunk_id)
             documents_text.append(text)
             embeddings.append(model.encode(text).tolist())
-            metadatas.append({
+            meta = {
                 "workspace_id": workspace_id,
                 "file_name": filename,
-                "chunk_index": i
-            })
+                "chunk_index": i,
+            }
+            page = (chunk.metadata or {}).get("page")
+            if isinstance(page, int):   # PDF 쪽 번호 (0부터) → 출처에 '3쪽'으로
+                meta["page"] = page + 1
+            metadatas.append(meta)
 
         collection.add(
             ids=ids,
