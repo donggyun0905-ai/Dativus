@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       '/api/v1/chat/stream': { target: 'http://127.0.0.1:8000', changeOrigin: true },
       '/api/v1/graph': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/api/v1/dashboard': { target: 'http://127.0.0.1:8000', changeOrigin: true },
       '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
       '/ws': { target: 'ws://127.0.0.1:8080', ws: true, changeOrigin: true },
     },
