@@ -45,6 +45,8 @@ def test_options_from_compare_questions():
     assert lo.options("React vs Vue 비교해줘") == ["React", "Vue"]
     assert lo.options("스프링과 장고 비교") == ["스프링", "장고"]
     assert lo.options("자취생 밥솥 추천해줘") == []
+    assert lo.options("마이크로서비스와 모놀리식 장단점을 비교해서 우리 팀(3명)에 맞는 걸 골라줘") == ["마이크로서비스", "모놀리식"]
+    assert lo.options("PostgreSQL이랑 MySQL의 차이점 비교") == ["PostgreSQL", "MySQL"]
 
 
 def test_kind_of_compare_needs_options():

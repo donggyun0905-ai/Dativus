@@ -86,8 +86,8 @@ def _seed_activity(cases: list[dict]) -> None:
     if not seeded:
         return
     from database.graph_store import save_daily_activity
-    from datetime import date
-    today = date.today()
+    from ai_core import quick
+    today = quick.now().date()   # 앱과 같은 한국 날짜 (컨테이너는 UTC라 0~9시에 하루가 어긋났다, 12/20)
     for c in seeded:
         for day, text in scoring.seed_days(c, today):
             save_daily_activity(scoring.case_workspace(c, WORKSPACE_ID), day, text)

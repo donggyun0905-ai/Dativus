@@ -186,7 +186,7 @@ def render(v: dict, opts: Sequence[str], criteria: Sequence[str], lines: list[di
     for c in criteria:
         out.append("| " + c + " | " + " | ".join(v["cells"][o][c][0] + mark(v["cells"][o][c][1]) for o in opts) + " |")
     if v["pick"]:
-        why = f". {v['reason']}{mark(v['reason_ref'])}." if v["reason"] else " (근거가 있는 칸을 보고 고름)."
+        why = f". {v['reason']}{mark(v['reason_ref'])}." if v["reason"] else " (이유는 검색 근거에서 확인되지 않아 뺐어요)"
         out += ["", f"**추천:** {v['pick']}{why}"]
     by_n = {l["n"]: l for l in lines}
     if used:
