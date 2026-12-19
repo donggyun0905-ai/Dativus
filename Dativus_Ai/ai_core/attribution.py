@@ -150,7 +150,11 @@ def coverage(sentence: str, haystack: str) -> float:
 def is_fact(sentence: str) -> bool:
     """숫자·영문·따옴표 이름이 있는 평서문. 질문·짧은 맞장구는 뺀다."""
     p = _plain(sentence)
-    if len(p) < 8 or p.endswith("?"):
+    if p.startswith("|"):                       # 표 머리줄처럼 짧은 줄은 사실 문장으로 치지 않는다
+        p = re.sub(r"\s*\|\s*", " ", p).strip()
+        if len(p) < 20:
+            return False
+    if len(p) < 10 or p.endswith("?"):
         return False
     k = keys(p)
     return bool(k["nums"] or k["latin"] or k["quoted"])
@@ -237,8 +241,15 @@ def attribute(answer: str, sources: Iterable[dict], embed: Embed, query: str = "
             else:
                 entry["missing"] = _missing(keys(_plain(sent)), all_text)
                 entry["cover"] = round(coverage(_plain(sent), all_text), 2)
-                entry["verdict"] = ("ok" if cite and not entry["missing"] and entry["cover"] >= COVER_OK
-                                    else "check")
+                # 자료가 이 문장의 주제를 다루는데(번호가 붙음) 숫자·낱말이 다르면 → 확인 필요 (틀렸을 수 있다)
+                # 주제를 다루는 자료가 없으면 → 출처 없음 (모델 지식). 대화 기억처럼 상관없는 자료 때문에
+                # 모든 문장이 '확인 필요'가 되지 않게 한다
+                if not cite:
+                    entry["verdict"] = "none"
+                elif not entry["missing"] and entry["cover"] >= COVER_OK:
+                    entry["verdict"] = "ok"
+                else:
+                    entry["verdict"] = "check"
             result["stats"][entry["verdict"]] += 1
             if cite:
                 result["stats"]["cited"] += 1

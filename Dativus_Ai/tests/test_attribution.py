@@ -33,6 +33,8 @@ def test_is_fact():
     assert at.is_fact("회의는 3시에 시작해요.")
     assert not at.is_fact("좋은 질문이에요.")
     assert not at.is_fact("몇 시에 볼까요 3?")
+    assert not at.is_fact("| 기준 | React | Vue |")
+    assert at.is_fact("| Week 1-2 | SQL과 Python 기초 공부 | 2주 |")
 
 
 def test_supported_sentence_gets_cite_and_ok():
@@ -46,7 +48,7 @@ def test_supported_sentence_gets_cite_and_ok():
 
 def test_number_not_in_source_is_check():
     doc = at.source("doc", "kafka.pdf", "Apache Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이다. 2011년에 공개되었다.")
-    r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요. 2015년에 공개됐어요.", [doc], fake_embed)
+    r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요. Apache Kafka는 2015년에 공개되었다.", [doc], fake_embed)
     last = r["sentences"][-1]
     assert last["verdict"] == "check" and "2015" in last["missing"]
 
@@ -95,3 +97,10 @@ def test_many_chunks_keep_the_ones_sharing_words():
     r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요.", [doc], fake_embed)
     assert r["sentences"][0]["verdict"] == "ok"
     assert "LinkedIn" in r["sources"][0]["snippet"]
+
+
+def test_unrelated_source_gives_none_not_check():
+    mem = at.source("memory", "대화 기억", "사용자는 어제 점심 메뉴로 김치찌개를 골랐다.")
+    r = at.attribute("ClickHouse는 오픈소스 컬럼형 데이터베이스예요.", [mem], fake_embed)
+    assert r["sentences"][0]["verdict"] == "none" and r["sources"] == []
+    assert at.event(r) == {"sentences": [], "sources": [], "unsourced": 1}
