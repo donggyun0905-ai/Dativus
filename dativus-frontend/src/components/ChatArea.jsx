@@ -30,6 +30,7 @@ function PanelSlot({
   panelCanvases, onToggleCanvas,
   isGraphOpen, onToggleGraph,
   teamChannelMode,
+  clarifyCard = null,
 }) {
   const { id, tab } = panel;
   const endRef = useRef(null);
@@ -51,10 +52,11 @@ function PanelSlot({
     pressTimerRef.current = null;
   };
   const msgList = isPrivate ? privateMessages : messages;
+  const hasClarify = !!clarifyCard;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [messages, privateMessages, agentLogs, tab]);
+  }, [messages, privateMessages, agentLogs, tab, hasClarify]);
 
   return (
     <div
@@ -71,7 +73,7 @@ function PanelSlot({
         padding: '10px 20px', backgroundColor: '#fafafa', borderBottom: '1px solid #eee',
         flexShrink: 0,
       }}>
-        <div style={{ display: 'flex', gap: '2px' }}>
+        <div style={{ display: 'flex', gap: '2px', minWidth: 0, overflow: 'hidden' }}>
           {Object.entries(TAB_LABELS).map(([t, label]) => (
             <button
               key={t}
@@ -86,7 +88,7 @@ function PanelSlot({
               }}
               style={{
                 fontSize: '13px', padding: '5px 12px', borderRadius: '6px', cursor: 'pointer',
-                border: 'none',
+                border: 'none', whiteSpace: 'nowrap', flexShrink: 0,
                 background: tab === t ? '#111' : 'transparent',
                 color: tab === t ? '#fff' : '#888',
                 fontWeight: tab === t ? '700' : '500',
@@ -97,7 +99,7 @@ function PanelSlot({
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexShrink: 0, whiteSpace: 'nowrap' }}>
           {(tab === 'PRIVATE' || tab === 'TEAM') && (() => {
             const open = panelCanvases?.[tab]?.isOpen;
             return (
@@ -183,6 +185,8 @@ function PanelSlot({
               isStreaming={isStreaming} currentTrace={currentTrace}
             />
           ))}
+          {/* 되묻기 카드: 대화 흐름 안, 마지막 답 아래에 (입력창 위를 덮지 않게) */}
+          {clarifyCard}
           <div ref={endRef} />
         </div>
       )}
@@ -382,6 +386,7 @@ export default function ChatArea({
     const handleGlobalEnter = (e) => {
       if (e.key !== 'Enter' || e.shiftKey) return;
       if (e.target.classList.contains('clarify-other-input')) return;
+      if (e.target.classList.contains('chat-input')) return;   // 입력창에서 친 Enter는 새 질문
       if (selectedOptions.length > 0 || clarifyOther.trim()) {
         bumpAgentKey();
         onClarifySubmit(selectedOptions, clarifyOther);
@@ -495,52 +500,9 @@ export default function ChatArea({
     document.addEventListener('mouseup', onUp);
   }, []);
 
-  return (
-    <div className="content-cell" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', padding: 0, backgroundColor: '#fff', position: 'relative' }}>
-
-      {/* Panel area */}
-      <div ref={containerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
-        {panels.map((panel, idx) => (
-          <Fragment key={panel.id}>
-            {idx > 0 && <InternalDivider onMouseDown={startPanelResize(idx - 1)} />}
-            <PanelSlot
-              panel={panel}
-              isActive={panel.id === activePanelId}
-              isOnly={panels.length === 1}
-              agentKey={agentKey}
-              flexValue={panelFlexes[idx] ?? 1}
-              onFocus={handlePanelFocus}
-              onTabChange={handlePanelTabChange}
-              onSplit={handleSplitPanel}
-              onFloat={handleFloatPanel}
-              onClose={handleClosePanel}
-              onFloatTab={handleNewFloatPanel}
-              privateMessages={privateMessages}
-              messages={messages}
-              agentLogs={agentLogs}
-              agentList={agentList}
-              handleShareToTeam={handleShareToTeam}
-              handleFeedback={handleFeedback}
-              isStreaming={isStreaming}
-              currentTrace={currentTrace}
-              logEndRef={logEndRef}
-              panelCanvases={panelCanvases}
-              onToggleCanvas={onToggleCanvas}
-              isGraphOpen={isGraphOpen}
-              onToggleGraph={onToggleGraph}
-              teamChannelMode={teamChannelMode}
-            />
-          </Fragment>
-        ))}
-      </div>
-
-      {/* Input overlay — absolutely floats over the chat area */}
-      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 10 }}>
-
-      {/* Clarify card */}
-      {clarifyData && (
+  const clarifyCard = clarifyData ? (
         <div style={{
-          margin: '0 40px 10px',
+          margin: '4px 0', maxWidth: '640px', alignSelf: 'flex-start', width: '100%',
           padding: '16px 20px',
           backgroundColor: '#f7f7f7',
           border: '1px solid #e0e0e0',
@@ -590,7 +552,7 @@ export default function ChatArea({
           />
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
             <button onClick={onClarifyCancel}
-              style={{ padding: '6px 16px', border: '1px solid #ccc', borderRadius: '6px', background: '#fff', cursor: 'pointer', fontSize: '13px' }}>
+              style={{ padding: '6px 16px', border: '1px solid #ccc', borderRadius: '6px', background: '#fff', color: '#333', cursor: 'pointer', fontSize: '13px' }}>
               그냥 보내기
             </button>
             <button
@@ -607,7 +569,50 @@ export default function ChatArea({
             >확인</button>
           </div>
         </div>
-      )}
+  ) : null;
+
+  return (
+    <div className="content-cell" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', padding: 0, backgroundColor: '#fff', position: 'relative' }}>
+
+      {/* Panel area */}
+      <div ref={containerRef} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+        {panels.map((panel, idx) => (
+          <Fragment key={panel.id}>
+            {idx > 0 && <InternalDivider onMouseDown={startPanelResize(idx - 1)} />}
+            <PanelSlot
+              panel={panel}
+              isActive={panel.id === activePanelId}
+              isOnly={panels.length === 1}
+              agentKey={agentKey}
+              flexValue={panelFlexes[idx] ?? 1}
+              onFocus={handlePanelFocus}
+              onTabChange={handlePanelTabChange}
+              onSplit={handleSplitPanel}
+              onFloat={handleFloatPanel}
+              onClose={handleClosePanel}
+              onFloatTab={handleNewFloatPanel}
+              privateMessages={privateMessages}
+              messages={messages}
+              agentLogs={agentLogs}
+              agentList={agentList}
+              handleShareToTeam={handleShareToTeam}
+              handleFeedback={handleFeedback}
+              isStreaming={isStreaming}
+              currentTrace={currentTrace}
+              logEndRef={logEndRef}
+              panelCanvases={panelCanvases}
+              onToggleCanvas={onToggleCanvas}
+              isGraphOpen={isGraphOpen}
+              onToggleGraph={onToggleGraph}
+              teamChannelMode={teamChannelMode}
+              clarifyCard={panel.id === activePanelId && panel.tab === currentTab ? clarifyCard : null}
+            />
+          </Fragment>
+        ))}
+      </div>
+
+      {/* Input overlay — absolutely floats over the chat area */}
+      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 10 }}>
 
       {/* Input bar */}
       <div style={{ padding: '0 0 20px' }}>
@@ -651,27 +656,27 @@ export default function ChatArea({
         )}
         <input
           type="text" className="chat-input"
-          style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '16px', opacity: clarifyData ? 0.4 : 1 }}
+          style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '16px' }}
           placeholder={
-            clarifyData ? '위 선택지를 먼저 선택해 주세요' :
+            clarifyData ? '위에서 고르거나, 그냥 새로 물어보세요' :
             isStreaming ? '응답을 기다리는 중...' :
             (currentTab === 'TEAM' && teamChannelMode === 'CHAT') ? '팀원에게 메시지 보내기...' :
             currentTab === 'TEAM' ? '질문하면 AI가 답해요 · 팀원에게 남기는 말은 그대로 보내세요' :
             '명령을 하달해 주십시오...'
           }
-          value={input} disabled={!!clarifyData || isStreaming}
+          value={input} disabled={isStreaming}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { bumpAgentKey(); handleSendMessage(); } }}
         />
         <button
           className="btn-send"
           onClick={() => { bumpAgentKey(); handleSendMessage(); }}
-          disabled={!!clarifyData || isStreaming}
+          disabled={isStreaming}
           style={{
-            background: (clarifyData || isStreaming) ? '#aaa' : '#000',
+            background: isStreaming ? '#aaa' : '#000',
             color: '#fff', border: 'none', borderRadius: '50%',
             width: '36px', height: '36px',
-            cursor: (clarifyData || isStreaming) ? 'not-allowed' : 'pointer',
+            cursor: isStreaming ? 'not-allowed' : 'pointer',
             fontWeight: 'bold', flexShrink: 0, fontSize: '16px',
           }}
         >→</button>

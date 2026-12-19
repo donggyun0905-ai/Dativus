@@ -144,8 +144,10 @@ export default function ChatPage() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const CHAT_MIN = 480, PANEL_MIN = 240;
-  const panelRoom = Math.max(0, viewWidth - (isSidebarOpen ? sidebarWidth : 32) - CHAT_MIN - 16);
+  // PANEL_MIN은 캔버스·그래프 안쪽 최소 폭(260px)과 같아야 한다. 더 좁게 주면 안쪽이 넘쳐 오른쪽 끝이 잘린다 (1286px 창에서 그래프가 잘리던 문제)
+  // 끌어서 크기 바꾸는 막대(4px)들도 폭을 차지하므로 함께 뺀다
+  const CHAT_MIN = 480, PANEL_MIN = 260, DIVIDERS = (isSidebarOpen ? 4 : 0) + (isCanvasOpen ? 4 : 0) + (isGraphOpen ? 4 : 0);
+  const panelRoom = Math.max(0, viewWidth - (isSidebarOpen ? sidebarWidth : 32) - CHAT_MIN - DIVIDERS - 16);
   const wantCanvas = isCanvasOpen ? canvasWidth : 0;
   const wantGraph = isGraphOpen ? graphWidth : 0;
   const squeeze = wantCanvas + wantGraph > panelRoom ? panelRoom / (wantCanvas + wantGraph) : 1;
@@ -178,6 +180,18 @@ export default function ChatPage() {
   } = useChatSession(workspaceId, currentUserId, teamSessionId, privateSessionId);
 
   const [graphPendingProcessing, setGraphPendingProcessing] = useState(false);
+  // 지식 그래프 대기 알림: ✕로 닫으면 이 팀에서는 다시 띄우지 않는다 (질문마다 다시 뜨던 문제)
+  const pendingDismissKey = `graph_pending_dismissed_${workspaceId || ''}`;
+  const [graphPendingDismissed, setGraphPendingDismissed] = useState(() => {
+    try { return localStorage.getItem(pendingDismissKey) === '1'; } catch { return false; }
+  });
+  // (팀을 바꾸면 페이지를 새로 읽으므로 workspaceId는 화면이 떠 있는 동안 바뀌지 않는다)
+  const dismissGraphPending = () => {
+    try { localStorage.setItem(pendingDismissKey, '1'); } catch { /* 저장소 못 씀 */ }
+    setGraphPendingDismissed(true);
+    setGraphPendingCount(null);
+  };
+  const showGraphPending = graphPendingCount > 0 && !graphPendingDismissed;
 
   const handleFlushPendingGraph = async () => {
     setGraphPendingProcessing(true);
@@ -288,6 +302,7 @@ export default function ChatPage() {
     }
     if (isSendingRef.current) return; // 더블 전송 방지
     isSendingRef.current = true;
+    setClarifyData(null);   // 되묻기 카드가 떠 있어도 새로 물으면 카드는 닫고 새 질문으로
     const userQuery = input;
     setInput('');
     const existingDashboard = currentTab === 'PRIVATE' ? privateCanvas.data : teamCanvas.data;
@@ -392,7 +407,29 @@ export default function ChatPage() {
         />
         {isSidebarOpen && <ResizeDivider onMouseDown={startSidebarResize} />}
 
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        {/* 지식 그래프 대기 알림 — 화면 위 한 줄. 답과 입력창을 덮지 않는다 */}
+        {showGraphPending && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0,
+            padding: '6px 16px', backgroundColor: '#eff6ff', borderBottom: '1px solid #bfdbfe',
+            fontSize: '12px', color: '#1e40af',
+          }}>
+            <span>🕸️</span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              처리 대기 중인 지식 그래프 데이터 <strong>{graphPendingCount}건</strong>이 있어요.
+            </span>
+            <button onClick={handleFlushPendingGraph} disabled={graphPendingProcessing}
+              style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px',
+                padding: '3px 10px', fontSize: '12px', fontWeight: '600', cursor: graphPendingProcessing ? 'not-allowed' : 'pointer',
+                opacity: graphPendingProcessing ? 0.6 : 1 }}>
+              {graphPendingProcessing ? '처리 중…' : '처리하기'}
+            </button>
+            <button onClick={dismissGraphPending} title="닫기 (이 팀에서는 다시 띄우지 않아요)"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '14px', color: '#3b82f6', padding: '0 4px' }}>✕</button>
+          </div>
+        )}
+        <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <ChatArea
             currentTab={currentTab} setCurrentTab={handleSetCurrentTab}
             panelCanvases={panelCanvases} onToggleCanvas={handleToggleCanvas}
@@ -422,6 +459,7 @@ export default function ChatPage() {
             hitNodes={graphHitNodes}
           />
         </div>
+        </div>{/* /알림 줄 + 채팅·캔버스·그래프 */}
       </div>
 
       {/* Groq 소진 경고 배너 */}
@@ -436,29 +474,6 @@ export default function ChatPage() {
           <span style={{ fontSize: '13px', color: '#92400e', flex: 1 }}>{groqWarning}</span>
           <button onClick={() => setGroqWarning(null)}
             style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: '#b45309', padding: '0 4px' }}>✕</button>
-        </div>
-      )}
-
-      {/* Graph Pending 확인 배너 */}
-      {graphPendingCount > 0 && (
-        <div style={{
-          position: 'fixed', bottom: groqWarning ? '140px' : '80px', left: '50%', transform: 'translateX(-50%)',
-          zIndex: 2000, backgroundColor: '#eff6ff', border: '1px solid #3b82f6',
-          borderRadius: '10px', padding: '12px 20px', display: 'flex', alignItems: 'center',
-          gap: '12px', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', maxWidth: '560px',
-        }}>
-          <span style={{ fontSize: '20px' }}>🕸️</span>
-          <span style={{ fontSize: '13px', color: '#1e40af', flex: 1 }}>
-            처리 대기 중인 지식 그래프 데이터 <strong>{graphPendingCount}건</strong>이 있습니다. 지금 처리할까요?
-          </span>
-          <button onClick={handleFlushPendingGraph} disabled={graphPendingProcessing}
-            style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '6px',
-              padding: '6px 14px', fontSize: '13px', fontWeight: '600', cursor: graphPendingProcessing ? 'not-allowed' : 'pointer',
-              opacity: graphPendingProcessing ? 0.6 : 1 }}>
-            {graphPendingProcessing ? '처리 중…' : '처리하기'}
-          </button>
-          <button onClick={() => setGraphPendingCount(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '16px', color: '#3b82f6', padding: '0 4px' }}>✕</button>
         </div>
       )}
 

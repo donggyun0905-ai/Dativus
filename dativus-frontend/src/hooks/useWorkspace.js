@@ -2,16 +2,21 @@ import { useState, useEffect } from 'react';
 import { apiClient } from '../api/axiosInstance';
 
 export function useWorkspace(currentUserId) {
-  const [workspaces, setWorkspaces] = useState([]);
+  // null = 아직 불러오는 중 (토큰 확인·갱신 중 포함). 빈 배열이어야 "소속된 팀이 없습니다"를 보인다
+  const [workspaces, setWorkspaces] = useState(null);
   const [newTeamName, setNewTeamName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
 
   useEffect(() => {
     if (!currentUserId) return;
     apiClient.get(`/api/v1/workspaces/user/${currentUserId}`)
-      .then(res => res.ok ? res.json() : [])
-      .then(data => setWorkspaces(data))
-      .catch(() => console.error('방 목록 통신 실패'));
+      .then(res => {
+        // 401·403 = 로그인 만료 → 곧 로그인 화면으로 넘어가므로 "팀 없음"을 잠깐 보이지 않고 불러오는 중 그대로 둔다
+        if (res.status === 401 || res.status === 403) return null;
+        return res.ok ? res.json() : [];
+      })
+      .then(data => { if (data !== null) setWorkspaces(Array.isArray(data) ? data : []); })
+      .catch(() => { console.error('방 목록 통신 실패'); setWorkspaces([]); });
   }, [currentUserId]);
 
   const handleCreateTeam = async () => {

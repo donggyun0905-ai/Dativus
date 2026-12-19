@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient, authFetch } from '../api/axiosInstance';
 import { useTeamSync } from './useTeamSync';
 import { wantsAi } from '../api/teamAi';
+import { withQueryTitle } from '../utils/canvasTitle';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
@@ -356,7 +357,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
             }
           } else if (dataText.startsWith('[DASHBOARD]')) {
             try {
-              const parsed = JSON.parse(dataText.substring(11));
+              const parsed = withQueryTitle(JSON.parse(dataText.substring(11)), userQuery);   // 제목이 "표"뿐이면 질문에서
               if (showUI) setDashboardData({ tab: isPrivateMode ? 'PRIVATE' : 'TEAM', data: parsed });
               // 방에 저장: 팀 채널은 다른 팀원에게 WS 브로드캐스트, 개인 방은 나만 (새로고침해도 남는다)
               if (activeSessionId) {
@@ -565,7 +566,8 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           body: JSON.stringify({ query, answer, agent }),
         });
         if (!res.ok) throw new Error(`dashboard ${res.status}`);
-        const { dashboard, reason } = await res.json();
+        const { dashboard: raw, reason } = await res.json();
+        const dashboard = withQueryTitle(raw, query);
         if (!dashboard) {
           setGroqWarning(reason === 'private'
             ? '활동 기록 답은 외부 AI로 보내지 않아서 표로 만들 수 없어요. "오늘 작업 대시보드"라고 물어봐 주세요.'

@@ -17,7 +17,9 @@
 
   font: 18px/145% var(--sans);
   letter-spacing: 0.18px;
-  color-scheme: light dark;
+  /* 화면은 밝은 카드로만 그려져 있다. light dark로 두면 OS가 다크 모드일 때 입력칸이 진한 회색으로 나와
+     흰 카드 위에서 어색했다(로그인·팀 관리, 12/17~). 입력칸·스크롤바 같은 기본 부품은 밝게 고정한다 */
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
