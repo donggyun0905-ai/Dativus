@@ -33,6 +33,7 @@ from ai_core import work_dashboard as _work_dashboard
 from ai_core import feedback as _feedback
 from ai_core import live_stream as _live
 from ai_core import review as _review
+from ai_core import foreign_fix as _foreign_fix
 from ai_core import sources as _sources
 import json
 
@@ -273,8 +274,8 @@ def _clean_final_answer(text: str) -> str:
     text = re.sub(r'^※\s*위 스타일[^\n]*\n?', '', text, flags=re.MULTILINE)
     text = re.sub(r'^\u26a0\ufe0f[^\n]*\n?', '', text, flags=re.MULTILINE)
     text = re.sub(r'\n{3,}', '\n\n', text)
-    # llama 모델이 표 셀에 중국어(CJK)를 출력하는 버그 후처리 — 한국어 전용 서비스이므로 제거
-    text = re.sub(r'[一-鿿㐀-䶿豈-﫿]+', '', text)
+    # 모델이 한국어 답에 중국어·일본어·태국어를 섞는 버그 — 검수(critic)에서 문장째 고치고, 남은 글자만 여기서 지운다
+    text = _foreign_fix.strip_foreign(text)
     text = _review.tidy_answer(text)   # 지어낸 별점 → 말, 깨진 '추천:' 줄 정리
     return text.strip()
 

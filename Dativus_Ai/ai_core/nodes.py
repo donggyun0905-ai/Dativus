@@ -14,6 +14,7 @@ from ai_core.state import AgentState
 from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
+from ai_core import foreign_fix
 from ai_core import cards, github_activity, groq_limit, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -1826,7 +1827,26 @@ def persona_agent_node(state: AgentState):
 # ==========================================
 # ⚖️ 7. 검수 (Critic) 및 수정
 # ==========================================
+def _fix_foreign(answer: str) -> str:
+    """답에 섞인 중국어·태국어·일본어 문장을 로컬 모델로 한국어로 다시 쓴다 (ai_core/foreign_fix.py).
+    로컬 모델만 쓰므로 답이 밖으로 나가지 않는다."""
+    def rewrite(sentence: str) -> str:
+        return short_llm.invoke(foreign_fix.REWRITE_PROMPT.format(sentence=sentence)).content
+    fixed, n = foreign_fix.fix(answer, rewrite)
+    if fixed != answer:
+        print(f"🈲 [Critic] 외국 문자 섞임 고침 (다시 쓴 문장 {n}개)")
+    return fixed
+
+
 def critic_node(state: AgentState):
+    """검수 뒤, 내보낼 답에 외국 문자가 섞였으면 고친다."""
+    out = _critic_node(state)
+    if isinstance(out, dict) and out.get("final_answer"):
+        out["final_answer"] = _fix_foreign(out["final_answer"])
+    return out
+
+
+def _critic_node(state: AgentState):
     draft_answer = state.get("draft_answer", "")
     count = state.get("revision_count", 0)
 
