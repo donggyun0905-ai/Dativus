@@ -1,0 +1,86 @@
+"""문장마다 출처 (ai_core/attribution.py) — 임베딩은 글자 겹침으로 흉내 낸다."""
+import math
+from types import SimpleNamespace
+
+from ai_core import attribution as at
+
+
+def fake_embed(texts):
+    """글자 2-gram 빈도 벡터 (정규화). 비슷한 글이면 내적이 크다."""
+    grams = sorted({t[i:i + 2] for t in texts for i in range(len(t) - 1)})
+    idx = {g: i for i, g in enumerate(grams)}
+    out = []
+    for t in texts:
+        v = [0.0] * len(grams)
+        for i in range(len(t) - 1):
+            v[idx[t[i:i + 2]]] += 1
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        out.append([x / n for x in v])
+    return out
+
+
+def test_sentences_skip_code_footer_and_table_rule():
+    ans = "Kafka는 2011년에 공개됐어요. 분산 로그예요.\n```py\nprint(1)\n```\n| a | b |\n|---|---|\n> 📄 출처: x.pdf"
+    s = at.sentences(ans)
+    assert "Kafka는 2011년에 공개됐어요." in s
+    assert "분산 로그예요." in s
+    assert not any("print" in x or "출처" in x or "---" in x for x in s)
+    assert "| a | b |" in s
+
+
+def test_is_fact():
+    assert at.is_fact("Kafka는 LinkedIn에서 만들었어요.")
+    assert at.is_fact("회의는 3시에 시작해요.")
+    assert not at.is_fact("좋은 질문이에요.")
+    assert not at.is_fact("몇 시에 볼까요 3?")
+
+
+def test_supported_sentence_gets_cite_and_ok():
+    doc = at.source("doc", "kafka.pdf", "Apache Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이다. 2011년에 공개되었다.")
+    r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요.", [doc], fake_embed)
+    s = r["sentences"][0]
+    assert s["cite"] == [1] and s["verdict"] == "ok"
+    assert r["sources"][0]["label"] == "kafka.pdf"
+    assert r["stats"] == {"fact": 1, "cited": 1, "ok": 1, "check": 0, "none": 0}
+
+
+def test_number_not_in_source_is_check():
+    doc = at.source("doc", "kafka.pdf", "Apache Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이다. 2011년에 공개되었다.")
+    r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요. 2015년에 공개됐어요.", [doc], fake_embed)
+    last = r["sentences"][-1]
+    assert last["verdict"] == "check" and "2015" in last["missing"]
+
+
+def test_number_from_query_is_allowed():
+    tool = at.source("tool", "코드 계산", "합계 1시간 55분")
+    r = at.attribute("1시간 30분에 25분을 더하면 1시간 55분이에요.", [tool], fake_embed, query="1시간 30분 + 25분은?")
+    assert r["sentences"][0]["missing"] == []
+
+
+def test_no_sources_marks_none_and_event_is_summary():
+    r = at.attribute("Kafka는 소설 작가 프란츠 카프카가 만든 프로그램이에요. 1924년에 나왔어요.", [], fake_embed)
+    assert [s["verdict"] for s in r["sentences"]] == ["none", "none"]
+    ev = at.event(r)
+    assert ev == {"sentences": [], "sources": [], "unsourced": 2}
+
+
+def test_event_none_for_small_talk():
+    r = at.attribute("안녕하세요! 무엇을 도와드릴까요?", [], fake_embed)
+    assert at.event(r) is None
+
+
+def test_from_node_reads_search_tools_and_evidence():
+    got = at.from_node("selective_search", {"search_context": "문서", "web_context": "웹"})
+    assert [g["kind"] for g in got] == ["doc", "web"]
+    msgs = [SimpleNamespace(name="rag_search", content="조각"), SimpleNamespace(name="web_search_tool", content="결과"),
+            SimpleNamespace(name="graph_knowledge_query", content="기억"), SimpleNamespace(name="x", content="")]
+    assert [g["kind"] for g in at.from_node("expert_tools", {"messages": msgs})] == ["doc", "web", "memory"]
+    ev = at.from_node("general_agent", {"evidence": [{"kind": "link", "label": "제목", "text": "본문"}]})
+    assert ev == [{"kind": "link", "label": "제목", "text": "본문"}]
+    assert at.from_node("critic", None) == []
+
+
+def test_chunks_cover_long_text():
+    text = "가" * 700
+    cs = at._chunks(text)
+    assert len(cs) >= 3 and all(len(c) <= at.CHUNK_CHARS for c in cs)

@@ -376,6 +376,20 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
               workspaceId,
               agentName: routeLabel,
             }).catch(() => {});
+          } else if (dataText.startsWith('[CITES]')) {
+            // 문장마다 출처: 답이 다 나간 뒤 온다. 마지막 AI 답에 붙여 둔다
+            try {
+              const cites = JSON.parse(dataText.substring(7));
+              setTargetMsgs(prev => {
+                const newMsgs = [...prev];
+                for (let i = newMsgs.length - 1; i >= 0; i--) {
+                  if (newMsgs[i].sender === 'ai') { newMsgs[i] = { ...newMsgs[i], cites }; break; }
+                }
+                return newMsgs;
+              });
+            } catch (e) {
+              console.warn('CITES 파싱 실패:', e);
+            }
           } else if (dataText.startsWith('[WARN]')) {
             if (showUI) setGroqWarning(dataText.substring(6));
           } else if (dataText.startsWith('[GRAPH_PENDING]')) {

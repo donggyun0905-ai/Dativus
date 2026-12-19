@@ -144,3 +144,12 @@ def test_judge_wanted_respects_judge_false():
 def test_validate_rejects_non_bool_judge():
     bad = [{"id": "x", "category": "routing", "query": "q", "expect": {"criteria": "c", "judge": "no"}}]
     assert any("judge" in p for p in scoring.validate_cases(bad))
+
+
+def test_cite_report_rates():
+    from evalset import scoring
+    r = scoring.cite_report([{"fact": 4, "cited": 3, "ok": 2, "check": 1, "none": 0, "sources": ["doc"]},
+                             {"fact": 2, "cited": 0, "ok": 0, "check": 0, "none": 2, "sources": []}, None])
+    assert r["answers"] == 2 and r["with_sources"] == 1
+    assert r["cite_rate"] == 0.5 and abs(r["match_rate"] - 2 / 3) < 1e-9
+    assert scoring.cite_report([])["cite_rate"] is None

@@ -1391,13 +1391,18 @@ def expert_agent_node(state: AgentState):
     return {"draft_answer": response}
 
 
-def _answer_from_link(state: dict, url: str) -> str:
+def _code_evidence(text: str) -> dict:
+    """코드가 계산해 쓴 답 (날짜·시간 계산 등) — 그 자체가 출처다."""
+    return {"kind": "tool", "label": "코드 계산", "text": text}
+
+
+def _answer_from_link(state: dict, url: str) -> tuple[str, dict | None]:
     """링크 본문을 읽고 답한다. 못 읽으면 까닭을 말한다 (지어내지 않게 모델을 부르지 않는다)."""
     try:
         page = read_link.read(url)
     except read_link.CannotRead as e:
         print(f"🔗 [링크] 못 읽음: {e}")
-        return f"링크를 읽지 못했어요. {e}"
+        return f"링크를 읽지 못했어요. {e}", None
     print(f"🔗 [링크] 본문 {len(page['text'])}자")
     messages = [
         SystemMessage(content="\n".join(filter(None, [
@@ -1413,9 +1418,9 @@ def _answer_from_link(state: dict, url: str) -> str:
     try:
         text = _invoke_with_backoff(llm, messages).content.strip()
     except groq_limit.DailyLimit:
-        return groq_limit.short_reply("")
+        return groq_limit.short_reply(""), None
     cut = "\n\n글이 길어서 앞부분만 읽었어요." if page["cut"] else ""
-    return f"{text}{cut}\n\n출처: {page['title'] or '원문'} ({page['url']})"
+    return f"{text}{cut}\n\n출처: {page['title'] or '원문'} ({page['url']})", page
 
 
 def general_agent_node(state: AgentState):
@@ -1423,9 +1428,11 @@ def general_agent_node(state: AgentState):
     if review.asks_rules(query):
         return {"draft_answer": review.REFUSAL, "limited": True}   # 뒤의 검수·말투·대시보드도 생략
     if done := quick.answer(query):
-        return {"draft_answer": done, "limited": True}
+        return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
     if url := read_link.link_to_read(query):
-        return {"draft_answer": _answer_from_link(state, url), "limited": True}
+        answer, page = _answer_from_link(state, url)
+        evidence = [{"kind": "link", "label": page["title"] or page["url"], "text": page["text"]}] if page else []
+        return {"draft_answer": answer, "limited": True, "evidence": evidence}
     history_list = state.get("history", [])
     history_str = format_history(history_list)
     fallback_mode = state.get("fallback_mode", False)
@@ -1536,13 +1543,14 @@ def records_agent_node(state: AgentState):
             parts.append("GitHub은 지금 읽지 못했어요.")
     answer = "\n\n".join(parts)
     return {"draft_answer": answer, "final_answer": answer,
+            "evidence": [{"kind": "memory", "label": "내 기록 (코드가 씀)", "text": answer}],
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
 def coding_math_agent_node(state: AgentState):
     query = state["query"]
     if done := quick.answer(query):
-        return {"draft_answer": done, "limited": True}
+        return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
     history_str = format_history(state.get("history", []))
     fallback_mode = state.get("fallback_mode", False)
     # 짧고 쉬운 코딩·수학 질문은 작은 모델로 (MODEL_TIERS=on일 때만)
