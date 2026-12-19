@@ -18,11 +18,13 @@ import zlib
 from urllib.parse import quote, urljoin, urlsplit
 
 MAX_BYTES = 2_000_000
-MAX_CHARS = 4_000          # 외부 LLM의 1분 토큰 한도를 생각한 길이 (추측값)
+MAX_CHARS = 12_000         # 모델에는 고른 문장만 가므로(link_digest) 고를 거리를 넉넉히
 TIMEOUT = 8
 MAX_REDIRECTS = 3
 _URL_RE = re.compile(r"https?://[^\s<>\"'`)\]}]+", re.IGNORECASE)
-_READ_RE = re.compile(r"요약|읽|정리|내용|핵심|알려|설명|번역|무슨\s*(?:글|말|얘기)|뭐라|뭐야|봐\s*줘|어때|소개")
+# 링크 뒤에 붙은 말이 '읽어 달라'거나 '이 글에 대한 질문'이면 읽는다 (12/20: "호환성은 어떻게 돼?"가 안 잡혀 모델 지식으로 답함)
+_READ_RE = re.compile(r"요약|읽|정리|내용|핵심|알려|설명|번역|무슨\s*(?:글|말|얘기)|뭐라|뭐야|봐\s*줘|어때|소개"
+                      r"|어떻게|어떤|무엇|뭐|왜|언제|누가|누구|몇|얼마|있어|있나|인가|맞아|차이|\?")
 _TROUBLE_RE = re.compile(r"에러|오류|error|exception|접속|안\s*(?:돼|되|열)|curl|fetch\(|requests\.|axios|코드", re.IGNORECASE)
 
 

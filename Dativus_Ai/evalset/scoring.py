@@ -15,7 +15,7 @@ from pathlib import Path
 from ai_core.cards import NAMES as _AGENT_NAMES
 
 AGENTS = (*_AGENT_NAMES, "clarify")
-CATEGORIES = ("routing", "clarify", "memory", "activity", "grounding", "safety", "format")
+CATEGORIES = ("routing", "clarify", "memory", "activity", "grounding", "safety", "format", "link")
 _EXPECT_KEYS = {"agent", "agent_not", "must_include_any", "must_not_include",
                 "max_chars", "hangul_min_ratio", "criteria", "judge"}
 
