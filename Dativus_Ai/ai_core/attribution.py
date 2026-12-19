@@ -16,7 +16,7 @@ from typing import Callable, Iterable, Sequence
 SIM_OK = 0.50        # 문장–조각 유사도가 이 값 이상이면 그 조각을 출처로 단다
 COVER_OK = 0.5       # 사실 문장의 한글 낱말 중 자료에 있는 비율이 이 값 이상이어야 ok
 CHUNK_CHARS = 200    # 자료 조각 길이
-MAX_CHUNKS = 120     # 한 답에서 비교할 조각 수 상한 (지연을 막는다)
+MAX_CHUNKS = 16      # 임베딩할 조각 수 상한. 넘으면 낱말이 많이 겹치는 조각만 (CPU에서 조각 하나 약 60ms)
 SNIPPET_CHARS = 160  # 화면에 보일 조각 길이
 
 KIND_LABEL = {"doc": "문서", "web": "웹 검색", "link": "링크 원문", "tool": "도구 결과", "memory": "내 기록"}
@@ -56,6 +56,14 @@ def from_node(node_name: str, output) -> list[dict]:
             found.append(source("doc", "사내 문서", output["search_context"]))
         if output.get("web_context"):
             found.append(source("web", "웹 검색", output["web_context"]))
+        if output.get("graph_context"):
+            found.append(source("memory", "대화 기억", output["graph_context"]))
+    if node_name == "code_search" and output.get("search_context"):
+        found.append(source("doc", "코드 참고 문서", output["search_context"]))
+    if node_name == "conversation_memory":
+        mem = "\n".join(str(output.get(k) or "") for k in ("episodic_context", "semantic_context")).strip()
+        if mem:
+            found.append(source("memory", "대화 기억", mem))
     if node_name == "expert_tools":
         for m in output.get("messages") or []:
             name = str(getattr(m, "name", "") or "")
@@ -158,6 +166,18 @@ def _missing(k: dict, haystack: str) -> list[str]:
 
 # ── 맞추기 ────────────────────────────────────────────
 
+def _closest(pieces: list[tuple[int, str]], sents: list[str]) -> list[tuple[int, str]]:
+    """답의 낱말(한글 앞 두 글자·숫자·영문)이 많이 나오는 조각 MAX_CHUNKS개. 원래 순서는 지킨다."""
+    words: set[str] = set()
+    for sent in sents:
+        p = _plain(sent)
+        k = keys(p)
+        words |= set(ko_words(p)) | k["nums"] | k["latin"]
+    scored = [(sum(1 for w in words if w in c.lower()), j) for j, (_, c) in enumerate(pieces)]
+    keep = {j for _, j in sorted(scored, key=lambda x: (-x[0], x[1]))[:MAX_CHUNKS]}
+    return [pc for j, pc in enumerate(pieces) if j in keep]
+
+
 Embed = Callable[[Sequence[str]], Sequence[Sequence[float]]]
 
 
@@ -181,10 +201,14 @@ def attribute(answer: str, sources: Iterable[dict], embed: Embed, query: str = "
 
     # 자료 조각 (출처 번호는 자료 단위, 비교는 조각 단위)
     pieces: list[tuple[int, str]] = []
+    seen: set[str] = set()
     for i, s in enumerate(srcs):
         for c in _chunks(s["text"]):
-            pieces.append((i, c))
-    pieces = pieces[:MAX_CHUNKS]
+            if c not in seen:            # 같은 조각은 한 번만 (반복되는 머리말·꼬리말)
+                seen.add(c)
+                pieces.append((i, c))
+    if len(pieces) > MAX_CHUNKS:
+        pieces = _closest(pieces, sents)
     all_text = "\n".join(s["text"] for s in srcs) + "\n" + (query or "")
 
     sims: list[list[float]] = [[] for _ in sents]

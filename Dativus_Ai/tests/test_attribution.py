@@ -78,9 +78,20 @@ def test_from_node_reads_search_tools_and_evidence():
     ev = at.from_node("general_agent", {"evidence": [{"kind": "link", "label": "제목", "text": "본문"}]})
     assert ev == [{"kind": "link", "label": "제목", "text": "본문"}]
     assert at.from_node("critic", None) == []
+    assert [g["label"] for g in at.from_node("code_search", {"search_context": "예시"})] == ["코드 참고 문서"]
+    assert [g["kind"] for g in at.from_node("conversation_memory", {"episodic_context": "지난 대화"})] == ["memory"]
+    assert at.from_node("conversation_memory", {"episodic_context": "", "semantic_context": ""}) == []
 
 
 def test_chunks_cover_long_text():
     text = "가" * 700
     cs = at._chunks(text)
     assert len(cs) >= 3 and all(len(c) <= at.CHUNK_CHARS for c in cs)
+
+
+def test_many_chunks_keep_the_ones_sharing_words():
+    filler = "\n".join(f"관계없는 문단 {i}번 내용입니다." for i in range(40))
+    doc = at.source("link", "긴 글", filler + "\nApache Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이다.")
+    r = at.attribute("Kafka는 LinkedIn에서 개발한 분산 이벤트 스트리밍 플랫폼이에요.", [doc], fake_embed)
+    assert r["sentences"][0]["verdict"] == "ok"
+    assert "LinkedIn" in r["sources"][0]["snippet"]
