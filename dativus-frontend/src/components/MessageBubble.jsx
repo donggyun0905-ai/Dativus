@@ -5,6 +5,7 @@ import remarkBreaks from 'remark-breaks';
 import SyntaxHighlighter from 'react-syntax-highlighter';
 import { atomOneDark } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import { hasTableableContent } from '../utils/answerShape';
+import { addCiteMarks, citeKind, CITE_HREF } from '../utils/citeMarks';
 
 export function TraceStepperBubble({ trace }) {
   const [phase, setPhase] = useState(0);
@@ -29,6 +30,46 @@ export function TraceStepperBubble({ trace }) {
   );
 }
 
+// 문장 끝 출처 표시: [1] 은 작은 회색 번호, [확인 필요] 는 주황 글씨. 마우스를 올리면 출처 조각을 보인다
+function CiteMark({ href, cites, children }) {
+  const key = href.slice(CITE_HREF.length);
+  if (key === 'check') {
+    return <span title="찾은 자료에서 확인되지 않은 내용이에요. 숫자·이름을 직접 확인해 주세요."
+      style={{ fontSize: '11px', color: '#b45309', backgroundColor: '#fffbeb', borderRadius: '4px', padding: '0 4px', marginLeft: '2px', whiteSpace: 'nowrap' }}>{children}</span>;
+  }
+  const src = (cites?.sources || []).find(s => String(s.n) === key);
+  return <sup title={src ? `${citeKind(src.kind)} · ${src.label}\n${src.snippet}` : ''}
+    style={{ fontSize: '10px', color: '#2563eb', marginLeft: '1px', cursor: 'help' }}>{children}</sup>;
+}
+
+function CiteList({ cites }) {
+  const sources = cites.sources || [];
+  const checks = (cites.sentences || []).filter(s => s.verdict === 'check').length;
+  if (sources.length === 0 && !cites.unsourced) return null;
+  return (
+    <div style={{ fontSize: '12px', color: '#666', margin: '6px 5px 0', lineHeight: 1.5 }}>
+      {sources.length > 0 && (
+        <details>
+          <summary style={{ cursor: 'pointer', color: '#555' }}>
+            출처 {sources.length}개{checks > 0 ? ` · 확인 필요 ${checks}문장` : ''}
+          </summary>
+          <ol style={{ paddingLeft: '18px', margin: '4px 0' }}>
+            {sources.map(s => (
+              <li key={s.n} value={s.n} style={{ marginBottom: '4px' }}>
+                <b style={{ color: '#333' }}>{citeKind(s.kind)}</b> · {s.label}
+                <div style={{ color: '#888', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{s.snippet}</div>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {sources.length === 0 && cites.unsourced > 0 && (
+        <span title="이번 답은 문서·웹·도구 결과 없이 모델이 아는 대로 썼어요.">출처 없음 · 모델 지식이라 숫자·이름은 확인이 필요해요</span>
+      )}
+    </div>
+  );
+}
+
 const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, isPrivate, isLastMsg, isStreaming, currentTrace }) => {
   const cleanMessageText = (text, isUser = false) => {
     if (!text) return '';
@@ -45,7 +86,8 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
     const marker = String.fromCharCode(96, 96, 96);
     cleaned = cleaned.replace(new RegExp(marker + "(?:json:DASHBOARD|json:CANVAS|json)?[\\s\\S]*?({[\\s\\S]*?})[\\s\\S]*?" + marker, 'gi'), '');
     cleaned = cleaned.replace(/\*\*DASHBOARD\*\*/gi, '').replace(/DASHBOARD/gi, '');
-    cleaned = cleaned.replace(/([가-힣])\.\s*(?=[가-힣a-zA-Z0-9*])/g, '$1.\n\n');
+    // 문장 끝마다 줄바꿈. 띄어쓰기 없이 영문·숫자가 붙으면 파일 이름(소개.pdf)이라 나누지 않는다
+    cleaned = cleaned.replace(/([가-힣])\.(?:\s+(?=[가-힣a-zA-Z0-9*])|(?=[가-힣*]))/g, '$1.\n\n');
     cleaned = cleaned.replace(/([a-zA-Z])\.\s+(?=[가-힣A-Z*])/g, '$1.\n\n');
     cleaned = cleaned.replace(/(?=\*\*?A안|\*\*?B안|\*\*?C안)/g, '\n\n');
     cleaned = cleaned.replace(/(?=\*\*장점|\*\*단점)/g, '\n\n');
@@ -133,7 +175,9 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
                   );
                   return <code style={{backgroundColor:'#f0f0f0',padding:'2px 5px',borderRadius:'3px',fontSize:'13px',fontFamily:"'Consolas','D2Coding',monospace",color:'#d63384'}}>{children}</code>;
                 },
-                a: ({href,children}) => <a href={href} target="_blank" rel="noopener noreferrer" style={{color:'#2196f3',textDecoration:'underline'}}>{children}</a>,
+                a: ({href,children}) => href && href.startsWith(CITE_HREF)
+                  ? <CiteMark href={href} cites={msg.cites}>{children}</CiteMark>
+                  : <a href={href} target="_blank" rel="noopener noreferrer" style={{color:'#2196f3',textDecoration:'underline'}}>{children}</a>,
                 ul: ({children}) => <ul style={{paddingLeft:'20px',margin:'4px 0'}}>{children}</ul>,
                 ol: ({children}) => <ol style={{paddingLeft:'20px',margin:'4px 0'}}>{children}</ol>,
                 li: ({children}) => <li style={{marginBottom:'2px',lineHeight:'1.6'}}>{children}</li>,
@@ -144,11 +188,12 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
                 tr: ({children}) => <tr style={{borderBottom:'1px solid #eee'}}>{children}</tr>,
               }}
             >
-              {cleanMessageText(msg.text, msg.sender === 'user')}
+              {addCiteMarks(cleanMessageText(msg.text, msg.sender === 'user'), msg.cites)}
             </ReactMarkdown>
           )
         }
       </div>
+      {msg.sender === 'ai' && msg.cites && !(isLastMsg && isStreaming) && <CiteList cites={msg.cites} />}
       {msg.sender === 'ai' && !isCustomAgent && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', whiteSpace: 'nowrap', justifyContent: isPrivate ? 'space-between' : 'flex-end', alignItems: 'center', marginTop: '6px' }}>
           {isPrivate && (

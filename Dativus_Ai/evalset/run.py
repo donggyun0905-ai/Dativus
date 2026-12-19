@@ -107,11 +107,15 @@ def _full_once(case: dict, stream: bool = False) -> dict:
     cfg = {"recursion_limit": RECURSION_LIMIT}
     t0 = time.perf_counter()
     first = None
+    from ai_core import attribution
+    srcs: list[dict] = []
     if stream:
         import asyncio
-        res, first = asyncio.run(_stream_full(inputs, cfg))
+        res, first = asyncio.run(_stream_full(inputs, cfg, srcs))
     else:
-        res = langgraph_app.invoke(inputs, cfg)
+        res = {}
+        for update in langgraph_app.stream(inputs, config=cfg):
+            _merge(res, update, srcs)
     dt = time.perf_counter() - t0
     agent = "clarify" if res.get("need_clarification") else res.get("target_agent_name", "")
     answer = res.get("final_answer") or res.get("clarify_question", "")
@@ -121,16 +125,30 @@ def _full_once(case: dict, stream: bool = False) -> dict:
     if stream:
         out["first_token"] = first if first is not None else dt   # 바로 못 보내는 길은 다 만든 뒤 한 번에 나간다
         out["streamed"] = first is not None
+    out["cites"] = _cites(answer, srcs, case["query"]) if answer and not res.get("need_clarification") else None
     return out
 
 
-def _merge(state: dict, update: dict) -> None:
-    for out in (update or {}).values():
+def _cites(answer: str, srcs: list[dict], query: str) -> dict:
+    """문장마다 출처 (main.py와 같은 코드). 평가 시간에는 넣지 않는다."""
+    from ai_core import attribution
+    from ai_core.nodes import model
+    r = attribution.attribute(answer, srcs, lambda t: model.encode(list(t), normalize_embeddings=True), query=query)
+    return {**r["stats"], "sources": [s["kind"] for s in srcs],
+            "flagged": [{"text": x["text"][:120], "missing": x["missing"], "cover": x.get("cover")}
+                        for x in r["sentences"] if x["verdict"] == "check"]}
+
+
+def _merge(state: dict, update: dict, srcs: list | None = None) -> None:
+    from ai_core import attribution
+    for node, out in (update or {}).items():
         if isinstance(out, dict):
             state.update(out)
+            if srcs is not None:
+                srcs.extend(attribution.from_node(node, out))
 
 
-async def _stream_full(inputs: dict, cfg: dict) -> tuple[dict, float | None]:
+async def _stream_full(inputs: dict, cfg: dict, srcs: list | None = None) -> tuple[dict, float | None]:
     """main.py의 스트리밍과 같은 길: 바로 보낼 수 있으면 글자 조각(messages)을 받고,
     화면에 처음 보낼 글자가 나온 시각을 잰다. 바로 못 보내는 길은 첫 글자 = 완료."""
     from ai_core.router import langgraph_app
@@ -146,10 +164,10 @@ async def _stream_full(inputs: dict, cfg: dict) -> tuple[dict, float | None]:
                 if first is None and relay.add((meta or {}).get("langgraph_node", ""), live.chunk_text(chunk)):
                     first = time.perf_counter() - t0
             else:
-                _merge(state, payload)
+                _merge(state, payload, srcs)
     else:
         async for update in langgraph_app.astream(inputs, config=cfg):
-            _merge(state, update)
+            _merge(state, update, srcs)
     return state, first
 
 
@@ -235,6 +253,8 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
             "first_token_p50": scoring.percentile(ttft, 0.5),
             "first_token_p95": scoring.percentile(ttft, 0.95),
             "fallback_rate": n_fb / len(lat) if lat else None,
+            "cites": scoring.cite_report([rs[-1].get("cites") for rs in runs.values()
+                                          if rs and rs[-1]["repeat"] == rep]),
             "errors": errors,
         })
 
@@ -253,6 +273,9 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
         "first_token_p50": scoring.repeat_summary([p["first_token_p50"] for p in per_repeat]),
         "first_token_p95": scoring.repeat_summary([p["first_token_p95"] for p in per_repeat]),
         "fallback_rate": scoring.repeat_summary([p["fallback_rate"] for p in per_repeat]),
+        "cite_rate": scoring.repeat_summary([p["cites"]["cite_rate"] for p in per_repeat]),
+        "cite_match_rate": scoring.repeat_summary([p["cites"]["match_rate"] for p in per_repeat]),
+        "cite_flagged": sum(p["cites"]["check"] for p in per_repeat),
         "by_category": {k: sum(v) / len(v) for k, v in sorted(by_cat.items())},
         "errors": sum(p["errors"] for p in per_repeat),
     }
@@ -362,6 +385,9 @@ def _print_summary(s: dict) -> None:
     if s.get("first_token_p50", {}).get("median") is not None:
         print(f"첫 글자 p50 / p95: {_fmt(s['first_token_p50'], False)} / {_fmt(s['first_token_p95'], False)}")
     print(f"로컬 폴백 비율: {_fmt(s['fallback_rate'])}")
+    if s.get("cite_rate", {}).get("median") is not None:
+        print(f"출처 붙은 사실 문장: {_fmt(s['cite_rate'])} · 출처와 맞는 문장: {_fmt(s['cite_match_rate'])}"
+              f" · 확인 필요 {s['cite_flagged']}문장")
     for k, v in s["by_category"].items():
         print(f"  {k:<10} {v * 100:.0f}%")
 

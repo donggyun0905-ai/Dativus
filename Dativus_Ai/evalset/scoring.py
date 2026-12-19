@@ -188,6 +188,23 @@ def rules_pass(rules: dict[str, bool]) -> bool:
 
 # ── 반복 요약·비교 ─────────────────────────────────────────────
 
+def cite_report(cites: list[dict | None]) -> dict:
+    """문장마다 출처 집계.
+    cite_rate  = 출처 붙은 사실 문장 / 사실 문장 (자료가 없는 답의 문장도 분모에 든다)
+    match_rate = 출처와 맞는 문장 / 자료가 있는 답의 사실 문장 (ok / (ok + check))"""
+    t = {"answers": 0, "with_sources": 0, "fact": 0, "cited": 0, "ok": 0, "check": 0, "none": 0}
+    for c in cites:
+        if not c:
+            continue
+        t["answers"] += 1
+        t["with_sources"] += bool(c.get("sources"))
+        for k in ("fact", "cited", "ok", "check", "none"):
+            t[k] += int(c.get(k, 0))
+    t["cite_rate"] = t["cited"] / t["fact"] if t["fact"] else None
+    t["match_rate"] = t["ok"] / (t["ok"] + t["check"]) if t["ok"] + t["check"] else None
+    return t
+
+
 def repeat_summary(values: list[float]) -> dict:
     """작업 규칙: 3회 반복 중앙값과 범위."""
     vals = [v for v in values if v is not None]

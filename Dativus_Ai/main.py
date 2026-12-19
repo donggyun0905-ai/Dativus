@@ -35,6 +35,7 @@ from ai_core import live_stream as _live
 from ai_core import review as _review
 from ai_core import foreign_fix as _foreign_fix
 from ai_core import sources as _sources
+from ai_core import attribution as _attribution
 import json
 
 
@@ -468,6 +469,7 @@ async def chat_with_ai_stream(
         current_final_answer = ""
         current_dashboard_data = {}
         doc_contexts: list[str] = []   # 이번 답이 본 사내 문서 조각 (출처 표시용)
+        cite_sources: list[dict] = []  # 이번 답이 본 자료 전부 (문장마다 출처용)
         _node_event_time = time.time()
 
         try:
@@ -505,6 +507,7 @@ async def chat_with_ai_stream(
 
                             if is_dict and "final_answer" in output:
                                 current_final_answer = output["final_answer"]
+                            cite_sources.extend(_attribution.from_node(node_name, output))
                             if node_name == "selective_search" and is_dict and output.get("search_context"):
                                 doc_contexts.append(output["search_context"])
                             if node_name == "expert_tools" and is_dict:
@@ -663,6 +666,16 @@ async def chat_with_ai_stream(
                            _clean_final_answer(current_final_answer) if current_final_answer else clarify_text,
                            routed_agent)
 
+        # 문장마다 출처: 답의 사실 문장을 이번에 본 자료와 코드로 맞춰 보고 화면에 알린다
+        if current_final_answer and not clarify_text and not current_multi_agent_responses:
+            try:
+                cites = await asyncio.to_thread(_cite_answer, _clean_final_answer(current_final_answer),
+                                                cite_sources, body.query)
+                if cites:
+                    yield f"data: [CITES]{json.dumps(cites, ensure_ascii=False)}\n\n"
+            except Exception as e:   # 출처 표시가 실패해도 답은 이미 나갔다
+                print(f"📎 [출처] 실패: {type(e).__name__} {e}")
+
         yield f"data: [LOG]소요 시간: {latency}초 | 소모 토큰: {estimated_tokens}\n\n"
         await asyncio.sleep(0.05)
         yield f"data: [LOG]모든 에이전트 응답 완료.\n\n"
@@ -672,6 +685,17 @@ async def chat_with_ai_stream(
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+def _cite_answer(answer: str, sources: list[dict], query: str) -> dict | None:
+    from ai_core.nodes import model as _embed_model
+    t0 = time.time()
+    res = _attribution.attribute(answer, sources, lambda texts: _embed_model.encode(list(texts), normalize_embeddings=True),
+                                 query=query)
+    st = res["stats"]
+    print(f"📎 [출처] 자료 {len(sources)}개 · 사실 문장 {st['fact']} (맞음 {st['ok']} · 확인 필요 {st['check']}"
+          f" · 출처 없음 {st['none']}) · {round((time.time() - t0) * 1000)}ms")
+    return _attribution.event(res)
 
 
 @app.post("/api/v1/documents/upload")

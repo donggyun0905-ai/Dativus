@@ -27,6 +27,7 @@ class AgentState(TypedDict):
     search_context: str  # 사내 DB(ChromaDB)에서 긁어온 데이터
     web_context: str  # 외부 웹에서 긁어온 최신 데이터
     graph_context: str  # 과거 대화/관계망 메모리 (episodic + semantic + 트리플 통합)
+    evidence: list  # 노드가 직접 남긴 출처 자료 [{kind, label, text}] (링크 원문, 코드가 쓴 답) — attribution.py
 
     # ==========================================
     # 🧠 3-3. 단/장기 메모리 계층 (Phase 2 Item 8)
