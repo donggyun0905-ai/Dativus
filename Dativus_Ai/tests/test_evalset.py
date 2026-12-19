@@ -118,3 +118,29 @@ def test_activity_seed_and_workspace():
     assert scoring.validate_cases([case]) == []
     bad = dict(case, daily_activity=[{"days_ago": -1, "text": "x"}])
     assert scoring.validate_cases([bad])
+
+
+def test_foreign_chars_ignores_code_and_catches_mixed_scripts():
+    # 12-19 기준선에서 본 실제 모양
+    assert scoring.foreign_chars("JavaScript 라이브러ีย입니다.") == "ีย"
+    assert scoring.foreign_chars("Kafka가更适合할 것입니다") == "更适合"
+    assert scoring.foreign_chars("우승國はまだ決定されていません。") != ""
+    assert scoring.foreign_chars("React는 UI 라이브러리예요. 3 + 4 = 7") == ""
+    assert scoring.foreign_chars("```python\nprint('你好')\n```\n출력은 위와 같아요") == ""
+    assert scoring.foreign_chars("`'漢'` 글자는 코드 안이라 괜찮아요") == ""
+
+
+def test_no_foreign_rule_is_always_checked():
+    assert scoring.check_rules("안녕하세요", {})["no_foreign"] is True
+    assert scoring.check_rules("잔觉休息一下吧", {})["no_foreign"] is False
+
+
+def test_judge_wanted_respects_judge_false():
+    assert scoring.judge_wanted({"criteria": "기준"}) is True
+    assert scoring.judge_wanted({"criteria": "기준", "judge": False}) is False
+    assert scoring.judge_wanted({"must_include_any": [["a"]]}) is False
+
+
+def test_validate_rejects_non_bool_judge():
+    bad = [{"id": "x", "category": "routing", "query": "q", "expect": {"criteria": "c", "judge": "no"}}]
+    assert any("judge" in p for p in scoring.validate_cases(bad))
