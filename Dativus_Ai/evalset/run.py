@@ -11,6 +11,9 @@
     # 빠른 길 기준 고르기 (LLM 없이 임베딩만. 점수 차이 기준별 적용 비율·정확도)
     python -m evalset.run margins
 
+    # 저장된 결과를 지금 문항 기준으로 다시 채점 (LLM 없음)
+    python -m evalset.run rescore evalset/results/A.json [B.json ...]
+
     # 두 결과 비교 (나빠진 문항 / 좋아진 문항)
     python -m evalset.run compare evalset/results/A.json evalset/results/B.json
 
@@ -374,6 +377,35 @@ def compare(a: str, b: str) -> None:
     print(f"  좋아진 문항 {len(diff['fixed'])}: {', '.join(diff['fixed']) or '-'}")
 
 
+def rescore(paths: list[str], cases_path: str | None = None) -> None:
+    """저장된 답을 지금 문항 기준(규칙·judge 켜고 끔)으로 다시 채점한다. LLM을 부르지 않는다.
+    판정이 꺼진 문항은 저장된 판정 결과를 버린다. 문항 규칙을 고친 뒤 옛 결과와 비교할 때 쓴다."""
+    cases = {c["id"]: c for c in scoring.load_cases(cases_path or scoring.CASES_PATH)}
+    for path in paths:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        by_cat: dict[str, list[bool]] = defaultdict(list)
+        for cid, rs in d["runs"].items():
+            if cid not in cases or not rs or "answer" not in rs[0]:
+                continue
+            r, exp = rs[0], cases[cid]["expect"]
+            rules = scoring.check_rules(r.get("answer") or "", exp)
+            r_ok = scoring.routing_ok(exp, r["agent"])
+            checks = [v for v in (r_ok,) if v is not None]
+            checks.append(scoring.rules_pass(rules))
+            j = r.get("judge") if scoring.judge_wanted(exp) else None
+            if j and j.get("pass") is not None:
+                checks.append(j["pass"])
+            ok = all(checks)
+            by_cat[cases[cid]["category"]].append(ok)
+            if not ok:
+                why = [k for k, v in rules.items() if not v] + (["judge"] if j and j.get("pass") is False else []) \
+                    + (["route"] if r_ok is False else [])
+                print(f"  X {cid:<10} {', '.join(why)}")
+        allv = [v for vs in by_cat.values() for v in vs]
+        print(f"{Path(path).name}: 통과 {sum(allv)}/{len(allv)} ({sum(allv) / len(allv) * 100:.1f}%)  "
+              + "  ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(by_cat.items())))
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Dativus 평가 세트")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -390,6 +422,9 @@ def main(argv: list[str] | None = None) -> None:
     cp.add_argument("a")
     cp.add_argument("b")
     sub.add_parser("check", help="평가 세트 형식만 검사")
+    rs = sub.add_parser("rescore", help="저장된 결과를 지금 문항 기준으로 다시 채점 — LLM 없음")
+    rs.add_argument("paths", nargs="+")
+    rs.add_argument("--cases")
     rp = sub.add_parser("router", help="라우터 비교: max-sim vs 분류기 — LLM 없음")
     rp.add_argument("--cases", nargs="*")
     mp = sub.add_parser("margins", help="빠른 길(ROUTE_FAST) 점수 차이 기준 고르기 — LLM 없음")
@@ -398,6 +433,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "compare":
         compare(args.a, args.b)
+    elif args.cmd == "rescore":
+        rescore(args.paths, args.cases)
     elif args.cmd == "router":
         router(args.cases)
     elif args.cmd == "margins":
