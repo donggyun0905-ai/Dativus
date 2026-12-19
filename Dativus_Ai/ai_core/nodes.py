@@ -15,7 +15,7 @@ from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
-from ai_core import cards, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import cards, compare_evidence, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -114,17 +114,7 @@ if local_only.on():
 def _local_answer(kind: str, query: str, **ctx) -> str:
     """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
     if kind == "compare":
-        opts = local_only.options(query)
-        system, user = local_only.compare_prompt(query, opts)
-        try:
-            raw = _answer_llms["compare"].invoke([SystemMessage(content=system), HumanMessage(content=user)],
-                                                 format=local_only.compare_schema(opts),
-                                                 config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
-            text = local_only.compare_answer(json.loads(raw), opts)
-        except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
-            print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
-            text = ""
-        _metrics.record_llm_call()
+        text, _ = _local_compare(query)
         if text:
             return text
         kind = "expert"
@@ -142,6 +132,61 @@ def _local_answer(kind: str, query: str, **ctx) -> str:
                 break
     _metrics.record_llm_call()
     return text.strip()
+
+
+# 비교표: 온도 0 (같은 근거면 같은 추천), 칸 JSON만 쓴다
+_compare_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=local_only.ANSWER_TOKENS["compare"] + 250,
+                          base_url=_ollama_url, keep_alive=_keep)
+
+
+def _local_compare(query: str) -> tuple[str, list[dict]]:
+    """같은 질문이면 한 시간 동안 같은 표 (추천이 매번 바뀌지 않게). 실패한 답은 기억하지 않는다."""
+    key = f"cmpans:{query.strip()}"
+    hit = link_digest._cache.get(key)
+    if hit and time.time() - hit[0] < link_digest.CACHE_TTL:
+        return hit[1]
+    out = _local_compare_once(query)
+    if out[0] and out[1]:
+        link_digest.cached(key, lambda: out)
+    return out
+
+
+def _local_compare_once(query: str) -> tuple[str, list[dict]]:
+    """비교 질문: 웹 검색 근거로 칸을 채우고 코드가 칸마다 근거를 확인한다 (compare_evidence.py).
+    검색이 안 되면 예전처럼 근거 없는 칸 표 (그렇다고 적는다). (답, 근거 자료)"""
+    opts = local_only.options(query)
+    lines = link_digest.cached(f"cmp:{query}", lambda: compare_evidence.gather(
+        query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5)))
+    crit = local_only.CRITERIA
+    try:
+        if not lines:
+            system, user = local_only.compare_prompt(query, opts)
+            raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                      format=local_only.compare_schema(opts), config={"tags": ["nostream"]}).content
+            text = local_only.compare_answer(json.loads(raw), opts)
+            _metrics.record_llm_call()
+            return (f"{text}\n\n검색 근거를 찾지 못해 모델이 아는 대로 채운 표예요. 확인이 필요해요." if text else ""), []
+        system, user = compare_evidence.prompt(query, opts, crit, lines, local_only._BASE)
+        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                  format=compare_evidence.schema(opts, crit, len(lines)),
+                                  config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
+        _metrics.record_llm_call()
+        v = compare_evidence.verify(json.loads(raw), opts, crit, lines, _pair_sim, query=query)
+        print(f"🔎 [비교 근거] 근거 줄 {len(lines)}개 · 근거 있는 칸 {v['kept']} · 근거 안 맞아 비운 칸 {v['dropped']}")
+        if v["kept"] == 0:
+            return ("비교할 근거를 찾지 못했어요. 선택지 이름을 조금 더 구체적으로 적어 주시면 다시 찾아볼게요.",
+                    compare_evidence.evidence(lines))
+        return compare_evidence.render(v, opts, crit, lines), compare_evidence.evidence(lines)
+    except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
+        print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
+        return "", []
+
+
+def _pair_sim(a: str, b: str) -> float:
+    if not (a and b):
+        return 0.0
+    va, vb = model.encode([a, b], normalize_embeddings=True)
+    return float(va @ vb)
 
 
 def _json_llm():
@@ -1355,9 +1400,14 @@ def expert_agent_node(state: AgentState):
     web_ctx = (state.get("web_context", "") or "")[:300]
     graph_ctx = (state.get("graph_context", "") or "")[:600]
     if local_only.on():
+        kind = local_only.kind_of("expert", query)
+        if kind == "compare":
+            text, ev = _local_compare(query)
+            if text:
+                return {"draft_answer": text, "evidence": ev}
+            kind = "expert"
         ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
-        return {"draft_answer": _local_answer(local_only.kind_of("expert", query), query,
-                                              history=history_str, context=ctx)}
+        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
 
     print("👔 [전문 대화병] 수집된 입체적 기억(Graph + Vector + Web)을 융합 추론합니다.")
