@@ -37,3 +37,17 @@ def test_relay_stops_when_rules_leak():
     assert r2.stopped
     assert r2.add("general_agent", "더") is None
     assert r2.final("거절 문장") == "거절 문장"
+
+
+def test_piece_reads_messages_and_custom_text():
+    chunk = SimpleNamespace(content="안녕")
+    assert ls.piece("messages", (chunk, {"langgraph_node": "general_agent"})) == ("general_agent", "안녕")
+    assert ls.piece("custom", {ls.CUSTOM_KEY: "목록", "node": "expert_agent"}) == ("expert_agent", "목록")
+    assert ls.piece("custom", {"other": 1}) is None
+    assert ls.piece("updates", {"x": {}}) is None
+    assert "custom" in ls.STREAM_MODES
+
+
+def test_emit_outside_graph_does_nothing():
+    ls.emit("글")   # 그래프 밖: 오류 없이 넘어간다
+    ls.emit("")

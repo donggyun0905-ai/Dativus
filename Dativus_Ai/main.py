@@ -438,13 +438,11 @@ async def chat_with_ai_stream(
                 cfg = {"recursion_limit": RECURSION_LIMIT}
                 if live:
                     async for mode, payload in langgraph_app.astream(inputs, config=cfg,
-                                                                     stream_mode=["updates", "messages"]):
-                        if mode == "messages":
-                            chunk, meta = payload
-                            await queue.put(("token", ((meta or {}).get("langgraph_node", ""),
-                                                       _live.chunk_text(chunk))))
-                        else:
+                                                                     stream_mode=_live.STREAM_MODES):
+                        if mode == "updates":
                             await queue.put(("event", payload))
+                        elif (got := _live.piece(mode, payload)) is not None:
+                            await queue.put(("token", got))
                 else:
                     async for event in langgraph_app.astream(inputs, config=cfg):
                         await queue.put(("event", event))

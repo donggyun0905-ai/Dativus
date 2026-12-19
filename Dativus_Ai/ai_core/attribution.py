@@ -147,9 +147,15 @@ def coverage(sentence: str, haystack: str) -> float:
     return sum(1 for w in words if w in haystack) / len(words)
 
 
+_URL = re.compile(r"https?://\S+")
+
+
 def is_fact(sentence: str) -> bool:
-    """숫자·영문·따옴표 이름이 있는 평서문. 질문·짧은 맞장구는 뺀다."""
-    p = _plain(sentence)
+    """숫자·영문·따옴표 이름이 있는 평서문. 질문·짧은 맞장구는 뺀다.
+    주소만 있는 줄(출처 목록)과 '추천: React.'처럼 이름표 뒤에 이름만 있는 줄은 주장이 아니다 (12/20)."""
+    p = _URL.sub(" ", _plain(sentence)).strip(" —-")
+    if len(re.sub(r"^[^:]{1,12}:\s*", "", p)) < 10:
+        return False
     if p.startswith("|"):                       # 표 머리줄처럼 짧은 줄은 사실 문장으로 치지 않는다
         p = re.sub(r"\s*\|\s*", " ", p).strip()
         if len(p) < 20:

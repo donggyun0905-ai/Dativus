@@ -15,7 +15,7 @@ from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
-from ai_core import cards, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import after_answer, cards, live_stream, compare_evidence, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -114,17 +114,7 @@ if local_only.on():
 def _local_answer(kind: str, query: str, **ctx) -> str:
     """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
     if kind == "compare":
-        opts = local_only.options(query)
-        system, user = local_only.compare_prompt(query, opts)
-        try:
-            raw = _answer_llms["compare"].invoke([SystemMessage(content=system), HumanMessage(content=user)],
-                                                 format=local_only.compare_schema(opts),
-                                                 config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
-            text = local_only.compare_answer(json.loads(raw), opts)
-        except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
-            print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
-            text = ""
-        _metrics.record_llm_call()
+        text, _ = _local_compare(query)
         if text:
             return text
         kind = "expert"
@@ -142,6 +132,79 @@ def _local_answer(kind: str, query: str, **ctx) -> str:
                 break
     _metrics.record_llm_call()
     return text.strip()
+
+
+# 비교표: 온도 0 (같은 근거면 같은 추천), 칸 JSON만 쓴다
+_compare_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=local_only.ANSWER_TOKENS["compare"] + 250,
+                          base_url=_ollama_url, keep_alive=_keep)
+
+
+def _local_compare(query: str) -> tuple[str, list[dict]]:
+    """같은 질문이면 한 시간 동안 같은 표 (추천이 매번 바뀌지 않게). 실패한 답은 기억하지 않는다."""
+    key = f"cmpans:{query.strip()}"
+    hit = link_digest._cache.get(key)
+    if hit and time.time() - hit[0] < link_digest.CACHE_TTL:
+        live_stream.emit(hit[1][0])
+        return hit[1]
+    out = _local_compare_once(query)
+    if out[0] and out[1]:
+        link_digest.cached(key, lambda: out)
+    return out
+
+
+def _local_compare_once(query: str) -> tuple[str, list[dict]]:
+    """비교 질문: 웹 검색에서 찾은 문장을 코드가 선택지별 장점·단점 목록으로, 모델은 추천 한 줄만 (compare_evidence.py).
+    검색이 안 되면 예전처럼 근거 없는 칸 표 (그렇다고 적는다). (답, 근거 자료)"""
+    opts = local_only.options(query)
+
+    def collect() -> list[dict]:
+        return compare_evidence.gather(
+            query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5),
+            read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url)))
+
+    key = f"cmp:{query}"
+    lines = link_digest.cached(key, collect)
+    if not lines:                      # 무료 검색이 가끔 빈 결과를 준다 (12/20): 한 번 더, 빈 결과는 기억하지 않는다
+        link_digest._cache.pop(key, None)
+        lines = collect()
+        if lines:
+            link_digest.cached(key, lambda: lines)
+    try:
+        if not lines:
+            system, user = local_only.compare_prompt(query, opts)
+            raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                      format=local_only.compare_schema(opts), config={"tags": ["nostream"]}).content
+            text = local_only.compare_answer(json.loads(raw), opts)
+            _metrics.record_llm_call()
+            return (f"{text}\n\n검색 근거를 찾지 못해 모델이 아는 대로 채운 표예요. 확인이 필요해요." if text else ""), []
+        grouped = compare_evidence.group(lines, opts)
+        if not any(grouped[o][k] for o in opts for k in grouped[o]):
+            return ("비교할 근거를 찾지 못했어요. 선택지 이름을 조금 더 구체적으로 적어 주시면 다시 찾아볼게요.",
+                    compare_evidence.evidence(lines))
+        head = compare_evidence.list_part(grouped, opts, lines)
+        live_stream.emit(head)         # 장단점 목록은 코드가 만든 것: 추천(모델, 수 초)을 기다리지 않고 먼저 보낸다
+        system, user = compare_evidence.pick_prompt(query, opts, grouped, local_only._BASE)
+        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                  format=compare_evidence.pick_schema(opts, len(lines)),
+                                  config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
+        _metrics.record_llm_call()
+        pick = compare_evidence.check_pick(json.loads(raw), opts, lines, _pair_sim, grouped)
+        shown = sum(len(v) for o in opts for v in grouped[o].values())
+        print(f"🔎 [비교 근거] 근거 줄 {len(lines)}개 · 목록 {shown}문장 · 추천 {pick['pick']}"
+              f"{' (이유 확인됨)' if pick['reason'] else ''}")
+        text = compare_evidence.render(grouped, opts, pick, lines)
+        live_stream.emit(text[len(head):] if text.startswith(head) else "")
+        return text, compare_evidence.evidence(lines)
+    except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
+        print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
+        return "", []
+
+
+def _pair_sim(a: str, b: str) -> float:
+    if not (a and b):
+        return 0.0
+    va, vb = model.encode([a, b], normalize_embeddings=True)
+    return float(va @ vb)
 
 
 def _json_llm():
@@ -407,6 +470,8 @@ _VAGUE_VERBS = [
     "비교해줘", "비교해 줘", "차이 알려줘", "차이가 뭐야",
 ]
 
+_BACK_REF_RE = re.compile(r"아까|방금|앞에서|위에서|말한|말했던|얘기한|다시")
+
 _SAFE_FROM_CLARIFICATION = ["안녕", "감사", "고마워", "반가워", "수고", "잘있어", "bye", "hello"]
 
 
@@ -419,6 +484,9 @@ def _needs_clarification_precheck(query: str, history_list: list = None) -> bool
     has_context = bool(history_list and len(history_list) >= 2)
     if any(t in query for t in _AMBIGUITY_TRIGGERS):
         return not has_context
+    # 이전 대화를 가리키는 말("아까 말한", "방금", "다시")이 있으면 대상은 대화 안에 있다 → 모델 판단(약 7초) 생략
+    if has_context and _BACK_REF_RE.search(query):
+        return False
     # 모호 동사 패턴 — 글자 수 무관 (기존: 15자 이하만 적용, 이제는 전체 적용)
     if any(v in query for v in _VAGUE_VERBS):
         return True
@@ -975,8 +1043,9 @@ def _save_graph_async(ws_id: str, history_str: str, query: str, history_list: li
             merged_p = merge_similar_predicates(ws_id, model, threshold=0.85)
             if merged_e or merged_p:
                 print(f"🕸️ [GraphRAG] 병합 완료 — 엔티티 {merged_e}쌍, 관계 {merged_p}쌍")
-    elif not new_triples and ws_id:
+    elif not new_triples and ws_id and not local_only.on():
         # Groq 소진 → pending 큐에 저장 + local_llm 텍스트 추출로 임시 저장
+        # (개인 모드는 이미 같은 로컬 모델로 뽑아 본 것이라 다시 돌려도 느리기만 하다)
         append_pending(ws_id, history_str, query)
         try:
             fallback_prompt = (
@@ -1090,11 +1159,11 @@ def selective_search_node(state: AgentState):
         # 백그라운드: 에피소딕 저장 + 트리플 추출/저장
         if ws_id and history_list:
             history_str_bg = format_history(history_list)
-            threading.Thread(
-                target=_save_graph_async,
-                args=(ws_id, history_str_bg, main_query, history_list),
-                daemon=True,
-            ).start()
+            args = (ws_id, history_str_bg, main_query, history_list)
+            if local_only.on():   # 모델이 하나뿐이라 답보다 먼저 잡지 않게 답이 끝난 뒤에 (after_answer)
+                after_answer.defer(_save_graph_async, *args)
+            else:
+                threading.Thread(target=_save_graph_async, args=args, daemon=True).start()
 
         return triple_ctx, _matched
 
@@ -1355,9 +1424,14 @@ def expert_agent_node(state: AgentState):
     web_ctx = (state.get("web_context", "") or "")[:300]
     graph_ctx = (state.get("graph_context", "") or "")[:600]
     if local_only.on():
+        kind = local_only.kind_of("expert", query)
+        if kind == "compare":
+            text, ev = _local_compare(query)
+            if text:
+                return {"draft_answer": text, "evidence": ev}
+            kind = "expert"
         ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
-        return {"draft_answer": _local_answer(local_only.kind_of("expert", query), query,
-                                              history=history_str, context=ctx)}
+        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
 
     print("👔 [전문 대화병] 수집된 입체적 기억(Graph + Vector + Web)을 융합 추론합니다.")
@@ -1848,10 +1922,12 @@ def _fix_foreign(answer: str) -> str:
 
 
 def critic_node(state: AgentState):
-    """검수 뒤, 내보낼 답에 외국 문자가 섞였으면 고친다."""
+    """검수 뒤, 내보낼 답에 외국 문자가 섞였으면 고친다. 답이 끝났으니 미뤄 둔 뒷일을 시작한다."""
     out = _critic_node(state)
     if isinstance(out, dict) and out.get("final_answer"):
         out["final_answer"] = _fix_foreign(out["final_answer"])
+    if isinstance(out, dict) and out.get("final_answer") is not None:
+        after_answer.flush()
     return out
 
 

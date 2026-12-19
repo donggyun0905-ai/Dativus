@@ -34,6 +34,9 @@ def test_is_fact():
     assert not at.is_fact("좋은 질문이에요.")
     assert not at.is_fact("몇 시에 볼까요 3?")
     assert not at.is_fact("| 기준 | React | Vue |")
+    assert not at.is_fact("1. React 장단점 — https://a.com/r/185de3f7")
+    assert not at.is_fact("**추천:** React.")
+    assert at.is_fact("**추천:** React. 컴포넌트를 재사용할 수 있다")
     assert at.is_fact("| Week 1-2 | SQL과 Python 기초 공부 | 2주 |")
 
 
