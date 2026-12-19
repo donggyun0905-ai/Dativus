@@ -45,6 +45,8 @@ def test_now_line():
     ("https://docs.python.org/3/whatsnew/3.14.html 요약해줘", "https://docs.python.org/3/whatsnew/3.14.html"),
     ("이거 읽고 핵심만 알려줘 (https://example.com/a?b=1).", "https://example.com/a?b=1"), ("https://example.com", "https://example.com"),
     ("https://example.com/글을 정리해줘", "https://example.com/글을"),
+    ("https://ko.wikipedia.org/wiki/파이썬 여기서 3.0이랑 2.x 호환성은 어떻게 돼?", "https://ko.wikipedia.org/wiki/파이썬"),
+    ("https://example.com/post 이 글에서 출시일이 언제야", "https://example.com/post"),
 ])
 def test_link_to_read(q, url):
     assert read_link.link_to_read(q) == url
@@ -53,6 +55,7 @@ def test_link_to_read(q, url):
 @pytest.mark.parametrize("q", [
     "http://localhost:8080 접속하면 에러 나는데 알려줘", "http://192.168.0.10/admin 요약해줘", "requests.get('https://a.com') 코드에서 Timeout 에러 고쳐줘",
     "ftp://a.com/x 읽어줘", "링크 요약해줘", "",
+    "https://example.com 이 사이트 왜 안 열려?", "https://example.com 접속하면 오류가 뭐야?",
 ])
 def test_not_a_link_to_read(q):
     assert read_link.link_to_read(q) is None
