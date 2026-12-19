@@ -274,6 +274,13 @@ def render(grouped: dict, opts: Sequence[str], pick: dict, lines: list[dict]) ->
     return "\n".join(out)
 
 
+def list_part(grouped: dict, opts: Sequence[str], lines: list[dict]) -> str:
+    """render 결과에서 추천 앞까지 (모델 없이 만들 수 있는 부분). 추천보다 먼저 화면에 보낸다.
+    번호는 목록 순서로만 매겨지므로 추천이 무엇이든 render 의 앞부분과 같다."""
+    full = render(grouped, opts, {"pick": PICK_ANY, "reason": "", "ref": None}, lines)
+    return full[:full.index("**추천:**")]
+
+
 def evidence(lines: list[dict]) -> list[dict]:
     """[CITES]용 자료 (attribution.from_node 가 읽는 모양)."""
     return [{"kind": "web", "label": l["title"] or l["opt"],

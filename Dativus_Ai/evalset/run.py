@@ -158,13 +158,11 @@ async def _stream_full(inputs: dict, cfg: dict, srcs: list | None = None) -> tup
     t0 = time.perf_counter()
     if live.can_stream(inputs):
         relay = live.TokenRelay()
-        async for mode, payload in langgraph_app.astream(inputs, config=cfg, stream_mode=["updates", "messages"]):
-            if mode == "messages":
-                chunk, meta = payload
-                if first is None and relay.add((meta or {}).get("langgraph_node", ""), live.chunk_text(chunk)):
-                    first = time.perf_counter() - t0
-            else:
+        async for mode, payload in langgraph_app.astream(inputs, config=cfg, stream_mode=live.STREAM_MODES):
+            if mode == "updates":
                 _merge(state, payload, srcs)
+            elif (got := live.piece(mode, payload)) is not None and first is None and relay.add(*got):
+                first = time.perf_counter() - t0
     else:
         async for update in langgraph_app.astream(inputs, config=cfg):
             _merge(state, update, srcs)

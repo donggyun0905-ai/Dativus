@@ -127,3 +127,16 @@ def test_gather_uses_page_sentences_and_falls_back_to_snippets():
     assert not any("김치찌개" in l["body"] for l in lines)       # 장단점과 상관없는 문장은 안 고른다
     assert vue and vue[0]["body"].startswith("진입장벽")         # 본문을 못 읽으면 검색 요약
     assert [l["n"] for l in lines] == list(range(1, len(lines) + 1))
+
+
+def test_list_part_is_prefix_of_render_whatever_the_pick():
+    opts = ["A", "B"]
+    lines = [{"n": 1, "opt": "A", "title": "t1", "url": "u1", "body": "b"},
+             {"n": 2, "opt": "B", "title": "t2", "url": "", "body": "b"}]
+    grouped = {"A": {"장점": [("빠르다", 1)], "단점": [], "특징": []},
+               "B": {"장점": [], "단점": [("느리다", 2)], "특징": []}}
+    head = ce.list_part(grouped, opts, lines)
+    assert "**추천:**" not in head and "빠르다 [1]" in head and "느리다 [2]" in head
+    for pick in ({"pick": "A", "reason": "빠르다", "ref": 1}, {"pick": "B", "reason": "", "ref": None},
+                 {"pick": ce.PICK_ANY, "reason": "", "ref": None}):
+        assert ce.render(grouped, opts, pick, lines).startswith(head)

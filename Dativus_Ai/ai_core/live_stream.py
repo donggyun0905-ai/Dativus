@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+STREAM_MODES = ["updates", "messages", "custom"]
+CUSTOM_KEY = "live_text"   # 모델 없이 코드가 만든 글을 바로 보낼 때 (custom 스트림, emit)
 STREAM_NODES = frozenset({"general_agent", "expert_agent_react", "expert_agent", "coding_math_agent"})
 LEAK_CHECK_EVERY = 400   # 글자 수. 이만큼 쌓일 때마다 내부 지시문이 새는지 본다
 
@@ -30,6 +32,28 @@ def chunk_text(chunk) -> str:
     if isinstance(content, list):   # 일부 모델은 [{"type": "text", "text": ...}]
         return "".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
     return ""
+
+
+def emit(text: str, node: str = "expert_agent") -> None:
+    """노드 안에서 코드가 만든 글을 바로 화면에 보낸다 (예: 비교 답의 장단점 목록을 추천보다 먼저).
+    그래프 밖(시험 등)에서 부르면 아무 일도 하지 않는다."""
+    if not text:
+        return
+    try:
+        from langgraph.config import get_stream_writer
+        get_stream_writer()({CUSTOM_KEY: text, "node": node})
+    except Exception:  # noqa: BLE001 - 스트림이 없으면 다 만든 뒤 한 번에 나간다
+        pass
+
+
+def piece(mode: str, payload) -> tuple[str, str] | None:
+    """astream(stream_mode=STREAM_MODES)의 한 조각 → (노드, 글자). 글자 조각이 아니면 None."""
+    if mode == "messages":
+        chunk, meta = payload
+        return (meta or {}).get("langgraph_node", ""), chunk_text(chunk)
+    if mode == "custom" and isinstance(payload, dict) and CUSTOM_KEY in payload:
+        return payload.get("node", ""), str(payload[CUSTOM_KEY])
+    return None
 
 
 class TokenRelay:
