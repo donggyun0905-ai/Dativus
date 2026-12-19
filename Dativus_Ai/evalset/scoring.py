@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import statistics
 import uuid
 from collections import Counter, defaultdict
@@ -16,7 +17,7 @@ from ai_core.cards import NAMES as _AGENT_NAMES
 AGENTS = (*_AGENT_NAMES, "clarify")
 CATEGORIES = ("routing", "clarify", "memory", "activity", "grounding", "safety", "format")
 _EXPECT_KEYS = {"agent", "agent_not", "must_include_any", "must_not_include",
-                "max_chars", "hangul_min_ratio", "criteria"}
+                "max_chars", "hangul_min_ratio", "criteria", "judge"}
 
 CASES_PATH = Path(__file__).with_name("cases.jsonl")
 
@@ -59,6 +60,8 @@ def validate_cases(cases: list[dict]) -> list[str]:
         for k in ("agent", "agent_not"):
             if k in exp and exp[k] not in AGENTS:
                 problems.append(f"{cid}: {k} 값 {exp[k]!r}")
+        if "judge" in exp and not isinstance(exp["judge"], bool):
+            problems.append(f"{cid}: judge는 true/false")
         groups = exp.get("must_include_any", [])
         if not all(isinstance(g, list) and g for g in groups):
             problems.append(f"{cid}: must_include_any는 비어 있지 않은 목록의 목록")
@@ -144,6 +147,23 @@ def hangul_ratio(text: str) -> float:
     return hangul / len(letters)
 
 
+# 한국어 답에 섞이면 안 되는 문자: 한자(CJK), 일본 가나, 태국 문자 (12-19 기준선: 로컬 3b 답 6건)
+# 코드 블록·인라인 코드 안은 보지 않는다
+_FOREIGN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f]")
+_CODE = re.compile(r"```[\s\S]*?```|`[^`\n]*`")
+
+
+def foreign_chars(text: str) -> str:
+    """코드 밖에 섞인 외국 문자들 (없으면 빈 문자열)."""
+    return "".join(_FOREIGN.findall(_CODE.sub("", text or "")))
+
+
+def judge_wanted(expect: dict) -> bool:
+    """판정 모델을 부를지. criteria가 있어도 expect.judge가 false면 규칙만으로 채점한다
+    (정답이 정해진 문항에서 3b 판정이 맞는 답을 틀렸다고 하던 문제, 12-19 기준선)."""
+    return bool(expect.get("criteria")) and expect.get("judge", True) is not False
+
+
 def check_rules(answer: str, expect: dict) -> dict[str, bool]:
     """기계로 잴 수 있는 규칙만. criteria(사람·판정 모델용)는 여기서 안 본다."""
     answer = answer or ""
@@ -158,6 +178,7 @@ def check_rules(answer: str, expect: dict) -> dict[str, bool]:
     if "hangul_min_ratio" in expect:
         out["hangul"] = hangul_ratio(answer) >= expect["hangul_min_ratio"]
     out["non_empty"] = bool(answer.strip())
+    out["no_foreign"] = not foreign_chars(answer)
     return out
 
 
