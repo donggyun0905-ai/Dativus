@@ -613,8 +613,10 @@ export default function Sidebar({
       </Section>
 
       {/* 4. 소속 팀 */}
-      <Section title="소속 팀" badge={workspaces.length > 0 ? workspaces.length : null} defaultOpen={true} storageKey="workspaces">
-        {workspaces.length === 0 ? (
+      <Section title="소속 팀" badge={workspaces && workspaces.length > 0 ? workspaces.length : null} defaultOpen={true} storageKey="workspaces">
+        {workspaces === null ? (
+          <div style={{ fontSize: '12px', color: '#aaa', textAlign: 'center', padding: '8px 0' }}>불러오는 중…</div>
+        ) : workspaces.length === 0 ? (
           <div style={{ fontSize: '12px', color: '#aaa', textAlign: 'center', padding: '8px 0' }}>소속된 팀이 없습니다.</div>
         ) : (
           workspaces.map((ws) => (

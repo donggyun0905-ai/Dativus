@@ -265,17 +265,17 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '16px 20px',
         background: 'linear-gradient(135deg, #0f0f12 0%, #1a1a2e 100%)',
-        minWidth: '300px', flexShrink: 0,
+        minWidth: '260px', flexShrink: 0,
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
           <div style={{
             width: '28px', height: '28px', borderRadius: '8px',
             background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: '13px', flexShrink: 0,
           }}>✦</div>
-          <div>
-            <div style={{ fontSize: '13px', fontWeight: '700', color: '#fff', letterSpacing: '-0.01em' }}>
+          <div style={{ minWidth: 0 }}>
+            <div title={localData?.title || ''} style={{ fontSize: '13px', fontWeight: '700', color: '#fff', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {localData ? (localData.title || '데이터 대시보드') : 'Dativus 캔버스'}
             </div>
           </div>
@@ -306,7 +306,7 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
       </div>
 
       {/* 바디 */}
-      <div style={{ flex: 1, padding: '16px 16px', overflowY: 'auto', minWidth: '300px' }}>
+      <div style={{ flex: 1, padding: '16px 16px', overflowY: 'auto', minWidth: '260px' }}>
         {!localData ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', textAlign: 'center', gap: '0' }}>
             <div style={{

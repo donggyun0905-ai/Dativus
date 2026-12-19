@@ -302,7 +302,7 @@ export default function GraphPanel({ isOpen, width = 380, onClose, hitNodes = []
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '14px 16px', flexShrink: 0,
         background: 'linear-gradient(135deg, #0d0d10 0%, #13131f 100%)',
-        borderBottom: '1px solid #1e1e28', minWidth: '300px',
+        borderBottom: '1px solid #1e1e28', minWidth: '260px',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{
@@ -350,7 +350,7 @@ export default function GraphPanel({ isOpen, width = 380, onClose, hitNodes = []
       </div>
 
       {/* 바디 — Canvas */}
-      <div style={{ flex: 1, position: 'relative', overflow: 'hidden', minWidth: '300px' }}>
+      <div style={{ flex: 1, position: 'relative', overflow: 'hidden', minWidth: '260px' }}>
         {loading && (
           <div style={{
             position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',

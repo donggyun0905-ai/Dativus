@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import SyntaxHighlighter from 'react-syntax-highlighter';
 import { atomOneDark } from 'react-syntax-highlighter/dist/esm/styles/hljs';
+import { hasTableableContent } from '../utils/answerShape';
 
 export function TraceStepperBubble({ trace }) {
   const [phase, setPhase] = useState(0);
@@ -149,7 +150,7 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
         }
       </div>
       {msg.sender === 'ai' && !isCustomAgent && (
-        <div style={{ display: 'flex', justifyContent: isPrivate ? 'space-between' : 'flex-end', alignItems: 'center', marginTop: '6px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', whiteSpace: 'nowrap', justifyContent: isPrivate ? 'space-between' : 'flex-end', alignItems: 'center', marginTop: '6px' }}>
           {isPrivate && (
             <button onClick={() => handleShareToTeam(msg.text)}
               style={{ fontSize: '12px', padding: '6px 12px', cursor: 'pointer', backgroundColor: '#111', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold' }}>
@@ -157,7 +158,7 @@ const MessageBubble = memo(({ msg, prevMsg, handleShareToTeam, handleFeedback, i
             </button>
           )}
           <div style={{ display: 'flex', gap: '8px' }}>
-            {!(isLastMsg && isStreaming) && msg.text && (
+            {!(isLastMsg && isStreaming) && hasTableableContent(msg.text) && (
               <button
                 title="이 답을 캔버스에 표로 정리해 보여줘요"
                 onClick={() => window.dispatchEvent(new CustomEvent('dativus:dashboard-from-answer', {
