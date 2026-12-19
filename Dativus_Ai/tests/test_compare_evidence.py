@@ -117,3 +117,26 @@ def test_repeated_and_echoed_values_are_blanked():
 def test_reason_is_cut_to_first_sentence():
     assert ce._short("배우기 쉽다. 그리고 아주 긴 이야기가 이어진다.") == "배우기 쉽다"
     assert len(ce._short("가" * 300)) == ce.REASON_CHARS
+
+
+PAGES = {
+    "https://a.com/r": {"title": "React 정리", "text": "메뉴\nReact는 컴포넌트를 재사용할 수 있어 큰 화면을 나눠 만들기 쉽다.\n"
+                        "React의 단점은 상태 관리 라이브러리를 따로 골라야 해서 처음 설정이 복잡하다는 점이다.\n"
+                        "오늘 점심은 김치찌개를 먹었는데 아주 맛있었다고 적어 둔다."},
+}
+
+
+def fake_read(url):
+    if url not in PAGES:
+        raise TimeoutError
+    return PAGES[url]
+
+
+def test_gather_uses_page_sentences_and_falls_back_to_snippets():
+    lines = ce.gather("React랑 Vue 비교", OPTS, fake_search, read=fake_read)
+    react = [l for l in lines if l["opt"] == "React"]
+    vue = [l for l in lines if l["opt"] == "Vue"]
+    assert any("상태 관리" in l["body"] for l in react)          # 본문에서 단점 문장을 가져왔다
+    assert not any("김치찌개" in l["body"] for l in lines)       # 장단점과 상관없는 문장은 안 고른다
+    assert vue and vue[0]["body"].startswith("진입장벽")         # 본문을 못 읽으면 검색 요약
+    assert [l["n"] for l in lines] == list(range(1, len(lines) + 1))

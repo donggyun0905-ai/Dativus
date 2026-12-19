@@ -14,7 +14,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Sequence
 
-from ai_core import attribution
+from ai_core import attribution, link_digest
 
 PER_OPTION = 3        # 선택지마다 근거 줄 수
 BODY_CHARS = 200
@@ -51,20 +51,70 @@ def parse(text: str) -> list[dict]:
     return out
 
 
-def gather(query: str, opts: Sequence[str], search: Callable[[str], str]) -> list[dict]:
-    """선택지마다 검색해 번호 붙은 근거 줄 목록. [{n, opt, title, body, url}]. 검색이 안 되면 빈 목록."""
+PAGES_PER_OPTION = 2  # 선택지마다 본문을 읽을 검색 결과 수
+SENTS_PER_OPTION = 4  # 선택지마다 근거로 쓸 본문 문장 수
+LINE_CHARS = 220
+_JUDGE_WORDS = re.compile(r"장점|단점|특징|쉽|어렵|빠르|느리|편리|불편|생태계|학습|성능|확장|유지|비용|안정|복잡|간단|적합|부족|많|적")
+
+
+def page_sentences(opt: str, page: dict, topic_text: str) -> list[str]:
+    """본문에서 이 선택지의 장단점·특징을 말하는 문장 (2번 링크 발췌와 같은 고르기)."""
+    names = {opt.lower()} | _NAME_ALIASES.get(opt.lower(), set())
+    judged = [s for s in link_digest.split(page.get("text", "")) if _JUDGE_WORDS.search(s)]
+    cands = [s for s in judged if any(n in s.lower() for n in names)]
+    if len(cands) < 2:   # 이름이 문장마다 나오지 않는 글: 장단점 낱말만으로
+        cands = judged
+    return [cands[i][:LINE_CHARS] for i in link_digest.pick(cands, f"{opt} 장점 단점 특징 {topic_text}", k=SENTS_PER_OPTION)]
+
+
+def gather(query: str, opts: Sequence[str], search: Callable[[str], str],
+           read: Callable[[str], dict] | None = None) -> list[dict]:
+    """선택지마다 검색 → (read가 있으면) 상위 결과 본문에서 장단점 문장을 뽑아 근거 줄로.
+    본문을 못 읽으면 검색 요약 줄을 쓴다. [{n, opt, title, body, url}]. 검색이 안 되면 빈 목록.
+    12/20: 검색 요약 200자만 근거로 주니 칸이 "API 호출 많음"처럼 조각났다."""
     qs = search_queries(query, opts)
     with ThreadPoolExecutor(max_workers=len(qs) or 1) as ex:
-        results = list(ex.map(_safe(search), qs))
+        results = [parse(t) for t in ex.map(_safe(search), qs)]
+    pages: dict[str, dict] = {}
+    if read:
+        urls = list(dict.fromkeys(r["url"] for rows in results for r in rows[:PAGES_PER_OPTION] if r["url"]))
+        with ThreadPoolExecutor(max_workers=len(urls) or 1) as ex:
+            for url, page in zip(urls, ex.map(_safe_read(read), urls)):
+                if page:
+                    pages[url] = page
+    t = topic(query, opts)
     lines, seen = [], set()
-    for opt, text in zip(opts, results):
-        for r in parse(text)[:PER_OPTION]:
-            key = r["url"] or r["title"]
-            if key in seen:
-                continue
+
+    def add(opt: str, title: str, body: str, url: str) -> None:
+        key = re.sub(r"\s+", "", body)[:60]
+        if key and key not in seen:
             seen.add(key)
-            lines.append({"n": len(lines) + 1, "opt": opt, **r})
+            lines.append({"n": len(lines) + 1, "opt": opt, "title": title, "body": body, "url": url})
+
+    for opt, rows in zip(opts, results):
+        before = len(lines)
+        for r in rows[:PAGES_PER_OPTION]:
+            page = pages.get(r["url"])
+            if not page:
+                continue
+            for sent in page_sentences(opt, page, t):
+                if len(lines) - before >= SENTS_PER_OPTION:
+                    break
+                add(opt, page.get("title") or r["title"], sent, r["url"])
+        if len(lines) - before < 2:      # 본문을 못 읽었거나 쓸 문장이 없으면 검색 요약으로 채운다
+            for r in rows[:PER_OPTION]:
+                add(opt, r["title"], r["body"], r["url"])
     return lines
+
+
+def _safe_read(read: Callable[[str], dict]) -> Callable[[str], dict | None]:
+    def run(url: str) -> dict | None:
+        try:
+            return read(url)
+        except Exception as e:  # 못 읽는 페이지는 건너뛴다 (검색 요약으로 대신)
+            print(f"🔎 [비교 근거] 본문 못 읽음: {type(e).__name__}")
+            return None
+    return run
 
 
 def _safe(search: Callable[[str], str]) -> Callable[[str], str]:

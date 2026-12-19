@@ -156,7 +156,8 @@ def _local_compare_once(query: str) -> tuple[str, list[dict]]:
     검색이 안 되면 예전처럼 근거 없는 칸 표 (그렇다고 적는다). (답, 근거 자료)"""
     opts = local_only.options(query)
     lines = link_digest.cached(f"cmp:{query}", lambda: compare_evidence.gather(
-        query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5)))
+        query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5),
+        read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url))))
     crit = local_only.CRITERIA
     try:
         if not lines:
