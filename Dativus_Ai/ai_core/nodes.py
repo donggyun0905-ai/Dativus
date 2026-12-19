@@ -152,13 +152,22 @@ def _local_compare(query: str) -> tuple[str, list[dict]]:
 
 
 def _local_compare_once(query: str) -> tuple[str, list[dict]]:
-    """비교 질문: 웹 검색 근거로 칸을 채우고 코드가 칸마다 근거를 확인한다 (compare_evidence.py).
+    """비교 질문: 웹 검색에서 찾은 문장을 코드가 선택지별 장점·단점 목록으로, 모델은 추천 한 줄만 (compare_evidence.py).
     검색이 안 되면 예전처럼 근거 없는 칸 표 (그렇다고 적는다). (답, 근거 자료)"""
     opts = local_only.options(query)
-    lines = link_digest.cached(f"cmp:{query}", lambda: compare_evidence.gather(
-        query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5),
-        read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url))))
-    crit = local_only.CRITERIA
+
+    def collect() -> list[dict]:
+        return compare_evidence.gather(
+            query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5),
+            read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url)))
+
+    key = f"cmp:{query}"
+    lines = link_digest.cached(key, collect)
+    if not lines:                      # 무료 검색이 가끔 빈 결과를 준다 (12/20): 한 번 더, 빈 결과는 기억하지 않는다
+        link_digest._cache.pop(key, None)
+        lines = collect()
+        if lines:
+            link_digest.cached(key, lambda: lines)
     try:
         if not lines:
             system, user = local_only.compare_prompt(query, opts)
@@ -167,17 +176,20 @@ def _local_compare_once(query: str) -> tuple[str, list[dict]]:
             text = local_only.compare_answer(json.loads(raw), opts)
             _metrics.record_llm_call()
             return (f"{text}\n\n검색 근거를 찾지 못해 모델이 아는 대로 채운 표예요. 확인이 필요해요." if text else ""), []
-        system, user = compare_evidence.prompt(query, opts, crit, lines, local_only._BASE)
-        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
-                                  format=compare_evidence.schema(opts, crit, len(lines)),
-                                  config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
-        _metrics.record_llm_call()
-        v = compare_evidence.verify(json.loads(raw), opts, crit, lines, _pair_sim, query=query)
-        print(f"🔎 [비교 근거] 근거 줄 {len(lines)}개 · 근거 있는 칸 {v['kept']} · 근거 안 맞아 비운 칸 {v['dropped']}")
-        if v["kept"] == 0:
+        grouped = compare_evidence.group(lines, opts)
+        if not any(grouped[o][k] for o in opts for k in grouped[o]):
             return ("비교할 근거를 찾지 못했어요. 선택지 이름을 조금 더 구체적으로 적어 주시면 다시 찾아볼게요.",
                     compare_evidence.evidence(lines))
-        return compare_evidence.render(v, opts, crit, lines), compare_evidence.evidence(lines)
+        system, user = compare_evidence.pick_prompt(query, opts, grouped, local_only._BASE)
+        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                  format=compare_evidence.pick_schema(opts, len(lines)),
+                                  config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
+        _metrics.record_llm_call()
+        pick = compare_evidence.check_pick(json.loads(raw), opts, lines, _pair_sim, grouped)
+        shown = sum(len(v) for o in opts for v in grouped[o].values())
+        print(f"🔎 [비교 근거] 근거 줄 {len(lines)}개 · 목록 {shown}문장 · 추천 {pick['pick']}"
+              f"{' (이유 확인됨)' if pick['reason'] else ''}")
+        return compare_evidence.render(grouped, opts, pick, lines), compare_evidence.evidence(lines)
     except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
         print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
         return "", []

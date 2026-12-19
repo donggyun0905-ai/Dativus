@@ -1,12 +1,13 @@
-"""비교표 칸마다 근거 — 웹 검색 결과에 번호를 매겨 주고, 모델은 칸마다 값과 근거 번호를 고른다.
-코드가 그 근거 줄이 정말 그 선택지·그 내용을 말하는지 확인하고, 아니면 칸을 "근거 없음"으로 비운다.
+"""비교 질문 — 표 칸을 모델이 채우지 않는다. 검색에서 찾은 문장을 코드가 장점·단점으로 나눠 선택지별 목록으로 보이고,
+모델은 추천 한 줄만 쓴다.
 
-12/19 "Vue는 초기 설정이 오래 걸림"처럼 3b가 기억으로 칸을 채우던 것을 막는다.
-- 검색: 선택지마다 "{선택지} {주제} 장점 단점" (ddgs, LLM 아님, 병렬). 같은 질문은 한 시간 캐시.
-- 근거 번호는 JSON 스키마의 enum이라 없는 번호는 쓸 수 없다. 틀린 번호는 코드가 거른다.
-- 칸 확인: 근거 줄이 그 선택지 이야기이고, 값의 낱말 절반 이상이 그 줄에 있고, 숫자·영문이 그 줄에 있고, 뜻이 가까워야 한다.
-- 추천은 모델이 고른다(온도 0). 이유가 근거와 안 맞으면 이유를 뺀다. 같은 질문은 답째로 한 시간 캐시 (온도 0이어도 Ollama 답이 조금씩 달라서).
-순수 함수만 두고 검색·임베딩은 밖에서 넣는다.
+12/19 "Vue는 초기 설정이 오래 걸림"처럼 3b가 기억으로 칸을 채웠다. 12/20 근거 번호를 주고 칸을 확인하게 해 보니
+지어낸 칸은 막혔지만 3b가 칸의 뜻에 맞게 옮기지 못해 표가 쓸모없었다("이럴 때 좋음: 초등학생도 이해할 수 있음").
+- 근거: 선택지마다 "{선택지} {주제} 장점 단점" 검색(ddgs, LLM 아님, 병렬) + 상위 결과 본문에서 장단점 문장 (못 읽으면 검색 요약).
+- 목록: 문장을 장점/단점/특징 낱말로 코드가 나눈다. 문장은 원문 그대로(앞의 날짜만 뗌)라 지어낸 말이 없다.
+- 추천: 모델이 선택지 하나(또는 "상황에 따라")와 이유·근거 번호를 고른다(온도 0, 번호는 enum).
+  이유가 그 근거 줄과 맞지 않으면 이유를 뺀다. 같은 질문은 답째로 한 시간 캐시.
+순수 함수만 두고 검색·본문 읽기·임베딩은 밖에서 넣는다.
 """
 from __future__ import annotations
 
@@ -18,9 +19,6 @@ from ai_core import attribution, link_digest
 
 PER_OPTION = 3        # 선택지마다 근거 줄 수
 BODY_CHARS = 200
-SIM_OK = 0.5          # "선택지 기준: 값" 과 근거 줄의 bge-m3 유사도 기준 (12/20 서버에서 잼: 선택지 이름만으로도 0.45~0.58)
-COVER_OK = 0.5        # 값의 낱말(선택지 이름 빼고) 중 근거 줄에 나오는 비율
-NO_EVIDENCE = "근거 없음"
 
 _LINE = re.compile(r"^- (?P<title>[^:]{0,120}): (?P<body>.*?)(?: \((?P<url>https?://[^)]+)\))?$")
 _FILLER = re.compile(r"[랑이와과]?\s*(?:중에?|vs\.?|VS|대|비교|해\s*줘|뭐가|어느\s*게|어떤\s*게|나아|좋아|골라|추천|\?|에는|에서는|에서|에)")
@@ -45,7 +43,8 @@ def parse(text: str) -> list[dict]:
     out = []
     for line in (text or "").split("\n"):
         m = _LINE.match(line.strip())
-        if m and m.group("body"):
+        # 한글이 없는 결과는 광고·영문 글이 대부분이라 뺀다 (12/20 Datadog 광고가 React 특징으로 들어옴)
+        if m and m.group("body") and re.search(r"[가-힣]", m.group("body")):
             out.append({"title": m.group("title").strip(), "body": m.group("body").strip()[:BODY_CHARS],
                         "url": m.group("url") or ""})
     return out
@@ -127,33 +126,85 @@ def _safe(search: Callable[[str], str]) -> Callable[[str], str]:
     return run
 
 
-# ── 모델에게 ──────────────────────────────────────────
+# ── 장점·단점 나누기 (코드) ─────────────────────────────
 
-def schema(opts: Sequence[str], criteria: Sequence[str], n: int) -> dict:
-    ref = {"type": "integer", "enum": list(range(0, n + 1))}
-    cell = {"type": "object", "properties": {"값": {"type": "string", "maxLength": 40}, "근거": ref},
-            "required": ["값", "근거"]}
-    per_option = {"type": "object", "properties": {c: cell for c in criteria}, "required": list(criteria)}
+PER_BUCKET = 2        # 선택지마다 장점·단점·특징 각각 최대 문장 수
+SENT_CHARS = 160
+# 검색 요약 앞의 날짜와, 그 앞에 잘려 붙은 제목 조각('네이...: Dec 5, 2026 · ')
+_DATE_HEAD = re.compile(r"^(?:.{0,60}?:\s)?(?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|\d{4}[.-]\s?\d{1,2}[.-]\s?\d{1,2}\.?)\s*[·\-–—]?\s*")
+# 글을 여는 말·글 소개 (장단점 자체가 아니다)
+_META = re.compile(r"장단점|장점\S*\s*(?:과|와|및)\s*\S*단점|단점\S*\s*(?:과|와|및)\s*\S*장점|알아볼게|알아보겠|알아보자|살펴보|정리해\s*(?:드릴|보겠|봤)"
+                   r"|소개합니다|궁금하시|이야기할 때|이 글에서|에 대해\s*(?:알아|정리)|출발점|보겠습니다|볼게요")
+_CONS = re.compile(r"단점|어렵|어려|복잡|부족|느리|느려|불편|고생|문제|한계|비싸|무겁|떨어지|약하|번거|힘들|부담|적합하지")
+_PROS = re.compile(r"장점|쉽|쉬운|빠르|빠른|편리|가볍|유연|재사용|풍부|안정|강력|간단|간편|효율|좋|낮은 진입|넓")
+_NAME_ALIASES = {"react": {"리액트", "react.js", "reactjs"}, "vue": {"뷰", "vue.js", "vuejs"}}
+PICK_ANY = "상황에 따라"
+
+
+def clean(sentence: str) -> str:
+    """앞의 날짜('Jul 15, 2026 · ')를 떼고 길면 문장 끝에서 자른다."""
+    s = _DATE_HEAD.sub("", sentence.strip()).strip(" ·-")
+    if len(s) <= SENT_CHARS:
+        return s
+    cut = max(s.rfind(m, 0, SENT_CHARS) for m in (". ", "다.", "요.", ", "))
+    return (s[:cut + 1] if cut > 40 else s[:SENT_CHARS]).rstrip(" ,") + ("" if cut > 40 else "…")
+
+
+def kind(sentence: str) -> str:
+    """'단점' / '장점' / '특징'. 단점·장점이라는 말이 직접 있으면 그것을, 아니면 낱말 수로."""
+    if "단점" in sentence and "장점" not in sentence:
+        return "단점"
+    if "장점" in sentence and "단점" not in sentence:
+        return "장점"
+    cons, pros = len(_CONS.findall(sentence)), len(_PROS.findall(sentence))
+    if cons > pros:
+        return "단점"
+    if pros > cons:
+        return "장점"
+    return "특징"
+
+
+def group(lines: list[dict], opts: Sequence[str]) -> dict:
+    """{선택지: {'장점': [(문장, 번호)], '단점': [...], '특징': [...]}}. 정보 없는 문장(소개 인사 등)은 뺀다."""
+    out = {o: {"장점": [], "단점": [], "특징": []} for o in opts}
+    for l in lines:
+        s = clean(l["body"])
+        if len(s) < 15 or _META.search(s):
+            continue
+        k = kind(s)
+        bucket = out[l["opt"]][k]
+        if len(bucket) < (1 if k == "특징" else PER_BUCKET):
+            bucket.append((s, l["n"]))
+    return out
+
+
+# ── 추천 한 줄 (모델) ──────────────────────────────────
+
+def pick_schema(opts: Sequence[str], n: int) -> dict:
     return {"type": "object",
-            "properties": {**{o: per_option for o in opts},
-                           "추천": {"type": "string", "enum": list(opts)},
+            "properties": {"추천": {"type": "string", "enum": [*opts, PICK_ANY]},
                            "이유": {"type": "string", "maxLength": 80},
-                           "이유근거": ref},
-            "required": [*opts, "추천", "이유", "이유근거"]}
+                           "근거": {"type": "integer", "enum": list(range(0, n + 1))}},
+            "required": ["추천", "이유", "근거"]}
 
 
-def prompt(query: str, opts: Sequence[str], criteria: Sequence[str], lines: list[dict], base: str) -> tuple[str, str]:
-    system = (base + "\n질문의 선택지를 아래 [근거] 줄만 보고 비교해 JSON으로만 답하세요. "
-              f"선택지마다 {', '.join(criteria)} 칸에 '값'(한국어 짧은 말, 15자 안팎)과 '근거'(그 값을 말하는 근거 줄 번호)를 쓰세요. "
-              "근거 줄에 없는 내용은 값을 비우고 근거를 0으로 쓰세요. "
-              "'추천'에는 선택지 이름 하나, '이유'에는 근거에 있는 내용으로 한 문장, '이유근거'에는 그 줄 번호.")
-    ev = "\n".join(f"[{l['n']}] ({l['opt']}) {l['title']}: {l['body']}" for l in lines)
-    return system, f"질문: {query}\n선택지: {', '.join(opts)}\n\n[근거]\n{ev}"
+def pick_prompt(query: str, opts: Sequence[str], grouped: dict, base: str) -> tuple[str, str]:
+    system = (base + "\n아래 [근거]만 보고 질문에 맞는 선택지를 하나 고르세요. 근거로 고를 수 없으면 '상황에 따라'를 고르세요. "
+              "'이유'는 근거에 있는 내용으로 한국어 한 문장, '근거'는 그 문장의 번호. JSON으로만 답하세요.")
+    ev = []
+    for o in opts:
+        for k in ("장점", "단점", "특징"):
+            ev += [f"[{n}] {o} {k}: {s}" for s, n in grouped[o][k]]
+    return system, f"질문: {query}\n선택지: {', '.join(opts)}\n\n[근거]\n" + "\n".join(ev)
 
 
 # ── 확인 ─────────────────────────────────────────────
 
 REASON_CHARS = 90
+SIM_OK = 0.5          # 이유와 근거 줄의 bge-m3 유사도 기준 (12/20 서버에서 잼: 선택지 이름만으로도 0.45~0.58)
+COVER_OK = 0.5        # 이유의 낱말(선택지 이름 빼고) 중 근거 줄에 나오는 비율
+
+Sim = Callable[[str, str], float]
 
 
 def _short(text: str) -> str:
@@ -161,21 +212,9 @@ def _short(text: str) -> str:
     first = re.split(r"(?<=[.!?])\s|(?<=다\.)|(?<=요\.)|,\s", text)[0].strip()
     return first[:REASON_CHARS].rstrip(" .")
 
-Sim = Callable[[str, str], float]
-
-
-def placeholder(value: str, opt: str, criteria: Sequence[str]) -> bool:
-    """모델이 칸 이름('값')이나 선택지 이름만 적은 것 (12/20 서버에서 봄)."""
-    v = re.sub(r"[\s.·,]+", "", value).lower()
-    return len(v) < 2 or v in {"값", "근거", "없음", "-"} or v in {c.replace(" ", "") for c in criteria} \
-        or v == opt.lower().replace(" ", "") or v in _NAME_ALIASES.get(opt.lower(), set())
-
-
-_NAME_ALIASES = {"react": {"리액트", "react.js", "reactjs"}, "vue": {"뷰", "vue.js", "vuejs"}}
-
 
 def _supports(line: dict | None, opt: str, claim: str, sim: Sim) -> bool:
-    """근거 줄이 그 선택지 이야기이고, 값의 낱말이 줄에 나오고, 뜻도 가까워야 한다."""
+    """근거 줄이 그 선택지 이야기이고, 이유의 낱말이 줄에 나오고, 뜻도 가까워야 한다."""
     if not line or not claim.strip():
         return False
     text = f"{line['title']} {line['body']}"
@@ -186,44 +225,26 @@ def _supports(line: dict | None, opt: str, claim: str, sim: Sim) -> bool:
             and sim(f"{opt} {claim}", text) >= SIM_OK)
 
 
-def verify(data: dict, opts: Sequence[str], criteria: Sequence[str], lines: list[dict], sim: Sim,
-           query: str = "") -> dict:
-    """{cells: {opt: {crit: (값, 번호|None)}}, pick, reason, reason_ref, kept, dropped}
-    같은 값을 여러 칸에 되풀이하거나(12/20 '수정 도구가 없다'가 특징·단점·이럴 때 좋음에 모두) 질문의 주제를
-    그대로 옮긴 값('사내 관리자 페이지 개발')은 정보가 없으니 비운다."""
-    by_n = {l["n"]: l for l in lines}
-    cells, kept, dropped = {}, 0, 0
-    seen_values: set[str] = set()
-    echo = topic(query, opts)
-    for o in opts:
-        row = data.get(o) if isinstance(data.get(o), dict) else {}
-        cells[o] = {}
-        for c in criteria:
-            cell = row.get(c) if isinstance(row.get(c), dict) else {}
-            value = re.sub(r"[|\n]+", " ", str(cell.get("값") or "")).strip()
-            ref = cell.get("근거") if isinstance(cell.get("근거"), int) else 0
-            norm = re.sub(r"\s+", "", value)
-            repeated = norm in seen_values
-            echoes = bool(echo) and attribution.coverage(value, echo) >= 0.8
-            if (value and not repeated and not echoes and not placeholder(value, o, criteria)
-                    and _supports(by_n.get(ref), o, value, sim)):
-                cells[o][c] = (value, ref)
-                seen_values.add(norm)
-                kept += 1
-            else:
-                cells[o][c] = (NO_EVIDENCE, None)
-                dropped += bool(value)
-    pick = str(data.get("추천") or "").strip()
-    pick = pick if pick in opts else ""
-    reason = _short(re.sub(r"[|\n]+", " ", str(data.get("이유") or "")).strip())
-    rref = data.get("이유근거") if isinstance(data.get("이유근거"), int) else 0
-    if not (pick and reason and _supports(by_n.get(rref), pick, reason, sim)):
-        reason, rref = "", None
-    return {"cells": cells, "pick": pick, "reason": reason, "reason_ref": rref, "kept": kept, "dropped": dropped}
+def check_pick(data: dict, opts: Sequence[str], lines: list[dict], sim: Sim, grouped: dict | None = None) -> dict:
+    """{pick, reason, ref}. 추천 이유가 근거 줄과 맞지 않으면 이유를 뺀다.
+    목록에 근거가 하나도 없는 선택지를 고르면 '상황에 따라'로 바꾼다 (12/20 근거 없는 Vue를 추천함)."""
+    pick = str((data or {}).get("추천") or "").strip()
+    if pick not in (*opts, PICK_ANY):
+        pick = PICK_ANY
+    if grouped is not None and pick in opts and not any(grouped[pick].values()):
+        pick = PICK_ANY
+    reason = _short(re.sub(r"[|\n]+", " ", str((data or {}).get("이유") or "")).strip())
+    ref = data.get("근거") if isinstance((data or {}).get("근거"), int) else 0
+    line = next((l for l in lines if l["n"] == ref), None)
+    if pick == PICK_ANY or not (reason and _supports(line, pick, reason, sim)):
+        return {"pick": pick, "reason": "", "ref": None}
+    return {"pick": pick, "reason": reason, "ref": ref}
 
 
-def render(v: dict, opts: Sequence[str], criteria: Sequence[str], lines: list[dict]) -> str:
-    """표 + 추천 + 근거 목록. 쓰인 근거 줄만 목록에 싣고, 번호는 목록 순서로 다시 매긴다."""
+# ── 그리기 ────────────────────────────────────────────
+
+def render(grouped: dict, opts: Sequence[str], pick: dict, lines: list[dict]) -> str:
+    """선택지별 장점·단점 목록 + 추천 + 근거 목록. 번호는 쓰인 근거만 목록 순서로 다시 매긴다."""
     used: dict[int, int] = {}
 
     def mark(ref: int | None) -> str:
@@ -232,12 +253,18 @@ def render(v: dict, opts: Sequence[str], criteria: Sequence[str], lines: list[di
         used.setdefault(ref, len(used) + 1)
         return f" [{used[ref]}]"
 
-    out = ["| 기준 | " + " | ".join(opts) + " |", "|---|" + "---|" * len(opts)]
-    for c in criteria:
-        out.append("| " + c + " | " + " | ".join(v["cells"][o][c][0] + mark(v["cells"][o][c][1]) for o in opts) + " |")
-    if v["pick"]:
-        why = f". {v['reason']}{mark(v['reason_ref'])}." if v["reason"] else " (이유는 검색 근거에서 확인되지 않아 뺐어요)"
-        out += ["", f"**추천:** {v['pick']}{why}"]
+    out = []
+    for o in opts:
+        out.append(f"**{o}**")
+        rows = [f"- {k}: {s}{mark(n)}" for k in ("장점", "단점", "특징") for s, n in grouped[o][k]]
+        out += rows or ["- 찾은 근거가 없어요"]
+        out.append("")
+    if pick["pick"] == PICK_ANY:
+        out.append("**추천:** 찾은 근거만으로는 하나를 고르기 어려워요. 위 장단점을 보고 상황에 맞게 골라 주세요.")
+    else:
+        why = (f". {pick['reason']}{mark(pick['ref'])}." if pick["reason"]
+               else " — 근거에서 바로 확인되는 이유는 아니고 모델의 판단이에요. 위 장단점으로 확인해 주세요.")
+        out.append(f"**추천:** {pick['pick']}{why}")
     by_n = {l["n"]: l for l in lines}
     if used:
         out += ["", "근거 (웹 검색)"]
@@ -249,4 +276,5 @@ def render(v: dict, opts: Sequence[str], criteria: Sequence[str], lines: list[di
 
 def evidence(lines: list[dict]) -> list[dict]:
     """[CITES]용 자료 (attribution.from_node 가 읽는 모양)."""
-    return [{"kind": "web", "label": l["title"] or l["opt"], "text": f"{l['title']}: {l['body']}"} for l in lines]
+    return [{"kind": "web", "label": l["title"] or l["opt"],
+             "text": f"{l['title']}: {l['body']}" + (f" ({l['url']})" if l["url"] else "")} for l in lines]

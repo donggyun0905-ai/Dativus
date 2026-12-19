@@ -36,87 +36,74 @@ def test_gather_numbers_lines_and_survives_search_error():
     assert ce.gather("React랑 Vue 비교", OPTS, broken) == []
 
 
-def test_schema_only_allows_existing_numbers():
-    s = ce.schema(OPTS, CRIT, 3)
-    assert s["properties"]["React"]["properties"]["장점"]["properties"]["근거"]["enum"] == [0, 1, 2, 3]
-    assert s["properties"]["추천"]["enum"] == OPTS
+def test_parse_drops_results_without_korean():
+    rows = ce.parse("- React Monitoring: Detect performance issues faster with Datadog.\n- React 정리: 컴포넌트를 재사용한다. (https://a.com)")
+    assert [r["title"] for r in rows] == ["React 정리"]
 
 
-def test_verify_keeps_supported_cells_and_blanks_the_rest():
+def test_clean_drops_date_and_cuts_long_sentences():
+    assert ce.clean("Jul 15, 2026 · Vue는 배우기 쉽다.") == "Vue는 배우기 쉽다."
+    assert ce.clean("June 20, 2026 - 독립 배포가 된다.") == "독립 배포가 된다."
+    assert ce.clean("네이...: Dec 5, 2026 · React는 빠르다.") == "React는 빠르다."
+    long = "가나다라마바사 " * 40
+    assert len(ce.clean(long)) <= ce.SENT_CHARS + 1
+
+
+def test_kind_sorts_pros_and_cons():
+    assert ce.kind("React의 단점은 처음 설정이 복잡하다는 점이다.") == "단점"
+    assert ce.kind("Vue.js의 장점은 진입장벽이 낮다는 것이다.") == "장점"
+    assert ce.kind("프로젝트가 커지면 상태 관리가 어렵고 복잡하다.") == "단점"
+    assert ce.kind("배우기 쉽고 빠르게 만들 수 있다.") == "장점"
+    assert ce.kind("Vue는 2014년에 처음 공개되었다.") == "특징"
+
+
+def test_group_per_option_skips_intro_sentences():
+    lines = [{"n": 1, "opt": "Vue", "title": "t", "body": "Vue를 사용하는 이유와 그 장단점을 아래에 정리해드릴게요.", "url": ""},
+             {"n": 2, "opt": "Vue", "title": "t", "body": "Jul 1, 2025 · 진입장벽이 낮아 배우기 쉽다.", "url": ""},
+             {"n": 3, "opt": "React", "title": "t", "body": "JSX 문법 때문에 처음 배우기가 어렵다는 단점이 있다.", "url": ""}]
+    g = ce.group(lines, OPTS)
+    assert g["Vue"]["장점"] == [("진입장벽이 낮아 배우기 쉽다.", 2)]
+    assert g["React"]["단점"][0][1] == 3
+    assert not g["Vue"]["특징"]
+    meta = [{"n": 1, "opt": "React", "title": "t", "url": "",
+             "body": "이번엔 React를 실제로 쓸 때 좋은 점(장점)과 어려운 점(단점)을 솔직하게 알아볼게요."},
+            {"n": 2, "opt": "React", "title": "t", "url": "", "body": "둘의 차이를 아는 것이 MSA의 장단점을 판단하는 출발점입니다."}]
+    assert not any(ce.group(meta, OPTS)["React"].values())
+
+
+def test_pick_schema_and_check():
+    s = ce.pick_schema(OPTS, 3)
+    assert s["properties"]["추천"]["enum"] == ["React", "Vue", ce.PICK_ANY]
+    assert s["properties"]["근거"]["enum"] == [0, 1, 2, 3]
     lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    data = {
-        "React": {"장점": {"값": "생태계가 넓다", "근거": 1}, "단점": {"값": "초기 로딩이 느릴 수 있다.", "근거": 2}},
-        # 근거 3은 Vue 줄이 아니라 React 줄을 가리켜야 맞는데 Vue 줄(3)을 React 칸에 쓰면 안 된다
-        "Vue": {"장점": {"값": "진입장벽이 낮아 배우기 쉽다.", "근거": 3}, "단점": {"값": "초기 설정이 오래 걸림", "근거": 1}},
-        "추천": "Vue", "이유": "진입장벽이 낮아 배우기 쉽다.", "이유근거": 3,
-    }
-    v = ce.verify(data, OPTS, CRIT, lines, word_sim)
-    assert v["cells"]["React"]["단점"] == ("초기 로딩이 느릴 수 있다.", 2)
-    assert v["cells"]["Vue"]["장점"][1] == 3
-    assert v["cells"]["Vue"]["단점"] == (ce.NO_EVIDENCE, None)     # React 줄로 Vue 칸을 받칠 수 없다
-    assert v["pick"] == "Vue" and v["reason_ref"] == 3
-    assert v["dropped"] >= 1
+    ok = ce.check_pick({"추천": "Vue", "이유": "진입장벽이 낮아 배우기 쉽다.", "근거": 3}, OPTS, lines, word_sim)
+    assert ok == {"pick": "Vue", "reason": "진입장벽이 낮아 배우기 쉽다", "ref": 3}
+    bad = ce.check_pick({"추천": "React", "이유": "대기업이 모두 쓴다", "근거": 1}, OPTS, lines, word_sim)
+    assert bad == {"pick": "React", "reason": "", "ref": None}
+    odd = ce.check_pick({"추천": "Angular", "이유": "", "근거": 0}, OPTS, lines, word_sim)
+    assert odd["pick"] == ce.PICK_ANY
+    no_ev = {"React": {"장점": [("빠르다", 1)], "단점": [], "특징": []}, "Vue": {"장점": [], "단점": [], "특징": []}}
+    assert ce.check_pick({"추천": "Vue", "이유": "", "근거": 0}, OPTS, lines, word_sim, no_ev)["pick"] == ce.PICK_ANY
 
 
-def test_unsupported_reason_is_dropped_but_pick_stays():
+def test_render_list_marks_and_sources():
     lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    data = {"React": {}, "Vue": {}, "추천": "React", "이유": "대기업이 모두 쓴다", "이유근거": 1}
-    v = ce.verify(data, OPTS, CRIT, lines, word_sim)
-    assert v["pick"] == "React" and v["reason"] == "" and v["kept"] == 0
-
-
-def test_render_marks_and_lists_only_used_sources():
-    lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    v = {"cells": {"React": {"장점": ("생태계", 1), "단점": (ce.NO_EVIDENCE, None)},
-                   "Vue": {"장점": ("쉬움", 3), "단점": (ce.NO_EVIDENCE, None)}},
-         "pick": "Vue", "reason": "배우기 쉽다", "reason_ref": 3}
-    out = ce.render(v, OPTS, CRIT, lines)
-    assert "| 장점 | 생태계 [1] | 쉬움 [2] |" in out
-    assert "| 단점 | 근거 없음 | 근거 없음 |" in out
+    g = {"React": {"장점": [("생태계가 넓고 라이브러리가 많다.", 1)], "단점": [], "특징": []},
+         "Vue": {"장점": [("진입장벽이 낮아 배우기 쉽다.", 3)], "단점": [], "특징": []}}
+    out = ce.render(g, OPTS, {"pick": "Vue", "reason": "배우기 쉽다", "ref": 3}, lines)
+    assert "**React**\n- 장점: 생태계가 넓고 라이브러리가 많다. [1]" in out
+    assert "- 장점: 진입장벽이 낮아 배우기 쉽다. [2]" in out
     assert "**추천:** Vue. 배우기 쉽다 [2]." in out
-    assert "1. React 장단점 — https://a.com/r" in out and "2. Vue.js의 장점 — https://b.com/v" in out
-    assert "a.com/r2" not in out
+    assert "1. React 장단점 — https://a.com/r" in out and "a.com/r2" not in out
+    empty = {"React": {"장점": [], "단점": [], "특징": []}, "Vue": g["Vue"]}
+    any_pick = ce.render(empty, OPTS, {"pick": ce.PICK_ANY, "reason": "", "ref": None}, lines)
+    assert "- 찾은 근거가 없어요" in any_pick and "상황에 맞게" in any_pick
 
 
 def test_evidence_shape_for_cites():
     lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
     ev = ce.evidence(lines)
     assert ev[0]["kind"] == "web" and "생태계" in ev[0]["text"]
-
-
-def test_placeholder_values_are_not_cells():
-    assert ce.placeholder("값", "React", ("장점",))
-    assert ce.placeholder("리액트", "React", ("장점",))
-    assert ce.placeholder("Vue.js", "Vue", ("장점",))
-    assert ce.placeholder("장점", "Vue", ("장점",))
-    assert not ce.placeholder("배우기 쉽다", "Vue", ("장점",))
-    lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    data = {"React": {"장점": {"값": "값", "근거": 1}}, "Vue": {"장점": {"값": "Vue.js", "근거": 3}}}
-    v = ce.verify(data, OPTS, CRIT, lines, lambda a, b: 1.0)
-    assert v["kept"] == 0
-
-
-def test_cell_words_must_appear_in_line():
-    lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    data = {"Vue": {"단점": {"값": "초기 설정이 오래 걸림", "근거": 3}}}
-    v = ce.verify(data, ["Vue"], ("단점",), lines, lambda a, b: 1.0)   # 유사도가 높아도 낱말이 없으면 비운다
-    assert v["cells"]["Vue"]["단점"] == (ce.NO_EVIDENCE, None)
-
-
-def test_repeated_and_echoed_values_are_blanked():
-    lines = ce.gather("React랑 Vue 비교", OPTS, fake_search)
-    data = {"React": {"장점": {"값": "생태계가 넓고 라이브러리가 많다", "근거": 1},
-                      "단점": {"값": "생태계가 넓고 라이브러리가 많다", "근거": 1}},
-            "Vue": {"장점": {"값": "관리자 페이지", "근거": 3}}}
-    v = ce.verify(data, OPTS, CRIT, lines, lambda a, b: 1.0, query="React랑 Vue 중 관리자 페이지에는 뭐가 나아?")
-    assert v["cells"]["React"]["장점"][1] == 1
-    assert v["cells"]["React"]["단점"] == (ce.NO_EVIDENCE, None)
-    assert v["cells"]["Vue"]["장점"] == (ce.NO_EVIDENCE, None)
-
-
-def test_reason_is_cut_to_first_sentence():
-    assert ce._short("배우기 쉽다. 그리고 아주 긴 이야기가 이어진다.") == "배우기 쉽다"
-    assert len(ce._short("가" * 300)) == ce.REASON_CHARS
 
 
 PAGES = {
