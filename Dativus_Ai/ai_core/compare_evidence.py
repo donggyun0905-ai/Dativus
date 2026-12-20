@@ -191,6 +191,10 @@ def kind(sentence: str) -> str:
     return "특징"
 
 
+# 내용은 다음 줄에 있고 이 줄은 예고만 하는 문장 (12/20 'MySQL은 … 세 가지 주요 이점을 제공합니다.')
+_TEASER = re.compile(r"다음과\s*같|다음의|아래와\s*같|아래의|(?:두|세|네|다섯|몇|\d+)\s*가지\s*(?:주요\s*)?(?:이점|장점|단점|특징|차이|이유)")
+
+
 def _names(opt: str) -> set[str]:
     low = opt.lower()
     return {low, low.replace(" ", "")} | _NAME_ALIASES.get(low, set())
@@ -208,7 +212,7 @@ def group(lines: list[dict], opts: Sequence[str]) -> dict:
     out = {o: {"장점": [], "단점": [], "특징": []} for o in opts}
     for l in lines:
         s = clean(l["body"])
-        if len(s) < 15 or _META.search(s) or s.rstrip().endswith("?"):
+        if len(s) < 15 or _META.search(s) or s.rstrip().endswith(("?", ":")) or _TEASER.search(s):
             continue
         head = _HEAD_NUM.match(_DATE_HEAD.sub("", l["body"].strip()).strip(" ·-"))
         k = kind(head.group(0)) if head and re.search(r"장점|단점", head.group(0)) else kind(s)
