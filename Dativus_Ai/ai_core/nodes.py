@@ -15,6 +15,7 @@ from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
+from ai_core import clarify as _clarify_rules
 from ai_core import after_answer, cards, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -515,6 +516,8 @@ def _needs_clarification_precheck(query: str, history_list: list = None) -> bool
         return False
     if any(s in query for s in _SAFE_FROM_CLARIFICATION):
         return False
+    if local_only.on():   # 개인 모드: 대상이 빠졌는지 코드로만 정한다 (clarify.needs_clarify, 계획서 5번)
+        return _clarify_rules.needs_clarify(query, len(history_list or []))
     # 이전 대화 2턴 이상 → 지시 대명사는 맥락에서 해석 가능, 역질문 불필요
     has_context = bool(history_list and len(history_list) >= 2)
     if any(t in query for t in _AMBIGUITY_TRIGGERS):
@@ -782,15 +785,16 @@ def supervisor_node(state):
 
 def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> dict:
     """개인 모드 라우팅: 되묻기는 로컬 모델, 부서는 규칙 → bge-m3 점수 1등. 외부 LLM 없음."""
+    # 되묻기를 비교 규칙보다 먼저: "이거랑 그거 차이가 뭐야?"는 이거·그거를 선택지로 잡아 비교로 갔다 (12/20)
+    if maybe_vague:   # 되물을지는 코드가 정했다. 모델은 묻는 말과 선택지만 (모델이 "대상 있음"이라 해도 기본 질문으로 묻는다)
+        clarify = _check_and_generate_clarification(query, history_str) or {
+            "question": "무엇에 대한 질문인가요?", "options": list(_clarify_rules.DEFAULT_OPTIONS), "multi_select": False}
+        print(f"[Supervisor] 개인 모드 역질문: {clarify['question']}")
+        return _clarify_state(clarify)
     # 선택지가 보이는 비교·계획 질문은 대상이 분명하다. 되묻기(3b, 약 6초)도 점수도 보지 않고 전문가에게
     if local_only.kind_of("expert", query) in ("compare", "plan"):
         print("[Supervisor] 개인 모드 → expert_agent (비교·계획 규칙)")
         return {"target_agent_name": "expert_agent", "fallback_mode": True, "route_stage": "rule"}
-    if maybe_vague and len(query.strip()) <= local_only.CLARIFY_MAX_CHARS:
-        clarify = _check_and_generate_clarification(query, history_str)
-        if clarify:
-            print(f"[Supervisor] 개인 모드 역질문: {clarify['question']}")
-            return _clarify_state(clarify)
     agent, stage = local_only.pick_route(query, scores_fn)
     agent = _parse_agent(agent, query)
     print(f"[Supervisor] 개인 모드 → {agent} ({stage})")
