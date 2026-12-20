@@ -37,12 +37,12 @@ def pick_route(query: str, scores_fn) -> tuple[str, str]:
     return max(scores, key=scores.get), "semantic"
 
 
-def dashboard_from_answer(text: str) -> dict:
-    """답 글에 있는 표와 추천 줄로 캔버스를 만든다. 표가 없으면 {}."""
-    tables = markdown_tables(text)
+def dashboard_from_answer(text: str, title: str = "") -> dict:
+    """답 글에 있는 표와 추천 줄로 캔버스를 만든다. 표가 없으면 {}. 제목은 질문에서 (없으면 '표')."""
+    tables = markdown_tables(text, title)
     if not tables:
         return {}
-    return {"title": tables[0].get("title") or "표", "description": "답에 있는 표",
+    return {"title": title or tables[0].get("title") or "표", "description": "답에 있는 표",
             "charts": tables + recommend_card(text)}
 
 

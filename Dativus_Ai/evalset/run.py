@@ -37,6 +37,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evalset import scoring  # noqa: E402
+from ai_core import answer_format  # noqa: E402
 
 RESULTS = Path(__file__).with_name("results")
 WORKSPACE_ID = os.getenv("EVAL_WORKSPACE_ID", "eeeeeeee-0000-0000-0000-000000000001")
@@ -206,7 +207,7 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
     runs: dict[str, list[dict]] = defaultdict(list)
     per_repeat = []
     for rep in range(repeats):
-        pairs, lat, ttft, n_fb, errors = [], [], [], 0, 0
+        pairs, lat, ttft, n_fb, errors, fmt = [], [], [], 0, 0, []
         for i, c in enumerate(cases):
             if pace and i:
                 time.sleep(pace)
@@ -225,6 +226,10 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
             if mode == "full":
                 rules = scoring.check_rules(r["answer"], exp)
                 row["rules"] = rules
+                kind = scoring.format_kind(r["agent"], c["query"])
+                if kind:
+                    row["format"] = answer_format.check(kind, r["answer"], c["query"])
+                    fmt.append(not row["format"])
                 if judge:
                     row["judge"] = _judge(c, r["answer"])
             checks = [v for v in (r_ok,) if v is not None]
@@ -240,7 +245,8 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
             n_fb += r["fallback"]
             mark = {True: "O", False: "X", None: "-"}[row["pass"]]
             ft = f" (첫 글자 {r['first_token']:.2f}s)" if "first_token" in r else ""
-            print(f"  [{rep}] {mark} {c['id']:<10} → {r['agent']:<18} {r['latency']:.2f}s{ft}")
+            bad = f" 형식:{','.join(row['format'])}" if row.get("format") else ""
+            print(f"  [{rep}] {mark} {c['id']:<10} → {r['agent']:<18} {r['latency']:.2f}s{ft}{bad}")
         rep_pass = [rs[-1]["pass"] for rs in runs.values() if rs and rs[-1]["repeat"] == rep]
         graded = [p for p in rep_pass if p is not None]
         per_repeat.append({
@@ -254,6 +260,7 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
             "cites": scoring.cite_report([rs[-1].get("cites") for rs in runs.values()
                                           if rs and rs[-1]["repeat"] == rep]),
             "errors": errors,
+            "format_rate": sum(fmt) / len(fmt) if fmt else None,
         })
 
     verdicts = {cid: scoring.case_verdict(rs) for cid, rs in runs.items()}
@@ -274,6 +281,7 @@ def run(mode: str, repeats: int, only: str | None, judge: bool, cases_path: str 
         "cite_rate": scoring.repeat_summary([p["cites"]["cite_rate"] for p in per_repeat]),
         "cite_match_rate": scoring.repeat_summary([p["cites"]["match_rate"] for p in per_repeat]),
         "cite_flagged": sum(p["cites"]["check"] for p in per_repeat),
+        "format_rate": scoring.repeat_summary([p["format_rate"] for p in per_repeat]),
         "by_category": {k: sum(v) / len(v) for k, v in sorted(by_cat.items())},
         "errors": sum(p["errors"] for p in per_repeat),
     }
@@ -382,6 +390,8 @@ def _print_summary(s: dict) -> None:
     print(f"지연 p50 / p95: {_fmt(s['latency_p50'], False)} / {_fmt(s['latency_p95'], False)}")
     if s.get("first_token_p50", {}).get("median") is not None:
         print(f"첫 글자 p50 / p95: {_fmt(s['first_token_p50'], False)} / {_fmt(s['first_token_p95'], False)}")
+    if s.get("format_rate", {}).get("median") is not None:
+        print(f"형식 검사 통과: {_fmt(s['format_rate'])}")
     print(f"로컬 폴백 비율: {_fmt(s['fallback_rate'])}")
     if s.get("cite_rate", {}).get("median") is not None:
         print(f"출처 붙은 사실 문장: {_fmt(s['cite_rate'])} · 출처와 맞는 문장: {_fmt(s['cite_match_rate'])}"
