@@ -245,13 +245,19 @@ def check_pick(data: dict, opts: Sequence[str], lines: list[dict], sim: Sim, gro
 
 def render(grouped: dict, opts: Sequence[str], pick: dict, lines: list[dict]) -> str:
     """선택지별 장점·단점 목록 + 추천 + 근거 목록. 번호는 쓰인 근거만 목록 순서로 다시 매긴다."""
-    used: dict[int, int] = {}
+    by_n = {l["n"]: l for l in lines}
+    used: dict[str, int] = {}      # 같은 글(주소)에서 나온 근거는 번호 하나 (12/20 같은 링크가 2·3·4번으로 세 번 나옴)
+    first: dict[str, int] = {}
 
     def mark(ref: int | None) -> str:
-        if ref is None:
+        if ref is None or ref not in by_n:
             return ""
-        used.setdefault(ref, len(used) + 1)
-        return f" [{used[ref]}]"
+        l = by_n[ref]
+        key = l["url"] or f"{l['title']}#{ref}"
+        if key not in used:
+            used[key] = len(used) + 1
+            first[key] = ref
+        return f" [{used[key]}]"
 
     out = []
     for o in opts:
@@ -265,11 +271,10 @@ def render(grouped: dict, opts: Sequence[str], pick: dict, lines: list[dict]) ->
         why = (f". {pick['reason']}{mark(pick['ref'])}." if pick["reason"]
                else " — 근거에서 바로 확인되는 이유는 아니고 모델의 판단이에요. 위 장단점으로 확인해 주세요.")
         out.append(f"**추천:** {pick['pick']}{why}")
-    by_n = {l["n"]: l for l in lines}
     if used:
         out += ["", "근거 (웹 검색)"]
-        for ref, k in sorted(used.items(), key=lambda kv: kv[1]):
-            l = by_n[ref]
+        for key, k in sorted(used.items(), key=lambda kv: kv[1]):
+            l = by_n[first[key]]
             out.append(f"{k}. {l['title']}" + (f" — {l['url']}" if l["url"] else ""))
     return "\n".join(out)
 

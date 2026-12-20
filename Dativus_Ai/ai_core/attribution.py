@@ -148,6 +148,14 @@ def coverage(sentence: str, haystack: str) -> float:
 
 
 _URL = re.compile(r"https?://\S+")
+_INLINE_REF = re.compile(r"\[\d{1,2}\]")
+_REF_LINE = re.compile(r"^\s*\d{1,2}\.\s.*https?://", re.M)
+
+
+def own_refs(answer: str) -> bool:
+    """답이 이미 본문 번호([1])와 주소가 달린 번호 목록을 갖고 있는가 (코드가 만든 비교 답·링크 요약 등)."""
+    text = _CODE_BLOCK.sub("\n", answer or "")
+    return bool(_INLINE_REF.search(text) and _REF_LINE.search(text))
 
 
 def is_fact(sentence: str) -> bool:
@@ -203,6 +211,10 @@ def attribute(answer: str, sources: Iterable[dict], embed: Embed, query: str = "
     - 사실 문장이 아닌 문장은 출처가 가까우면 번호만 달고 판정(verdict)은 비운다.
     """
     srcs = [s for s in sources if (s.get("text") or "").strip()]
+    if own_refs(answer):
+        # 코드가 근거 번호와 목록을 직접 단 답(비교 답 등): 번호를 또 달면 "¹ [1] ²"처럼 겹치고
+        # 번호도 서로 달라진다 (12/20 실측). 답의 번호를 그대로 둔다.
+        srcs, answer = [], ""
     sents = sentences(answer)
     facts = [is_fact(s) for s in sents]
     result = {"sentences": [], "sources": [], "stats": {"fact": sum(facts), "cited": 0, "ok": 0, "check": 0, "none": 0}}
@@ -233,8 +245,9 @@ def attribute(answer: str, sources: Iterable[dict], embed: Embed, query: str = "
         row = sims[idx]
         cite: list[int] = []
         best = max(row) if row else 0.0
-        if row and best >= SIM_OK:
-            j = row.index(best)
+        j = row.index(best) if row else -1
+        # 사실이 아닌 문장("안녕하세요.")에 대화 기억 번호를 달면 상관없는 지난 대화가 출처로 보인다 (12/20)
+        if row and best >= SIM_OK and (fact or srcs[pieces[j][0]].get("kind") != "memory"):
             si, chunk = pieces[j]
             if si not in used:
                 used[si] = len(used) + 1

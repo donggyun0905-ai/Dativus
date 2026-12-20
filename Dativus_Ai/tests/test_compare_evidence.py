@@ -140,3 +140,15 @@ def test_list_part_is_prefix_of_render_whatever_the_pick():
     for pick in ({"pick": "A", "reason": "빠르다", "ref": 1}, {"pick": "B", "reason": "", "ref": None},
                  {"pick": ce.PICK_ANY, "reason": "", "ref": None}):
         assert ce.render(grouped, opts, pick, lines).startswith(head)
+
+
+def test_render_same_url_gets_one_number():
+    """12/20: 같은 글에서 뽑은 근거 세 줄이 2·3·4번으로 따로 나오고 목록에 같은 주소가 세 번."""
+    lines = [{"n": 1, "opt": "A", "title": "A 글", "body": "A는 쉽다", "url": "https://a.example/1"},
+             {"n": 2, "opt": "B", "title": "B 글", "body": "B는 어렵다", "url": "https://b.example/1"},
+             {"n": 3, "opt": "B", "title": "B 글", "body": "B는 복잡하다", "url": "https://b.example/1"}]
+    grouped = {"A": {"장점": [("A는 쉽다", 1)], "단점": [], "특징": []},
+               "B": {"장점": [], "단점": [("B는 어렵다", 2), ("B는 복잡하다", 3)], "특징": []}}
+    out = ce.render(grouped, ["A", "B"], {"pick": "A", "reason": "쉽다", "ref": 1}, lines)
+    assert "B는 어렵다 [2]" in out and "B는 복잡하다 [2]" in out and "[3]" not in out
+    assert out.count("https://b.example/1") == 1
