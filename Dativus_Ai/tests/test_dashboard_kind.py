@@ -100,3 +100,9 @@ def test_recommend_card_first_sentence_only():
     from ai_core.dashboard_kind import recommend_card
     v = recommend_card("**추천:** A안을 권장합니다. 매일 짧게 학습하면 좋습니다.")[0]["data"][0]["value"]
     assert v == "A안을 권장합니다"
+
+
+def test_which_fits_is_compare():
+    from ai_core.dashboard_kind import answer_shape
+    assert answer_shape("Kafka와 RabbitMQ 중 실시간 로그 수집에는 어떤 게 맞아?") == "compare"
+    assert answer_shape("Redis랑 Memcached 중 세션 저장에는 뭐가 나아?") == "compare"

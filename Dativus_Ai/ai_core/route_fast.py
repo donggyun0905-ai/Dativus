@@ -53,6 +53,10 @@ def margin_threshold() -> float:
         return DEFAULT_MARGIN
 
 
+_BRIEF_RE = re.compile(r"한\s*줄|한\s*문장|짧게|간단히|간단하게|한마디로|한\s*마디로")
+_DEFINE_RE = re.compile(r"뭔지|뭐야|뭐예요|뭐에요|무엇인지|무엇이야|란\s*뭐|이란|뜻이|뜻은|뜻을|정의")
+
+
 def rule_route(query: str) -> tuple[str, str] | None:
     """(부서, 이유) 또는 None. 규칙이 확실할 때만."""
     q = (query or "").strip()
@@ -64,6 +68,8 @@ def rule_route(query: str) -> tuple[str, str] | None:
         return "coding_math_agent", "arith"
     if len(q) <= 20 and _GREETING_RE.match(q):
         return "general_agent", "greeting"
+    if _BRIEF_RE.search(q) and _DEFINE_RE.search(q):   # "벡터 DB가 뭔지 한 줄로": 짧은 뜻풀이는 일반 대화 (r-gen-10)
+        return "general_agent", "brief-definition"
     return None
 
 
