@@ -1915,7 +1915,10 @@ def _fix_foreign(answer: str) -> str:
     로컬 모델만 쓰므로 답이 밖으로 나가지 않는다."""
     def rewrite(sentence: str) -> str:
         return short_llm.invoke(foreign_fix.REWRITE_PROMPT.format(sentence=sentence)).content
-    fixed, n = foreign_fix.fix(answer, rewrite)
+
+    def translate(text: str) -> str:   # 답 대부분이 외국 글자일 때만 (답 길이만큼 쓰므로 한도를 넉넉히)
+        return local_llm.invoke(foreign_fix.TRANSLATE_PROMPT.format(text=text[:3000])).content
+    fixed, n = foreign_fix.fix(answer, rewrite, translate=translate)
     if fixed != answer:
         print(f"🈲 [Critic] 외국 문자 섞임 고침 (다시 쓴 문장 {n}개)")
     return fixed
