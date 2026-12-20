@@ -851,7 +851,7 @@ def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> 
         print(f"[Supervisor] 개인 모드 역질문: {clarify['question']}")
         return _clarify_state(clarify)
     # 선택지가 보이는 비교·계획 질문은 대상이 분명하다. 되묻기(3b, 약 6초)도 점수도 보지 않고 전문가에게
-    if local_only.kind_of("expert", query) in ("compare", "plan"):
+    if local_only.kind_of("expert", query) in ("compare", "plan", "diff"):
         print("[Supervisor] 개인 모드 → expert_agent (비교·계획 규칙)")
         return {"target_agent_name": "expert_agent", "fallback_mode": True, "route_stage": "rule"}
     agent, stage = local_only.pick_route(query, scores_fn)

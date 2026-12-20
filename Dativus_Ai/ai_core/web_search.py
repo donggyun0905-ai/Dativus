@@ -19,8 +19,9 @@ def format_results(rows: list[dict], *, limit: int = 3, body_chars: int = 180) -
     out, seen = [], set()
     for r in rows or []:
         url = (r.get("href") or "").strip()
-        title = re.sub(r"\s+", " ", r.get("title") or "").strip()
-        body = re.sub(r"\s+", " ", r.get("body") or "").strip()
+        # 검색 요약이 글자 중간에서 잘리면 깨진 글자(�)가 남는다 (12/20 '관리��자')
+        title = re.sub(r"\s+", " ", (r.get("title") or "").replace("\ufffd", "")).strip()
+        body = re.sub(r"\s+", " ", (r.get("body") or "").replace("\ufffd", "")).strip()
         if not (title or body) or url in seen:
             continue
         seen.add(url)

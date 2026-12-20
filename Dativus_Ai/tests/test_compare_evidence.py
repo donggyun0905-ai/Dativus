@@ -176,3 +176,26 @@ def test_gather_retries_option_left_without_evidence():
     lines = ce.gather("A랑 B 비교", ["A", "B"], search)
     assert any(q.startswith("B") and "장단점" in q for q in asked)
     assert sum(1 for l in lines if l["opt"] == "B") >= 2
+
+
+def test_clean_drops_heading_bullets_and_question_tail():
+    """12/20 서버 근거 줄: 글머리 번호, 목록이 붙은 문장, 끝의 물음 문장."""
+    assert ce.clean("MySQL의 장점 1. 사용 및 학습 용이성 MySQL은 배우기 쉽습니다.").startswith("사용 및 학습")
+    assert ce.clean("MySQL은 오래 쓰인 RDBMS입니다. 하지만 과연 MySQL이 최적의 선택일까요?") == "MySQL은 오래 쓰인 RDBMS입니다."
+    assert ce.clean("React는 바뀐 부분만 빠르게 보여줄 수 있음 • Component 개념 리액트는") == "React는 바뀐 부분만 빠르게 보여줄 수 있음"
+
+
+def test_group_needs_name_for_plain_features_and_keeps_heading_kind():
+    lines = [{"n": 1, "opt": "Kafka", "title": "", "url": "",
+              "body": "1000명의 손님을 감당하기 위해서는, 여러명의 알바생이 분업하여 일하는게 가장 효과적일 것이다."},
+             {"n": 2, "opt": "MySQL", "title": "", "url": "",
+              "body": "MySQL의 장점 1. 사용 및 학습 용이성 MySQL은 개발자에게 인기 있는 선택입니다."},
+             {"n": 3, "opt": "Kafka", "title": "", "url": "",
+              "body": "Kafka는 메시지를 디스크에 저장해 여러 소비자가 다시 읽을 수 있다."}]
+    g = ce.group(lines, ["Kafka", "MySQL"])
+    assert g["Kafka"]["특징"] == [("Kafka는 메시지를 디스크에 저장해 여러 소비자가 다시 읽을 수 있다.", 3)]
+    assert g["MySQL"]["장점"] and g["MySQL"]["장점"][0][1] == 2
+
+
+def test_clean_drops_broken_chars():
+    assert "\ufffd" not in ce.clean("사이트 관리\ufffd\ufffd자에게 문의해 주세요 오류 메시지는 서버 문제를 뜻합니다.")

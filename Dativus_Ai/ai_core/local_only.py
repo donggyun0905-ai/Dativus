@@ -51,11 +51,11 @@ def dashboard_from_answer(text: str, title: str = "") -> dict:
 # 그대로 베끼다 같은 표 줄을 133초 동안 되풀이했다. 그래서 개인 모드는 짧은 지시문 + 코드가 만든 틀을 쓴다.
 import re as _re
 
-from ai_core.dashboard_kind import answer_shape
+from ai_core.dashboard_kind import answer_shape, asks_difference
 
 KEEP_ALIVE = os.getenv("LOCAL_KEEP_ALIVE", "24h")   # 5분 쉬면 모델이 내려가서 다음 질문에 10초가 더 들었다
 CRITERIA = ("특징", "장점", "단점", "이럴 때 좋음")   # 어떤 비교에도 맞는 기준 (프레임워크든 밥솥이든)
-ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450}
+ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450, "diff": 600}
 
 _BASE = ("당신은 사용자 한 사람만을 위한 개인 비서입니다. 한국어로 답하세요. "
          "모르는 것은 모른다고 하고, 숫자나 사실을 지어내지 마세요. 같은 문장을 되풀이하지 마세요. "
@@ -64,6 +64,8 @@ _KIND_RULE = {
     "general": "짧게, 두세 문장에서 한 문단으로 답하세요.",
     "expert": "핵심부터 말하고, 필요하면 3~6개 항목으로 정리하세요. 자료가 있으면 자료를 먼저 쓰세요.",
     "coding": "먼저 한두 문장으로 답하고, 도움이 되면 짧은 코드 예시 하나를 ``` 블록으로 보여 주세요.",
+    "diff": ("먼저 가장 큰 차이를 한 문장으로 말하고, 이어서 '- 기준: {a} …, {b} …' 모양의 항목 3~5개로 "
+             "무엇이 다른지 설명하세요. 어느 쪽이 더 낫다고 고르지 말고, 마지막에 '이럴 때 씁니다:' 한 줄로 각각 쓰는 경우를 적으세요."),
 }
 
 # "A랑 B 중", "A vs B", "A와 B 비교" 에서 선택지 뽑기
@@ -97,7 +99,7 @@ def kind_of(dept: str, query: str) -> str:
     if dept == "expert":
         shape = answer_shape(query)
         if shape == "compare" and options(query):
-            return "compare"
+            return "diff" if asks_difference(query) else "compare"
         if shape == "plan":
             return "plan"
     return dept
@@ -119,6 +121,10 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
                 + "\n추천: (하나를 고르고 이유 한 문장)")
     elif kind == "plan":
         lines.append("질문에 맞는 계획을 '| 단계 | 할 일 | 기간 |' 표 하나(3~6줄)로 쓰고, 표 아래에 한 줄 요약을 쓰세요.")
+        user = f"질문: {query}"
+    elif kind == "diff":
+        opts = options(query) or ["하나", "다른 하나"]
+        lines.append(_KIND_RULE["diff"].format(a=opts[0], b=opts[1]))
         user = f"질문: {query}"
     else:
         lines.append(_KIND_RULE.get(kind, _KIND_RULE["general"]))
