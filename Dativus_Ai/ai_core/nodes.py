@@ -16,7 +16,7 @@ from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import clarify as _clarify_rules
-from ai_core import after_answer, cards, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -112,7 +112,7 @@ if local_only.on():
     print(f"🔒 [개인 모드] 외부 AI 없이 로컬 {_local_model}만 씁니다")
 
 
-def _local_answer(kind: str, query: str, **ctx) -> str:
+def _local_answer(kind: str, query: str, show: bool = True, **ctx) -> str:
     """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
     if kind == "compare":
         text, _ = _local_compare(query)
@@ -122,7 +122,8 @@ def _local_answer(kind: str, query: str, **ctx) -> str:
     system, user = local_only.prompt(kind, query, now_line=quick.now_line(), **ctx)
     llm = _answer_llms.get(kind) or _answer_llms["general"]
     text = ""
-    for chunk in llm.stream([SystemMessage(content=system), HumanMessage(content=user)]):
+    cfg = None if show else {"tags": ["nostream"]}   # show=False: 화면에 흘리지 않는다 (LangGraph 기본 태그)
+    for chunk in llm.stream([SystemMessage(content=system), HumanMessage(content=user)], config=cfg):
         piece = chunk.content if isinstance(chunk.content, str) else ""
         text += piece
         if "\n" in piece:
@@ -234,6 +235,29 @@ def _local_names(query: str, kind: str) -> tuple[str, list[dict]]:
     link_digest.cached(key, lambda: out)
     live_stream.emit(text)
     return out
+
+
+def _checked_code(draft: str, query: str, history_str: str, search_ctx: str) -> str:
+    """코딩 답 속 파이썬 코드를 돌려 본다 (code_check.py, 계획서 1번). 틀린 출력 주석은 실제로 고치고 실제 출력을 붙인다.
+    오류가 나면 오류를 알려 주고 한 번 다시 쓰게 한다. 그래도 오류면 답 끝에 알린다."""
+    try:
+        res = code_check.check(draft)
+        if res["errors"]:
+            print(f"🧪 [코드 확인] 오류 → 다시 쓰기: {res['errors'][0][1]}")
+            retry = _local_answer("coding", f"{query}\n\n(앞서 쓴 코드를 돌려 보니 이 오류가 났어요: {res['errors'][0][1]}. "
+                                            f"오류 없이 돌아가는 코드로 다시 답해 주세요.)",
+                                  show=False, history=history_str, context=search_ctx)
+            res2 = code_check.check(retry)
+            if res2["ran"] and not res2["errors"]:
+                res = res2
+            else:
+                res["answer"] = res["answer"].rstrip() + "\n\n" + code_check.error_note(res["errors"])
+        if res["ran"]:
+            print(f"🧪 [코드 확인] 블록 {res['ran']}개 돌림 · 주석 고침 {res['fixed']} · 오류 {len(res['errors'])}")
+        return res["answer"]
+    except Exception as e:  # noqa: BLE001 - 확인이 안 되면 답은 그대로
+        print(f"🧪 [코드 확인] 건너뜀: {type(e).__name__}")
+        return draft
 
 
 def _pair_sim(a: str, b: str) -> float:
@@ -1681,7 +1705,8 @@ def coding_math_agent_node(state: AgentState):
     active_llm = local_llm if fallback_mode else model_tiers.pick(tier, external_llm, coding_llm)
     search_ctx = (state.get("search_context", "") or "")[:400]
     if local_only.on():
-        return {"draft_answer": _local_answer("coding", query, history=history_str, context=search_ctx)}
+        draft = _local_answer("coding", query, history=history_str, context=search_ctx)
+        return {"draft_answer": _checked_code(draft, query, history_str, search_ctx)}
     persona_block = build_persona_style_block(state)
 
     clarify_hint = ""
