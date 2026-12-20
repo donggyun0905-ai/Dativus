@@ -53,7 +53,6 @@ import re as _re
 
 from ai_core.dashboard_kind import answer_shape
 
-CLARIFY_MAX_CHARS = 20    # 이보다 긴 질문은 대상이 적혀 있다고 보고 되묻기 판단(3b 한 번, 약 6초)을 건너뛴다
 KEEP_ALIVE = os.getenv("LOCAL_KEEP_ALIVE", "24h")   # 5분 쉬면 모델이 내려가서 다음 질문에 10초가 더 들었다
 CRITERIA = ("특징", "장점", "단점", "이럴 때 좋음")   # 어떤 비교에도 맞는 기준 (프레임워크든 밥솥이든)
 ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450}
