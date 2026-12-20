@@ -38,11 +38,11 @@ DATA = {"요약": "3개월 안에 데이터 엔지니어로 지원할 준비를 
 def test_render():
     q = "데이터 엔지니어 취업 준비 3개월 계획 세워줘"
     out = pt.render(DATA, q)
-    assert out.startswith("3개월 안에 데이터 엔지니어로 지원할 준비를 마친다.")
+    assert out.startswith("4단계 계획이에요 (전체 13주).")
     assert "| 단계 | 할 일 | 기간 |" in out
     assert "| 1. 기초 | SQL과 파이썬 복습 | 1~3주차 |" in out
     assert "13주차 |" in out
-    assert out.rstrip().endswith("**오늘 할 일:** 오늘 SQL 문제 다섯 개 풀기.")
+    assert out.rstrip().endswith("**먼저 할 일:** SQL과 파이썬 복습.")
 
 
 def test_render_months():
@@ -50,7 +50,7 @@ def test_render_months():
     d = {"요약": "x", "단계": [{"이름": "a", "할 일": "b", "길이": 2}] * 3, "첫 할 일": ""}
     out = pt.render(d, q)
     assert "1~2개월차" in out and "5~6개월차" in out
-    assert "오늘 할 일" not in out
+    assert "(전체 6개월)" in out
 
 
 def test_render_too_few_steps():
@@ -69,6 +69,7 @@ def test_schema_and_prompt():
     assert s["properties"]["단계"]["maxItems"] == pt.MAX_STEPS
     system, user = pt.prompt("3개월 계획 세워줘", "기본")
     assert "13주" in system and "날짜는 쓰지" in system
+    assert s["required"] == ["단계"]
 
 
 def test_roadmap_is_plan_shape():

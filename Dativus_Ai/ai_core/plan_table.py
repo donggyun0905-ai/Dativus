@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-MIN_STEPS, MAX_STEPS = 3, 6
+MIN_STEPS, MAX_STEPS = 3, 5
 _NUM = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10, "반": 0.5}
 _SPAN_RE = re.compile(r"(\d+(?:\.\d+)?|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(일|주|달|개월|분기|년)(?!차)")
 
@@ -38,16 +38,15 @@ def unit_of(query: str) -> str:
 
 
 def schema(unit: str) -> dict:
+    """모델은 단계만 쓴다. 요약·먼저 할 일은 코드가 단계에서 만든다 (JSON이 짧을수록 빨리 끝난다: CPU에서 초당 10토큰 안팎)."""
     step = {"type": "object",
             "properties": {"이름": {"type": "string", "maxLength": 20},
-                           "할 일": {"type": "string", "maxLength": 70},
+                           "할 일": {"type": "string", "maxLength": 50},
                            "길이": {"type": "integer", "minimum": 1, "maximum": 30}},
             "required": ["이름", "할 일", "길이"]}
     return {"type": "object",
-            "properties": {"요약": {"type": "string", "maxLength": 80},
-                           "단계": {"type": "array", "items": step, "minItems": MIN_STEPS, "maxItems": MAX_STEPS},
-                           "첫 할 일": {"type": "string", "maxLength": 70}},
-            "required": ["요약", "단계", "첫 할 일"]}
+            "properties": {"단계": {"type": "array", "items": step, "minItems": MIN_STEPS, "maxItems": MAX_STEPS}},
+            "required": ["단계"]}
 
 
 def prompt(query: str, base: str) -> tuple[str, str]:
@@ -56,7 +55,7 @@ def prompt(query: str, base: str) -> tuple[str, str]:
     total = f"전체 기간은 {h[1]}{'개월' if unit == '개월' else unit}입니다. " if h else ""
     system = (base + "\n계획을 JSON으로만 답하세요. "
               f"'단계'는 {MIN_STEPS}~{MAX_STEPS}개, 각 단계에 '이름'(하는 일을 나타내는 짧은 말, 날짜·주차·분기는 쓰지 말 것), '할 일'(한 문장), '길이'({unit} 수, 정수). "
-              f"{total}'요약'은 목표를 한 문장으로, '첫 할 일'은 오늘 바로 할 수 있는 일 한 문장. 날짜는 쓰지 마세요.")
+              f"{total}날짜는 쓰지 마세요.")
     return system, f"질문: {query}"
 
 
@@ -99,6 +98,10 @@ def _name(v, i: int) -> str:
     return f"{i}단계" if not n or _TIME_NAME_RE.match(n) else n
 
 
+def _span_text(n: int, unit: str) -> str:
+    return f"{n}{'개월' if unit == '개월' else unit}"
+
+
 def _cell(v) -> str:
     return re.sub(r"[|\n]+", " ", str(v or "")).strip()
 
@@ -114,17 +117,13 @@ def render(data: dict, query: str) -> str:
     h = horizon(query)
     unit = h[0] if h else "주"
     rng = spans([s.get("길이") if isinstance(s.get("길이"), int) else 1 for s in steps], h[1] if h else None)
-    lines = []
-    summary = _cell(data.get("요약"))
-    if summary:
-        lines += [summary.rstrip(".") + ".", ""]
-    lines += ["| 단계 | 할 일 | 기간 |", "|---|---|---|"]
+    total = rng[-1][1]
+    lines = [f"{len(steps)}단계 계획이에요 (전체 {_span_text(total, unit)}).", "",
+             "| 단계 | 할 일 | 기간 |", "|---|---|---|"]
     for i, (s, (a, b)) in enumerate(zip(steps, rng), 1):
         name = _name(s.get("이름"), i)
         lines.append(f"| {i}. {name} | {_cell(s.get('할 일'))} | {_period(a, b, unit)} |")
-    first = _cell(data.get("첫 할 일"))
-    if first:
-        lines += ["", f"**오늘 할 일:** {first.rstrip('.')}."]
+    lines += ["", f"**먼저 할 일:** {_cell(steps[0].get('할 일')).rstrip('.')}."]
     return "\n".join(lines)
 
 

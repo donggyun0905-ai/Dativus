@@ -81,3 +81,31 @@ def test_empty_and_long():
 
 def test_open_code_block():
     assert "open_code" in af.check("coding", "```python\nprint(1)")
+
+
+def test_placeholder_ignores_code():
+    t = "예시입니다.\n```jsx\n<p>Count is: {count}</p>\n```"
+    assert af.check("coding", t) == []
+
+
+def test_stray_closing_fence_removed():
+    t = "```js\nconsole.log(1)\n```\n\n그래서 O(log n)입니다.\n```"
+    out = af.tidy(t)
+    assert out.endswith("O(log n)입니다.")
+    assert af.check("coding", out) == []
+
+
+def test_unclosed_fence_closed():
+    out = af.tidy("코드:\n```python\nprint(1)")
+    assert out.endswith("print(1)\n```")
+
+
+def test_inline_fence_and_leak():
+    t = "``` apt-get install docker.io -y ``` 이 명령어로 설치합니다. [이전 대화] ```"
+    out = af.tidy(t)
+    assert out == "`apt-get install docker.io -y` 이 명령어로 설치합니다."
+    assert af.check("coding", out) == []
+
+
+def test_thanks_reply_is_not_tail():
+    assert af.check("general", "별 말씀을요, 다른 도움이 필요하면 언제든지 물어보세요.") == []

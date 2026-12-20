@@ -124,10 +124,30 @@ def _fit_lines(text: str, n: int) -> str:
     return text
 
 
+# 지시문의 칸 이름이 답에 새어 나온 것 ('[이전 대화] ```', 12/20 c-ctx-01)
+_LEAK_RE = re.compile(r"\s*\[(?:이전 대화|찾은 자료[^\]]*|사용자에 대해 아는 것[^\]]*)\][^\n]*$", re.M)
+_INLINE_FENCE_RE = re.compile(r"```[ \t]*([^`\n]+?)[ \t]*```")
+
+
+def _fix_fences(text: str) -> str:
+    """한 줄 안의 '``` 명령 ```'은 `명령`으로. 그래도 ```가 홀수면: 끝에 홀로 남은 ```는 지우고, 아니면 닫아 준다."""
+    out = _INLINE_FENCE_RE.sub(lambda m: f"`{m.group(1)}`", text)
+    if out.count("```") % 2 == 0:
+        return out
+    stripped = out.rstrip()
+    if re.search(r"\n[ \t]*```$", stripped):
+        cand = stripped[:-3].rstrip()
+        if cand.count("```") % 2 == 0:
+            return cand
+    return out.rstrip() + "\n```"
+
+
 def tidy(text: str, query: str = "") -> str:
     if not text or not text.strip():
         return text
-    out = _drop_repeated_topic(text)
+    out = _LEAK_RE.sub("", text).rstrip() or text
+    out = _fix_fences(out)
+    out = _drop_repeated_topic(out)
     out = _drop_tail(out)
     n = wanted_lines(query)
     if n:
@@ -144,11 +164,11 @@ def check(kind: str, text: str, query: str = "") -> list[str]:
     if repeated_topic(text):
         probs.append("repeat_start")
     last = text.rstrip().split("\n")[-1]
-    if _TAIL_RE.search(last):
+    if _TAIL_RE.search(last) and _drop_tail(text) != text.rstrip():   # 인사 답처럼 그 말뿐이면 꼬리말이 아니다
         probs.append("tail")
     if _TEMPLATE_RE.search(text) and kind != "compare":
         probs.append("template")
-    if _PLACEHOLDER_RE.search(text):
+    if _PLACEHOLDER_RE.search(re.sub(r"`[^`\n]*`", "", _FENCE_RE.sub("", text))):   # 코드 속 {count}는 빼고
         probs.append("placeholder")
     if text.count("```") % 2:
         probs.append("open_code")
