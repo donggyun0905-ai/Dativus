@@ -165,6 +165,10 @@ def clean(sentence: str) -> str:
     s = _HEAD_NUM.sub("", s)
     s = _BULLET.split(" " + s + " ")[0].strip() if _BULLET.search(" " + s + " ") else s
     s = re.sub(r"^\[\d{1,3}\]\s*|\[\d{1,3}\]", "", s.lstrip("•▪●◦■ ")).strip()   # 위키백과 각주 '[2]'
+    # 검색 요약의 생략 표시 ('... Redis는 …', 'Memcached ... Memcached (멤캐시디)는') — 12/20 서버
+    s = re.sub(r"^(?:\.{3}|…)\s*", "", s)
+    s = re.sub(r"^(\S+)\s+(?:\.{3}|…)\s+(?=\1)", "", s)
+    s = re.sub(r"\s+(?:\.{3}|…)\s+", " ", s).strip()
 
     s = _QUESTION_TAIL.sub("", s).strip() or s
     if len(s) <= SENT_CHARS:

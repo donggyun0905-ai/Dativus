@@ -54,3 +54,11 @@ def test_why_tech_routes_to_expert_but_not_code_requests():
     assert not sp.why_tech("자바스크립트로 배열 중복 제거하는 방법 알려줘")
     assert not sp.why_tech("파이썬 에러 고치는 코드 짜줘")
     assert not sp.why_tech("회의가 왜 길어졌을까")
+
+
+def test_web_for_tech_difference_questions():
+    """12/20 사용자 결정: 기술 낱말이 있는 차이 질문도 웹 근거."""
+    assert sp.needs_web("리스트하고 튜플은 뭐가 다른 거야?")
+    assert sp.needs_web("Docker 컨테이너랑 가상머신 차이 설명해줘")
+    assert not sp.needs_web("엄마랑 아빠 성격 차이")
+    assert not sp.needs_web("내 메모의 리스트랑 튜플 차이")
