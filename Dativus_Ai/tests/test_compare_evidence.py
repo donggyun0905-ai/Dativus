@@ -214,3 +214,9 @@ def test_group_keeps_unnamed_feature_from_single_topic_page_and_drops_footnotes(
     g = ce.group(lines, ["Redis", "Memcached"])
     assert [n for _, n in g["Redis"]["특징"]] == [1]
     assert g["Memcached"]["특징"] == [("Memcached는 리눅스와 윈도우에서 실행된다.", 3)]
+
+
+def test_clean_drops_ellipsis_marks():
+    assert ce.clean("... Redis는 데이터를 메모리에 저장한다.") == "Redis는 데이터를 메모리에 저장한다."
+    assert ce.clean("Memcached ... Memcached는 범용 분산 캐시 시스템이다.") == "Memcached는 범용 분산 캐시 시스템이다."
+    assert ce.clean("Redis는 빠르다 ... 특히 Django 서버에서") == "Redis는 빠르다 특히 Django 서버에서"

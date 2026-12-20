@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 import re
 
+from ai_core.dashboard_kind import asks_difference
+
 _FRESH_RE = re.compile(
     r"최신|요즘|최근|현재|지금\s*(?:나와|나온|출시|가격|버전)|오늘|이번\s*(?:주|달|해)|올해|내년|작년|20\d\d년?|"
     r"뉴스|소식|가격|시세|환율|주가|버전|릴리스|출시|업데이트|트렌드|동향|날씨|순위|랭킹|"
@@ -36,9 +38,17 @@ _TECH_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}|파이썬|자바스크립�
 _PRIVATE_RE = re.compile(r"내\s*(?:기록|메모|일기|일정|파일|문서|대화)|비밀|비번|암호|계좌|카드\s*번호|주민|전화\s*번호|집\s*주소")
 
 
+# 기술 낱말이 있는 '차이' 질문도 (사용자 결정 12/20: '튜플은 순서에 상관없이 접근' 같은 3b의 틀린 설명)
+# 차이만 묻는 질문 (고르기·비교 질문은 비교 답이 따로 검색한다)
+_TECH_DIFF_RE = re.compile(_TECH_RE.pattern + r"|리스트|튜플|딕셔너리|배열|객체|클래스|변수|포인터|스레드|프로세스|캐시|"
+                           r"컨테이너|가상\s*머신|운영체제|네트워크|프로토콜|쿠키|세션|토큰")
+
+
 def howto_tech(query: str) -> bool:
     q = query or ""
-    return bool(_HOWTO_RE.search(q) and _TECH_RE.search(q)) and not _PRIVATE_RE.search(q)
+    if _PRIVATE_RE.search(q):
+        return False
+    return bool(_HOWTO_RE.search(q) and _TECH_RE.search(q)) or bool(asks_difference(q) and _TECH_DIFF_RE.search(q))
 
 
 _WHY_RE = re.compile(r"왜|이유|원인|안\s*(?:돼|되|됨)|에러|오류")
