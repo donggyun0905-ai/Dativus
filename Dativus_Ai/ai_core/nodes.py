@@ -1525,6 +1525,7 @@ def expert_agent_node(state: AgentState):
     web_ctx = (state.get("web_context", "") or "")[:300]
     graph_ctx = (state.get("graph_context", "") or "")[:600]
     if local_only.on():
+        web_ctx = (state.get("web_context", "") or "")[:600]   # 3b는 아는 게 적다: 웹 근거를 더 길게, 맨 앞에
         kind = local_only.kind_of("expert", query)
         if kind == "compare":
             text, ev = _local_compare(query)
@@ -1536,7 +1537,7 @@ def expert_agent_node(state: AgentState):
             return {"draft_answer": text, "evidence": ev}
         if kind == "plan" and (text := _local_plan(query)):   # 계획: 모델은 칸만, 표와 기간은 코드가
             return {"draft_answer": text}
-        ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
+        ctx = "\n".join(c for c in (web_ctx, search_ctx, graph_ctx[:300]) if c)
         return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
 

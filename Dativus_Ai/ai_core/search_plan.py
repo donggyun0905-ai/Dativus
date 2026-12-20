@@ -4,7 +4,7 @@
   질문 다시 쓰기(20b) 0.9초 + 검색 2~6초(웹 포함) + 검색 평가(20b) 0.9초, 평가가 '부족'이면 검색+평가를 한 번 더.
 그래서
 - 짧고 한 가지를 묻는 질문은 LLM으로 다시 쓰지 않는다 (원문으로 검색)
-- 웹 검색은 최신 정보가 필요한 말이 있을 때만 (React vs Vue 같은 일반 지식은 모델이 안다)
+- 웹 검색은 최신 정보가 필요한 말이 있을 때, 그리고 기술 '왜·어떻게' 질문일 때 (12/20부터, 3b가 자주 틀림)
 - 사내 문서 검색은 그 공간에 올린 문서가 있을 때만
 - 검색 평가 LLM은 요청한 검색이 아무것도 못 찾았을 때만
 SEARCH_PLAN=llm 이면 예전처럼 늘 LLM이 정한다 (비교용).
@@ -27,8 +27,25 @@ def rules_on() -> bool:
     return os.getenv("SEARCH_PLAN", "rules").strip().lower() != "llm"
 
 
+# 기술 '왜·어떻게' 질문 (사용자 결정 12/20: 3b가 기술 사실을 자주 틀려서, 이런 질문은 검색 근거를 붙인다.
+# 그 대신 질문 낱말이 검색 엔진으로 나간다). 'React useEffect가 두 번 실행되는 이유'를 3b가 기억만으로 틀리게 답했다.
+_HOWTO_RE = re.compile(r"왜|이유|원인|어떻게|방법|안\s*(?:돼|되|됨)|에러|오류|해결|고치")
+_TECH_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}|파이썬|자바스크립트|자바|리액트|도커|쿠버네티스|리눅스|윈도우|깃허브|깃|"
+                      r"데이터베이스|서버|브라우저|프레임워크|라이브러리|함수|컴파일|빌드|배포")
+# 개인 기록·비밀은 질문에 기술 낱말이 있어도 밖으로 보내지 않는다
+_PRIVATE_RE = re.compile(r"내\s*(?:기록|메모|일기|일정|파일|문서|대화)|비밀|비번|암호|계좌|카드\s*번호|주민|전화\s*번호|집\s*주소")
+
+
+def howto_tech(query: str) -> bool:
+    q = query or ""
+    return bool(_HOWTO_RE.search(q) and _TECH_RE.search(q)) and not _PRIVATE_RE.search(q)
+
+
 def needs_web(query: str) -> bool:
-    return bool(_FRESH_RE.search(query or ""))
+    q = query or ""
+    if _PRIVATE_RE.search(q):
+        return False
+    return bool(_FRESH_RE.search(q)) or howto_tech(q)
 
 
 def is_simple(query: str, history_len: int = 0) -> bool:
