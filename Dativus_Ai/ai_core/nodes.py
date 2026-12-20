@@ -93,8 +93,13 @@ clarify_llm = ChatOllama(model=_local_model, temperature=0, num_predict=400, for
 # Groq 하루 한도가 끝났을 때의 짧은 답 전용
 short_llm = ChatOllama(model=_local_model, temperature=0, num_predict=200, base_url=_ollama_url, keep_alive=_keep)
 # 개인 모드의 답 전용: 짧은 지시문 + 되풀이 벌점 (local_only.prompt). 종류마다 길이 한도가 다르다
-_answer_llms = {k: ChatOllama(model=_local_model, temperature=0.2, num_predict=n, repeat_penalty=1.15,
-                              repeat_last_n=256, base_url=_ollama_url, keep_alive=_keep)
+# Ollama 되풀이 벌점은 질문·대화 기억(프롬프트)에 나온 낱말에도 걸린다. 짧은 대화는 질문 낱말을 그대로 받아
+# 써야 해서 벌점을 빼고(12/20 "안녕" → "천녕하세요": 기억 속 '안녕'이 여러 번이라 '안'이 깎임),
+# 긴 답은 벌점을 낮추고 보는 범위를 최근 64토큰으로 줄인다. 줄 되풀이는 repeat_cut 이 따로 막는다.
+_PENALTY = {"general": (1.0, 64)}
+_answer_llms = {k: ChatOllama(model=_local_model, temperature=0.2, num_predict=n,
+                              repeat_penalty=_PENALTY.get(k, (1.1, 64))[0], repeat_last_n=_PENALTY.get(k, (1.1, 64))[1],
+                              base_url=_ollama_url, keep_alive=_keep)
                 for k, n in local_only.ANSWER_TOKENS.items()}
 # Groq 모델 이름은 환경 변수로 바꿀 수 있다. llama-3.1-8b-instant / llama-3.3-70b-versatile이
 # 2026-12 기준 이 계정 키로 404가 나서 openai/gpt-oss 계열을 기본값으로 둔다.
@@ -166,7 +171,7 @@ def _local_plan(query: str) -> str:
     try:
         system, user = plan_table.prompt(query, local_only._BASE)
         raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
-                                  format=plan_table.schema(plan_table.unit_of(query)),
+                                  format=plan_table.schema(plan_table.unit_of(query), plan_table.step_range(query)),
                                   config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
         _metrics.record_llm_call()
         text = plan_table.render(json.loads(raw), query)

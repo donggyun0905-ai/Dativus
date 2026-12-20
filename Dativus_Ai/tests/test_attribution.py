@@ -107,3 +107,17 @@ def test_unrelated_source_gives_none_not_check():
     r = at.attribute("ClickHouse는 오픈소스 컬럼형 데이터베이스예요.", [mem], fake_embed)
     assert r["sentences"][0]["verdict"] == "none" and r["sources"] == []
     assert at.event(r) == {"sentences": [], "sources": [], "unsourced": 1}
+
+
+def test_answer_with_own_numbers_gets_no_extra_marks():
+    """12/20: 코드가 [1]과 근거 목록을 단 비교 답에 출처 번호를 또 달아 '¹ [1] ²'처럼 겹쳤다."""
+    ans = ("**PostgreSQL**\n- 장점: PostgreSQL은 확장 기능이 많습니다. [1]\n\n"
+           "**추천:** PostgreSQL.\n\n근거 (웹 검색)\n1. 글 — https://x.example/a")
+    res = at.attribute(ans, [{"kind": "web", "label": "웹", "text": "PostgreSQL은 확장 기능이 많습니다."}], fake_embed)
+    assert res["sentences"] == [] and at.event(res) is None
+
+
+def test_small_talk_does_not_cite_memory():
+    """12/20: '안녕하세요.'에 상관없는 지난 대화가 '대화 기억' 출처로 붙었다."""
+    res = at.attribute("안녕하세요.", [{"kind": "memory", "label": "대화 기억", "text": "사용자: 안녕 Dati: 안녕하세요."}], fake_embed)
+    assert res["sentences"][0]["cite"] == []

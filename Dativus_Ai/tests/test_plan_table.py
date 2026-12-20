@@ -47,7 +47,7 @@ def test_render():
 
 def test_render_months():
     q = "스타트업 첫 6개월 로드맵을 분기별 목표로 짜줘"
-    d = {"요약": "x", "단계": [{"이름": "a", "할 일": "b", "길이": 2}] * 3, "첫 할 일": ""}
+    d = {"요약": "x", "단계": [{"이름": f"a{i}", "할 일": "b", "길이": 2} for i in range(3)], "첫 할 일": ""}
     out = pt.render(d, q)
     assert "1~2개월차" in out and "5~6개월차" in out
     assert "(전체 6개월)" in out
@@ -59,7 +59,7 @@ def test_render_too_few_steps():
 
 
 def test_render_cleans_pipes():
-    d = {"요약": "", "단계": [{"이름": "a|b", "할 일": "c\nd", "길이": 1}] * 3, "첫 할 일": ""}
+    d = {"요약": "", "단계": [{"이름": "a|b", "할 일": f"c\nd{i}", "길이": 1} for i in range(3)], "첫 할 일": ""}
     out = pt.render(d, "계획 짜줘")
     assert "a b" in out and "c d" in out
 
@@ -90,3 +90,24 @@ def test_time_only_names_replaced():
     out = pt.render(d, "2주 공부 계획 짜줘")
     assert "| 1. 1단계 |" in out and "| 2. 2단계 |" in out
     assert "| 3. 실습 |" in out and "| 4. 기초 문법 |" in out
+
+
+def test_short_horizon_one_step_per_unit():
+    """12/20: '토익 4주'가 3단계로 뭉뚱그려짐 → 4주면 4단계, 한 단계에 한 주."""
+    q = "토익 시험까지 4주 남았어. 공부 계획 짜줘"
+    assert pt.step_range(q) == (4, 4)
+    sch = pt.schema(pt.unit_of(q), pt.step_range(q))["properties"]["단계"]
+    assert sch["minItems"] == sch["maxItems"] == 4
+    assert pt.step_range("3개월 계획 세워줘") == (pt.MIN_STEPS, pt.MAX_STEPS)
+    assert "4개" in pt.prompt(q, "")[0]
+
+
+def test_duplicate_steps_dropped():
+    q = "4주 계획"
+    data = {"단계": [{"이름": "시작", "할 일": "토익 공부 시작", "길이": 1},
+                     {"이름": "시작", "할 일": "토익 공부 시작.", "길이": 1},
+                     {"이름": "문법", "할 일": "문법 정리", "길이": 1},
+                     {"이름": "모의고사", "할 일": "모의고사 두 번", "길이": 1}]}
+    out = pt.render(data, q)
+    assert out.count("토익 공부 시작") == 2   # 표 한 번 + 먼저 할 일 한 번
+    assert out.startswith("3단계 계획")

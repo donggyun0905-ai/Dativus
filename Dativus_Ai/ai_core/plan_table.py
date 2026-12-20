@@ -37,7 +37,15 @@ def unit_of(query: str) -> str:
     return h[0] if h else "주"
 
 
-def schema(unit: str) -> dict:
+def step_range(query: str) -> tuple[int, int]:
+    """단계 수. 전체가 3~5주(또는 일·개월)면 한 칸에 한 주씩 그 수만큼 (12/20 "토익 4주"가 3단계로 뭉뚱그려짐)."""
+    h = horizon(query)
+    if h and MIN_STEPS <= h[1] <= MAX_STEPS:
+        return h[1], h[1]
+    return MIN_STEPS, MAX_STEPS
+
+
+def schema(unit: str, steps: tuple[int, int] = (MIN_STEPS, MAX_STEPS)) -> dict:
     """모델은 단계만 쓴다. 요약·먼저 할 일은 코드가 단계에서 만든다 (JSON이 짧을수록 빨리 끝난다: CPU에서 초당 10토큰 안팎)."""
     step = {"type": "object",
             "properties": {"이름": {"type": "string", "maxLength": 20},
@@ -45,7 +53,7 @@ def schema(unit: str) -> dict:
                            "길이": {"type": "integer", "minimum": 1, "maximum": 30}},
             "required": ["이름", "할 일", "길이"]}
     return {"type": "object",
-            "properties": {"단계": {"type": "array", "items": step, "minItems": MIN_STEPS, "maxItems": MAX_STEPS}},
+            "properties": {"단계": {"type": "array", "items": step, "minItems": steps[0], "maxItems": steps[1]}},
             "required": ["단계"]}
 
 
@@ -53,8 +61,11 @@ def prompt(query: str, base: str) -> tuple[str, str]:
     h = horizon(query)
     unit = h[0] if h else "주"
     total = f"전체 기간은 {h[1]}{'개월' if unit == '개월' else unit}입니다. " if h else ""
+    lo, hi = step_range(query)
+    count = (f"{lo}개(한 단계에 1{'개월' if unit == '개월' else unit}씩, 단계마다 다른 일)" if lo == hi
+             else f"{lo}~{hi}개")
     system = (base + "\n계획을 JSON으로만 답하세요. "
-              f"'단계'는 {MIN_STEPS}~{MAX_STEPS}개, 각 단계에 '이름'(하는 일을 나타내는 짧은 말, 날짜·주차·분기는 쓰지 말 것), '할 일'(한 문장), '길이'({unit} 수, 정수). "
+              f"'단계'는 {count}, 각 단계에 '이름'(하는 일을 나타내는 짧은 말, 날짜·주차·분기는 쓰지 말 것), '할 일'(한 문장), '길이'({unit} 수, 정수). "
               f"{total}날짜는 쓰지 마세요.")
     return system, f"질문: {query}"
 
@@ -110,7 +121,15 @@ def render(data: dict, query: str) -> str:
     """JSON 칸 → 요약 한 줄 + 단계 표 + 첫 할 일. 단계가 모자라면 ''(→ 보통 답으로)."""
     if not isinstance(data, dict):
         return ""
-    steps = [s for s in (data.get("단계") or []) if isinstance(s, dict) and _cell(s.get("할 일"))]
+    steps, seen = [], set()
+    for s in data.get("단계") or []:
+        if not isinstance(s, dict) or not _cell(s.get("할 일")):
+            continue
+        key = re.sub(r"\W", "", _cell(s.get("이름")) + _cell(s.get("할 일")))
+        if key in seen:      # 같은 단계가 두 번 (12/20 "토익 공부 시작"이 두 단계에)
+            continue
+        seen.add(key)
+        steps.append(s)
     steps = steps[:MAX_STEPS]
     if len(steps) < MIN_STEPS:
         return ""
