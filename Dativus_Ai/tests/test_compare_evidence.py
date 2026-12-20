@@ -199,3 +199,18 @@ def test_group_needs_name_for_plain_features_and_keeps_heading_kind():
 
 def test_clean_drops_broken_chars():
     assert "\ufffd" not in ce.clean("사이트 관리\ufffd\ufffd자에게 문의해 주세요 오류 메시지는 서버 문제를 뜻합니다.")
+
+
+def test_group_keeps_unnamed_feature_from_single_topic_page_and_drops_footnotes():
+    """12/20 PR 58 뒤: Redis 글의 이름 없는 특징 문장까지 빠져 Redis 근거가 비었다."""
+    lines = [{"n": 1, "opt": "Redis", "title": "Redis란 무엇인가", "url": "",
+              "body": "인메모리 데이터 구조 저장소로 키-값 데이터를 다룬다."},
+             {"n": 2, "opt": "Redis", "title": "Redis와 Memcached 비교", "url": "",
+              "body": "인메모리 캐시는 디스크보다 훨씬 빠르게 응답한다."},
+             {"n": 3, "opt": "Memcached", "title": "Memcached", "url": "",
+              "body": "[2] Memcached는 리눅스와 윈도우에서 실행된다. [2]"},
+             {"n": 4, "opt": "Memcached", "title": "Memcached란", "url": "",
+              "body": "Memcached의 작동 원리와 캐시 관리 과정을 자세히 설명합니다."}]
+    g = ce.group(lines, ["Redis", "Memcached"])
+    assert [n for _, n in g["Redis"]["특징"]] == [1]
+    assert g["Memcached"]["특징"] == [("Memcached는 리눅스와 윈도우에서 실행된다.", 3)]

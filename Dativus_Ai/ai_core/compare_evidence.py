@@ -144,7 +144,7 @@ SENT_CHARS = 160
 # 검색 요약 앞의 날짜와, 그 앞에 잘려 붙은 제목 조각('네이...: Dec 5, 2026 · ')
 _DATE_HEAD = re.compile(r"^(?:.{0,60}?:\s)?(?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|\d{4}[.-]\s?\d{1,2}[.-]\s?\d{1,2}\.?)\s*[·\-–—]?\s*")
 # 글을 여는 말·글 소개 (장단점 자체가 아니다)
-_META = re.compile(r"장단점|장점\S*\s*(?:과|와|및)\s*\S*단점|단점\S*\s*(?:과|와|및)\s*\S*장점|알아볼게|알아보겠|알아보자|살펴보|정리해\s*(?:드릴|보겠|봤)"
+_META = re.compile(r"설명합니다|알아봅니다|다룹니다|소개합니다|장단점|장점\S*\s*(?:과|와|및)\s*\S*단점|단점\S*\s*(?:과|와|및)\s*\S*장점|알아볼게|알아보겠|알아보자|살펴보|정리해\s*(?:드릴|보겠|봤)"
                    r"|소개합니다|궁금하시|이야기할 때|이 글에서|에 대해\s*(?:알아|정리)|출발점|보겠습니다|볼게요")
 _CONS = re.compile(r"단점|어렵|어려|복잡|부족|느리|느려|불편|고생|문제|한계|비싸|무겁|떨어지|약하|번거|힘들|부담|적합하지")
 _PROS = re.compile(r"장점|용이|쉽|쉬운|빠르|빠른|편리|가볍|유연|재사용|풍부|안정|강력|간단|간편|효율|좋|낮은 진입|넓")
@@ -164,7 +164,8 @@ def clean(sentence: str) -> str:
     s = _DATE_HEAD.sub("", sentence.replace("\ufffd", "").strip()).strip(" ·-")
     s = _HEAD_NUM.sub("", s)
     s = _BULLET.split(" " + s + " ")[0].strip() if _BULLET.search(" " + s + " ") else s
-    s = s.lstrip("•▪●◦■ ").strip()
+    s = re.sub(r"^\[\d{1,3}\]\s*|\[\d{1,3}\]", "", s.lstrip("•▪●◦■ ")).strip()   # 위키백과 각주 '[2]'
+
     s = _QUESTION_TAIL.sub("", s).strip() or s
     if len(s) <= SENT_CHARS:
         return s
@@ -207,7 +208,11 @@ def group(lines: list[dict], opts: Sequence[str]) -> dict:
             continue
         head = _HEAD_NUM.match(_DATE_HEAD.sub("", l["body"].strip()).strip(" ·-"))
         k = kind(head.group(0)) if head and re.search(r"장점|단점", head.group(0)) else kind(s)
-        if k == "특징" and not mentions(s, l["opt"]):
+        # 이름 없는 특징 문장은 그 선택지만 다루는 글에서 온 것만 (비교 글·딴 글의 비유는 뺀다).
+        # 12/20 PR 58 뒤 'Redis' 글의 '인메모리 저장소…' 문장까지 빠져 Redis 근거가 비었다
+        if k == "특징" and not mentions(s, l["opt"]) and not (
+                mentions(l.get("title", ""), l["opt"])
+                and not any(mentions(l.get("title", ""), o) for o in opts if o != l["opt"])):
             continue
         bucket = out[l["opt"]][k]
         if len(bucket) < (1 if k == "특징" else PER_BUCKET):
