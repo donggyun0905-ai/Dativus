@@ -79,3 +79,20 @@ def test_more_comment_forms_and_last_expression_value():
 def test_fragment_with_undefined_names_is_not_judged():
     r = cc.check(ans("value = my_object[my_key]\nprint(value)"))
     assert r["ran"] == 0 and not r["errors"] and "실행해 본" not in r["answer"]
+
+
+def test_module_hops_to_os_are_rejected():
+    """re.enum.sys.modules['os'] 처럼 허용 모듈을 거쳐 os에 닿는 길 (12-20 점검에서 뚫림)."""
+    from ai_core import code_check as cc
+    for code in ("import re\nprint(re.enum.sys.modules['os'].getcwd())",
+                 "import json\nprint(json.codecs.sys)",
+                 "import statistics\nprint(statistics.sys)",
+                 "import collections\nprint(collections.abc.sys)"):
+        ok, why = cc.safe(code)
+        assert not ok, code
+
+
+def test_off_by_default(monkeypatch):
+    from ai_core import code_check as cc
+    monkeypatch.delenv("CODE_CHECK", raising=False)
+    assert cc.enabled() is False

@@ -265,7 +265,10 @@ def _local_names(query: str, kind: str) -> tuple[str, list[dict]]:
 
 def _checked_code(draft: str, query: str, history_str: str, search_ctx: str) -> str:
     """코딩 답 속 파이썬 코드를 돌려 본다 (code_check.py, 계획서 1번). 틀린 출력 주석은 실제로 고치고 실제 출력을 붙인다.
-    오류가 나면 오류를 알려 주고 한 번 다시 쓰게 한다. 그래도 오류면 답 끝에 알린다."""
+    오류가 나면 오류를 알려 주고 한 번 다시 쓰게 한다. 그래도 오류면 답 끝에 알린다.
+    CODE_CHECK=on일 때만 (기본 off): 같은 컨테이너에서 돌려서 허용 목록을 뚫으면 서버 파일·비밀에 닿는다."""
+    if not code_check.enabled():
+        return draft
     try:
         res = code_check.check(draft)
         if res["errors"]:
