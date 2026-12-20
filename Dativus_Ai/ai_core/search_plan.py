@@ -41,6 +41,16 @@ def howto_tech(query: str) -> bool:
     return bool(_HOWTO_RE.search(q) and _TECH_RE.search(q)) and not _PRIVATE_RE.search(q)
 
 
+_WHY_RE = re.compile(r"왜|이유|원인|안\s*(?:돼|되|됨)|에러|오류")
+_WRITE_CODE_RE = re.compile(r"코드|짜\s*줘|작성|구현|만들어|예제|예시")
+
+
+def why_tech(query: str) -> bool:
+    """기술 낱말 + 왜·이유·원인·에러 (코드를 써 달라는 말은 없음): 설명을 찾아야 하는 질문."""
+    q = query or ""
+    return howto_tech(q) and bool(_WHY_RE.search(q)) and not _WRITE_CODE_RE.search(q)
+
+
 def needs_web(query: str) -> bool:
     q = query or ""
     if _PRIVATE_RE.search(q):

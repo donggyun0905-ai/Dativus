@@ -47,3 +47,10 @@ def test_web_for_tech_howto_but_not_private():
     assert not sp.needs_web("내 메모에 적은 Docker 설정 왜 안 돼")
     assert not sp.needs_web("비밀번호를 git에 올렸는데 어떻게 해")
     assert not sp.needs_web("React랑 Vue 중 관리자 페이지 만들 때 뭐가 나아?")
+
+
+def test_why_tech_routes_to_expert_but_not_code_requests():
+    assert sp.why_tech("React에서 useEffect가 두 번 도는 이유가 뭐야?")
+    assert not sp.why_tech("자바스크립트로 배열 중복 제거하는 방법 알려줘")
+    assert not sp.why_tech("파이썬 에러 고치는 코드 짜줘")
+    assert not sp.why_tech("회의가 왜 길어졌을까")

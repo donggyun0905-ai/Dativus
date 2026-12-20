@@ -131,3 +131,9 @@ def test_difference_questions_explain_not_pick():
     assert lo.kind_of("expert", "Kafka와 RabbitMQ 차이랑 뭐가 더 좋은지") == "compare"
     system, _ = lo.prompt("diff", "파이썬에서 리스트랑 튜플 차이가 뭐야?")
     assert "리스트" in system and "튜플" in system and "고르지 말고" in system
+
+
+def test_difference_without_difference_word():
+    """12/20: '튜플이랑 리스트는 뭐가 달라?'가 코딩 담당으로 가서 한 줄 답."""
+    assert lo.options("튜플이랑 리스트는 뭐가 달라?") == ["튜플", "리스트"]
+    assert lo.kind_of("expert", "튜플이랑 리스트는 뭐가 달라?") == "diff"

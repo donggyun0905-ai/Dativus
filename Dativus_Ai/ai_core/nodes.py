@@ -854,6 +854,10 @@ def _local_route(query: str, history_str: str, maybe_vague: bool, scores_fn) -> 
     if local_only.kind_of("expert", query) in ("compare", "plan", "diff"):
         print("[Supervisor] 개인 모드 → expert_agent (비교·계획 규칙)")
         return {"target_agent_name": "expert_agent", "fallback_mode": True, "route_stage": "rule"}
+    # 기술 '왜·원인·에러' 질문은 웹 근거를 찾는 전문가에게 (12/20 useEffect 질문이 일반 담당으로 가서 검색 없이 틀림)
+    if search_plan.why_tech(query):
+        print("[Supervisor] 개인 모드 → expert_agent (기술 왜·원인 규칙)")
+        return {"target_agent_name": "expert_agent", "fallback_mode": True, "route_stage": "rule"}
     agent, stage = local_only.pick_route(query, scores_fn)
     agent = _parse_agent(agent, query)
     print(f"[Supervisor] 개인 모드 → {agent} ({stage})")

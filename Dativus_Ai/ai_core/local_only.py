@@ -71,7 +71,7 @@ _KIND_RULE = {
 # "A랑 B 중", "A vs B", "A와 B 비교" 에서 선택지 뽑기
 _OPT_SPLIT_RE = _re.compile(r"\s*(?:\bvs\.?\b|VS|대|랑|이랑|하고|와|과|,|/)\s*")
 _OPT_TAIL_RE = _re.compile(r"\s*(?:중(?:에서|에)?|둘 ?중|비교.*|차이.*|뭐가.*|어느.*|어떤.*|중 뭐.*)$")
-_OPT_NOISE_RE = _re.compile(r"\s*(?:의\s*)?(?:장단점|장점|단점|특징|차이점?)(?:을|를|이|가|은|는)?.*$|(?:을|를)$|(?<=[A-Za-z0-9+#])(?:의|은|는)$")
+_OPT_NOISE_RE = _re.compile(r"\s*(?:의\s*)?(?:장단점|장점|단점|특징|차이점?)(?:을|를|이|가|은|는)?.*$|(?:을|를)$|(?<=[A-Za-z0-9+#])(?:의|은|는)$|(?<=[가-힣]{2})(?:은|는)$")
 _OPT_WORD_RE = _re.compile(r"[A-Za-z][\w.+#-]*|[가-힣A-Za-z0-9.+#-]{1,12}")
 
 
@@ -100,6 +100,9 @@ def kind_of(dept: str, query: str) -> str:
         shape = answer_shape(query)
         if shape == "compare" and options(query):
             return "diff" if asks_difference(query) else "compare"
+        # '튜플이랑 리스트는 뭐가 달라?'는 '차이'·'비교' 말이 없어 비교 모양이 아니었다 (12/20 코딩 담당이 한 줄로 답함)
+        if asks_difference(query) and options(query):
+            return "diff"
         if shape == "plan":
             return "plan"
     return dept
