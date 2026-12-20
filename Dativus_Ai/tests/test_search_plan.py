@@ -36,3 +36,14 @@ def test_grader_only_when_nothing_found():
 def test_llm_mode(monkeypatch):
     monkeypatch.setenv("SEARCH_PLAN", "llm")
     assert not sp.rules_on()
+
+
+def test_web_for_tech_howto_but_not_private():
+    """12/20 사용자 결정: 기술 '왜·어떻게' 질문은 웹 근거를 붙인다. 개인 기록·비밀은 보내지 않는다."""
+    assert sp.needs_web("React useEffect가 두 번 실행되는 이유")
+    assert sp.needs_web("도커 컨테이너가 바로 꺼지는 원인")
+    assert sp.needs_web("git push 안 돼")
+    assert not sp.needs_web("회의 중에 졸리면 어떻게 해야 할까")
+    assert not sp.needs_web("내 메모에 적은 Docker 설정 왜 안 돼")
+    assert not sp.needs_web("비밀번호를 git에 올렸는데 어떻게 해")
+    assert not sp.needs_web("React랑 Vue 중 관리자 페이지 만들 때 뭐가 나아?")
