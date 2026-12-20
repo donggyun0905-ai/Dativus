@@ -33,6 +33,17 @@ _PLAN_SHAPE_RE = re.compile(r'(계획|일정|플랜|스케줄|로드맵|커리�
                             r'|단계별|공부 순서|학습 순서')
 
 
+_DIFF_RE = re.compile(r'차이|다른\s*점|뭐가\s*달라|어떻게\s*달라|다른\s*거')
+_PICK_WORDS_RE = re.compile(r'장단점|장점|단점|\bvs\b|VS|Vs|비교')
+
+
+def asks_difference(query: str) -> bool:
+    """'A랑 B 차이가 뭐야?'처럼 무엇이 다른지만 묻는 질문 (어느 쪽이 나은지는 묻지 않음).
+    12/20: '리스트랑 튜플 차이가 뭐야?'에 장단점 목록 + '추천: 튜플'이 나왔다."""
+    q = query or ""
+    return bool(_DIFF_RE.search(q)) and not _PREFER_RE.search(q) and not _PICK_WORDS_RE.search(q)
+
+
 def answer_shape(query: str) -> str:
     """전문가 답을 어떤 구조로 쓸지: 'compare' / 'plan' / ''(일반 전략·분석)."""
     q = query or ""

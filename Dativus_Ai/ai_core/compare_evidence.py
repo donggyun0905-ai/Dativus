@@ -161,7 +161,7 @@ _QUESTION_TAIL = re.compile(r"\s*(?:하지만|그렇다면|그럼|과연)?[^.!?]
 def clean(sentence: str) -> str:
     """앞의 날짜('Jul 15, 2026 · ')·글머리 번호를 떼고, 목록이 붙은 데서 끊고, 끝의 물음 문장을 빼고,
     길면 문장 끝에서 자른다 (12/20 서버에서 본 근거 줄)."""
-    s = _DATE_HEAD.sub("", sentence.strip()).strip(" ·-")
+    s = _DATE_HEAD.sub("", sentence.replace("\ufffd", "").strip()).strip(" ·-")
     s = _HEAD_NUM.sub("", s)
     s = _BULLET.split(" " + s + " ")[0].strip() if _BULLET.search(" " + s + " ") else s
     s = s.lstrip("•▪●◦■ ").strip()

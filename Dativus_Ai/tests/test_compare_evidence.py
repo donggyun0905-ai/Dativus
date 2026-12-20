@@ -195,3 +195,7 @@ def test_group_needs_name_for_plain_features_and_keeps_heading_kind():
     g = ce.group(lines, ["Kafka", "MySQL"])
     assert g["Kafka"]["특징"] == [("Kafka는 메시지를 디스크에 저장해 여러 소비자가 다시 읽을 수 있다.", 3)]
     assert g["MySQL"]["장점"] and g["MySQL"]["장점"][0][1] == 2
+
+
+def test_clean_drops_broken_chars():
+    assert "\ufffd" not in ce.clean("사이트 관리\ufffd\ufffd자에게 문의해 주세요 오류 메시지는 서버 문제를 뜻합니다.")

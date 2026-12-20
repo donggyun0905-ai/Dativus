@@ -120,3 +120,14 @@ def test_dashboard_title_from_query():
 
 def test_options_drop_leading_context():
     assert lo.options("사내 관리자 페이지에는 React와 Vue 중 뭐가 좋아?") == ["React", "Vue"]
+
+
+def test_difference_questions_explain_not_pick():
+    """12/20: '리스트랑 튜플 차이가 뭐야?'에 장단점 목록과 '추천: 튜플'이 나왔다 → 차이 설명."""
+    assert lo.kind_of("expert", "파이썬에서 리스트랑 튜플 차이가 뭐야?") == "diff"
+    assert lo.kind_of("expert", "Docker 컨테이너랑 가상머신 차이 설명해줘") == "diff"
+    assert lo.kind_of("expert", "React랑 Vue 중 뭐가 나아?") == "compare"
+    assert lo.kind_of("expert", "PostgreSQL이랑 MySQL의 차이점 비교") == "compare"
+    assert lo.kind_of("expert", "Kafka와 RabbitMQ 차이랑 뭐가 더 좋은지") == "compare"
+    system, _ = lo.prompt("diff", "파이썬에서 리스트랑 튜플 차이가 뭐야?")
+    assert "리스트" in system and "튜플" in system and "고르지 말고" in system
