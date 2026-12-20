@@ -147,14 +147,25 @@ _DATE_HEAD = re.compile(r"^(?:.{0,60}?:\s)?(?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|
 _META = re.compile(r"장단점|장점\S*\s*(?:과|와|및)\s*\S*단점|단점\S*\s*(?:과|와|및)\s*\S*장점|알아볼게|알아보겠|알아보자|살펴보|정리해\s*(?:드릴|보겠|봤)"
                    r"|소개합니다|궁금하시|이야기할 때|이 글에서|에 대해\s*(?:알아|정리)|출발점|보겠습니다|볼게요")
 _CONS = re.compile(r"단점|어렵|어려|복잡|부족|느리|느려|불편|고생|문제|한계|비싸|무겁|떨어지|약하|번거|힘들|부담|적합하지")
-_PROS = re.compile(r"장점|쉽|쉬운|빠르|빠른|편리|가볍|유연|재사용|풍부|안정|강력|간단|간편|효율|좋|낮은 진입|넓")
+_PROS = re.compile(r"장점|용이|쉽|쉬운|빠르|빠른|편리|가볍|유연|재사용|풍부|안정|강력|간단|간편|효율|좋|낮은 진입|넓")
 _NAME_ALIASES = {"react": {"리액트", "react.js", "reactjs"}, "vue": {"뷰", "vue.js", "vuejs"}}
 PICK_ANY = "상황에 따라"
 
 
+# 글머리 조각: 'MySQL의 장점 1. 사용 및 학습 용이성 MySQL은…' 의 앞 '…의 장점 1.' / 앞 번호 '2) '
+_HEAD_NUM = re.compile(r"^(?:\S+\s*(?:의\s*)?(?:장점|단점|특징)\s*)?\d{1,2}\s*[.)]\s+")
+_BULLET = re.compile(r"\s[•▪●◦■]\s")          # 목록 여러 줄이 한 문장으로 붙은 것 ('… 보여줄 수 있음 • Component 개념 …')
+_QUESTION_TAIL = re.compile(r"\s*(?:하지만|그렇다면|그럼|과연)?[^.!?]*(?:일까요|을까요|ㄹ까요|까요|나요)\?\s*$")
+
+
 def clean(sentence: str) -> str:
-    """앞의 날짜('Jul 15, 2026 · ')를 떼고 길면 문장 끝에서 자른다."""
+    """앞의 날짜('Jul 15, 2026 · ')·글머리 번호를 떼고, 목록이 붙은 데서 끊고, 끝의 물음 문장을 빼고,
+    길면 문장 끝에서 자른다 (12/20 서버에서 본 근거 줄)."""
     s = _DATE_HEAD.sub("", sentence.strip()).strip(" ·-")
+    s = _HEAD_NUM.sub("", s)
+    s = _BULLET.split(" " + s + " ")[0].strip() if _BULLET.search(" " + s + " ") else s
+    s = s.lstrip("•▪●◦■ ").strip()
+    s = _QUESTION_TAIL.sub("", s).strip() or s
     if len(s) <= SENT_CHARS:
         return s
     cut = max(s.rfind(m, 0, SENT_CHARS) for m in (". ", "다.", "요.", ", "))
@@ -175,14 +186,29 @@ def kind(sentence: str) -> str:
     return "특징"
 
 
+def _names(opt: str) -> set[str]:
+    low = opt.lower()
+    return {low, low.replace(" ", "")} | _NAME_ALIASES.get(low, set())
+
+
+def mentions(sentence: str, opt: str) -> bool:
+    low = sentence.lower()
+    return any(n in low or n in low.replace(" ", "") for n in _names(opt))
+
+
 def group(lines: list[dict], opts: Sequence[str]) -> dict:
-    """{선택지: {'장점': [(문장, 번호)], '단점': [...], '특징': [...]}}. 정보 없는 문장(소개 인사 등)은 뺀다."""
+    """{선택지: {'장점': [(문장, 번호)], '단점': [...], '특징': [...]}}. 정보 없는 문장(소개 인사 등)은 뺀다.
+    장점·단점 말이 없는 '특징' 문장은 선택지 이름이 나와야 쓴다
+    (12/20 Kafka 특징에 '1000명의 손님을 감당하려면 알바생이…' 비유가 들어옴). 물음으로 끝나는 문장도 뺀다."""
     out = {o: {"장점": [], "단점": [], "특징": []} for o in opts}
     for l in lines:
         s = clean(l["body"])
-        if len(s) < 15 or _META.search(s):
+        if len(s) < 15 or _META.search(s) or s.rstrip().endswith("?"):
             continue
-        k = kind(s)
+        head = _HEAD_NUM.match(_DATE_HEAD.sub("", l["body"].strip()).strip(" ·-"))
+        k = kind(head.group(0)) if head and re.search(r"장점|단점", head.group(0)) else kind(s)
+        if k == "특징" and not mentions(s, l["opt"]):
+            continue
         bucket = out[l["opt"]][k]
         if len(bucket) < (1 if k == "특징" else PER_BUCKET):
             bucket.append((s, l["n"]))
