@@ -220,3 +220,15 @@ def test_clean_drops_ellipsis_marks():
     assert ce.clean("... Redis는 데이터를 메모리에 저장한다.") == "Redis는 데이터를 메모리에 저장한다."
     assert ce.clean("Memcached ... Memcached는 범용 분산 캐시 시스템이다.") == "Memcached는 범용 분산 캐시 시스템이다."
     assert ce.clean("Redis는 빠르다 ... 특히 Django 서버에서") == "Redis는 빠르다 특히 Django 서버에서"
+
+
+def test_group_drops_teaser_lines():
+    """12/20 서버: 'MySQL은 … 다음의 세 가지 주요 이점을 제공합니다.'처럼 내용 없는 예고 문장."""
+    bodies = ["MySQL은 기능이 적을 수는 있지만, 다음과 같이 대다수가 필요로 하는 기능의 효율을 높입니다:",
+              "MySQL은 안정성과 성능을 개선하는 다음의 세 가지 주요 이점을 제공합니다.",
+              "MySQL은 경쟁사 대비 세 가지 주요 단점을 갖고 있습니다.",
+              "MySQL은 워드프레스 같은 웹 빌더에서 원클릭으로 설치하는 경우가 많습니다."]
+    lines = [{"n": i + 1, "opt": "MySQL", "title": "MySQL이란", "url": "", "body": b} for i, b in enumerate(bodies)]
+    g = ce.group(lines, ["MySQL", "MongoDB"])
+    kept = [n for k in g["MySQL"] for _, n in g["MySQL"][k]]
+    assert kept == [4]
