@@ -16,6 +16,7 @@ from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import clarify as _clarify_rules
+from ai_core import answer_format, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -152,6 +153,31 @@ def _local_compare(query: str) -> tuple[str, list[dict]]:
     if out[0] and out[1]:
         link_digest.cached(key, lambda: out)
     return out
+
+
+def _local_plan(query: str) -> str:
+    """계획 질문: 3b는 단계 이름·할 일·길이만 JSON으로, 표와 기간(1~3주차)은 코드가 (plan_table.py).
+    같은 질문이면 한 시간 동안 같은 표. 칸을 못 받으면 ''(→ 보통 답으로)."""
+    key = f"plan:{query.strip()}"
+    hit = link_digest._cache.get(key)
+    if hit and time.time() - hit[0] < link_digest.CACHE_TTL:
+        live_stream.emit(hit[1])
+        return hit[1]
+    try:
+        system, user = plan_table.prompt(query, local_only._BASE)
+        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                  format=plan_table.schema(plan_table.unit_of(query)),
+                                  config={"tags": ["nostream"]}).content   # JSON은 화면에 흘리지 않는다
+        _metrics.record_llm_call()
+        text = plan_table.render(json.loads(raw), query)
+    except Exception as e:  # noqa: BLE001
+        print(f"🔒 [개인 모드] 계획 칸 실패: {type(e).__name__}")
+        return ""
+    if text:
+        print("🗓️ [계획] 단계 표를 코드로 만듦")
+        live_stream.emit(text)
+        link_digest.cached(key, lambda: text)
+    return text
 
 
 def _local_compare_once(query: str) -> tuple[str, list[dict]]:
@@ -1499,6 +1525,8 @@ def expert_agent_node(state: AgentState):
         if names_kind := name_list.category(query):   # 영화·책·노래 추천: 검색에서 찾은 이름만
             text, ev = _local_names(query, names_kind)
             return {"draft_answer": text, "evidence": ev}
+        if kind == "plan" and (text := _local_plan(query)):   # 계획: 모델은 칸만, 표와 기간은 코드가
+            return {"draft_answer": text}
         ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
         return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
@@ -1806,7 +1834,7 @@ def make_dashboard(query: str, draft: str, kind: str, history_str: str = "", sea
     """답 글로 캔버스 차트를 만든다 (Groq JSON 모드 1번). 못 만들면 {}.
     kind: 'ask'면 기존 캔버스와 병합, 'compare'/'plan'은 표, 그 밖('button')은 답 모양에 맞게."""
     if local_only.on():   # 개인 모드: 모델 없이 답 안의 표로만
-        return local_only.dashboard_from_answer(draft)
+        return local_only.dashboard_from_answer(draft, plan_table.title(query))
     # 새 비교·계획은 새 주제다. 예전 비교표와 섞지 않고 새로 그린다
     existing_dashboard = (existing_dashboard or {}) if kind == "ask" else {}
     kind_hint = {
@@ -2002,6 +2030,10 @@ def critic_node(state: AgentState):
     out = _critic_node(state)
     if isinstance(out, dict) and out.get("final_answer"):
         out["final_answer"] = _fix_foreign(out["final_answer"])
+        tidy = answer_format.tidy(out["final_answer"], state.get("query", ""))
+        if tidy != out["final_answer"]:
+            print("🧹 [Critic] 답 형식 손질 (되풀이 주어·꼬리말·길이)")
+            out["final_answer"] = tidy
     if isinstance(out, dict) and out.get("final_answer") is not None:
         after_answer.flush()
     return out

@@ -182,6 +182,15 @@ def check_rules(answer: str, expect: dict) -> dict[str, bool]:
     return out
 
 
+def format_kind(agent: str, query: str) -> str | None:
+    """형식 검사에 쓸 답 종류. 되묻기·기록 답은 형식 검사를 하지 않는다 (None)."""
+    base = {"general_agent": "general", "expert_agent": "expert", "coding_math_agent": "coding"}.get(agent)
+    if base != "expert":
+        return base
+    from ai_core.local_only import kind_of
+    return kind_of("expert", query)
+
+
 def rules_pass(rules: dict[str, bool]) -> bool:
     return all(rules.values())
 

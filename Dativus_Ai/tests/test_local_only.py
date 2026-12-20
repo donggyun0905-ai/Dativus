@@ -110,3 +110,9 @@ def test_changing_lines_come_after_fixed_rules():
     s2, _ = lo.prompt("general", "b", now_line="지금은 19:00")
     fixed = s1.split("지금은")[0]
     assert fixed and s2.startswith(fixed) and lo._KIND_RULE["general"] in fixed
+
+
+def test_dashboard_title_from_query():
+    text = "| 단계 | 할 일 | 기간 |\n|---|---|---|\n| 1. 기초 | SQL | 1~3주차 |\n| 2. 도구 | Spark | 4~7주차 |"
+    assert lo.dashboard_from_answer(text, "3개월 취업 계획")["title"] == "3개월 취업 계획"
+    assert lo.dashboard_from_answer(text)["title"]
