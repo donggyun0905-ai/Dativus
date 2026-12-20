@@ -15,7 +15,7 @@ from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
-from ai_core import after_answer, cards, live_stream, compare_evidence, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
+from ai_core import after_answer, cards, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
 from database.chroma_manager import collection
@@ -198,6 +198,41 @@ def _local_compare_once(query: str) -> tuple[str, list[dict]]:
     except Exception as e:  # noqa: BLE001 - 칸을 못 받으면 보통 전문가 답으로
         print(f"🔒 [개인 모드] 비교 칸 실패: {type(e).__name__}")
         return "", []
+
+
+def _local_names(query: str, kind: str) -> tuple[str, list[dict]]:
+    """추천 목록: 검색에서 찾은 이름 중에서만 고른다 (name_list.py, 계획서 4번). 같은 질문은 한 시간 같은 답.
+    (답, 근거 자료). 모델 호출이 실패하면 검색 순서대로 보인다."""
+    key = f"names:{query.strip()}"
+    hit = link_digest._cache.get(key)
+    if hit and time.time() - hit[0] < link_digest.CACHE_TTL:
+        live_stream.emit(hit[1][0])
+        return hit[1]
+    cands, sources = name_list.gather(
+        query, lambda q: web_search.search(q, limit=6, timeout=6),
+        read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url)), kind=kind)
+    k = name_list.wanted(query)
+    if not cands:
+        text = name_list.not_found(kind)
+        live_stream.emit(text)
+        return text, name_list.evidence(sources)
+    names = [c["name"] for c in cands]
+    try:
+        system, user = name_list.pick_prompt(query, kind, names, k, local_only._BASE)
+        raw = _compare_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                                  format=name_list.pick_schema(names, k), config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        picked = name_list.check_pick(json.loads(raw), cands, k)
+    except Exception as e:  # noqa: BLE001 - 못 고르면 검색에서 믿을 만한 순서대로
+        print(f"🔒 [추천 목록] 고르기 실패: {type(e).__name__}")
+        picked = []
+    picked = picked or cands[:k]
+    print(f"🔎 [추천 목록] {kind} 후보 {len(cands)}개 → {len(picked)}개 · 출처 {len(sources)}개")
+    text = name_list.render(kind, picked, sources)
+    out = (text, name_list.evidence(sources))
+    link_digest.cached(key, lambda: out)
+    live_stream.emit(text)
+    return out
 
 
 def _pair_sim(a: str, b: str) -> float:
@@ -486,6 +521,9 @@ def _needs_clarification_precheck(query: str, history_list: list = None) -> bool
         return not has_context
     # 이전 대화를 가리키는 말("아까 말한", "방금", "다시")이 있으면 대상은 대화 안에 있다 → 모델 판단(약 7초) 생략
     if has_context and _BACK_REF_RE.search(query):
+        return False
+    # "영화 추천해줘"처럼 무엇을 고르는지(영화·책·노래…) 적혀 있으면 대상이 있다 → 모델 판단(약 7초) 생략
+    if name_list.category(query):
         return False
     # 모호 동사 패턴 — 글자 수 무관 (기존: 15자 이하만 적용, 이제는 전체 적용)
     if any(v in query for v in _VAGUE_VERBS):
@@ -1430,6 +1468,9 @@ def expert_agent_node(state: AgentState):
             if text:
                 return {"draft_answer": text, "evidence": ev}
             kind = "expert"
+        if names_kind := name_list.category(query):   # 영화·책·노래 추천: 검색에서 찾은 이름만
+            text, ev = _local_names(query, names_kind)
+            return {"draft_answer": text, "evidence": ev}
         ctx = "\n".join(c for c in (search_ctx, graph_ctx[:300], web_ctx) if c)
         return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
     persona_block = build_persona_style_block(state)
@@ -1557,6 +1598,9 @@ def general_agent_node(state: AgentState):
     history_section = f"[이전 대화]\n{history_str}" if history_str else ""
 
     if local_only.on():
+        if kind := name_list.category(query):   # 영화·책·노래 추천: 검색에서 찾은 이름만
+            text, ev = _local_names(query, kind)
+            return {"draft_answer": text, "evidence": ev}
         return {"draft_answer": _local_answer("general", query, facts=semantic_ctx, history=history_str,
                                               context=episodic_section)}
 

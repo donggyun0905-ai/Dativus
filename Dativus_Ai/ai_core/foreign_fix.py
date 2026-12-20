@@ -91,7 +91,11 @@ def fix(text: str, rewrite: Callable[[str], str] | None = None, max_rewrites: in
     if not has_foreign(text):
         return text, 0
     used = 0
-    if mostly_foreign(text):
+    # 섞인 문장이 다시 쓸 수 있는 수보다 많으면 문장째 빠지는 게 많아진다 → 답 전체를 옮긴다
+    # (12/20 p-kor-01: 두 문장만 고치고 나머지가 빠져 질문과 상관없는 한 문장만 남음)
+    mixed = sum(1 for is_code, chunk in _split_code(text) if not is_code
+                for m in _SENT_RE.finditer(chunk) if FOREIGN_RE.search(m.group(0)))
+    if mostly_foreign(text) or (translate and mixed > max_rewrites):
         cand = ""
         if translate:
             used += 1

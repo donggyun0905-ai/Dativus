@@ -106,3 +106,10 @@ def test_rewrite_that_only_deletes_the_word_is_rejected():
     text = "set이 더 빠릅니다. set은 해시로 찾기 때문에 속도上有利합니다."
     out, _ = ff.fix(text, lambda s: "set은 해시로 찾기 때문에 속도합니다.")
     assert out == "set이 더 빠릅니다."
+
+
+def test_many_mixed_sentences_are_translated_whole():
+    text = " ".join(f"파티션 {i}번은 数据를 保存합니다." for i in range(5)) + " 나머지 설명은 한국어로 충분히 길게 씁니다."
+    assert not ff.mostly_foreign(text)
+    out, n = ff.fix(text, rewrite=lambda s: "x", translate=lambda t: "파티션은 데이터를 나눠 저장합니다.")
+    assert out == "파티션은 데이터를 나눠 저장합니다." and n == 1
