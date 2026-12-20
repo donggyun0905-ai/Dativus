@@ -68,3 +68,25 @@ def test_route_holdout_cases_are_valid():
     from evalset import scoring
     cases = scoring.load_cases(scoring.CASES_PATH.with_name("cases_route_holdout.jsonl"))
     assert len(cases) == 30 and scoring.validate_cases(cases) == []
+
+
+def test_brief_definition_goes_to_general():
+    from ai_core import route_fast as rf
+    assert rf.rule_route("벡터 데이터베이스가 뭔지 한 줄로 알려줘") == ("general_agent", "brief-definition")
+    assert rf.rule_route("쿠버네티스가 뭐야? 간단히") == ("general_agent", "brief-definition")
+    assert rf.rule_route("쿠버네티스 도입 전략 짜줘") is None
+    assert rf.rule_route("한 줄로 요약해줘") is None   # 뜻풀이가 아님
+
+
+def test_brief_rule_matches_eval_expectations():
+    import json, glob
+    from ai_core import route_fast as rf
+    bad = []
+    for f in glob.glob("evalset/cases*.jsonl"):
+        for line in open(f, encoding="utf-8"):
+            c = json.loads(line)
+            hit = rf.rule_route(c["query"])
+            want = c["expect"].get("agent")
+            if hit and hit[1] == "brief-definition" and want and want != hit[0]:
+                bad.append(c["id"])
+    assert bad == []
