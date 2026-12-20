@@ -87,7 +87,9 @@ def options(query: str) -> list[str]:
         w = _OPT_WORD_RE.findall(p)
         if not w:
             return []
-        out.append(w[-1] if len(p) > 20 else p)
+        # '사내 관리자 페이지에는 React'처럼 앞에 상황 말이 붙은 첫 선택지 → 마지막 낱말만 (12/20)
+        ctx = _re.search(r"(?:에는|에서는?|에선|으로는?|로는|한테는?)\s", p)
+        out.append(w[-1] if len(p) > 20 or ctx else p)
     return out if 2 <= len(out) <= 4 and len(set(out)) == len(out) else []
 
 

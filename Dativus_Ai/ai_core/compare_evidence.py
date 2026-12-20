@@ -22,15 +22,19 @@ BODY_CHARS = 200
 
 _LINE = re.compile(r"^- (?P<title>[^:]{0,120}): (?P<body>.*?)(?: \((?P<url>https?://[^)]+)\))?$")
 _FILLER = re.compile(r"[랑이와과]?\s*(?:중에?|vs\.?|VS|대|비교|해\s*줘|뭐가|어느\s*게|어떤\s*게|나아|좋아|골라|추천|\?|에는|에서는|에서|에)")
+# 선택지 이름 바로 뒤에 붙은 조사 ('MySQL이랑', 'React와', 'Vue하고')
+_PARTICLE = re.compile(r"^(?:이랑|랑|하고|이나|나|이며|와|과|이|가|은|는|을|를|의|도)(?=\s|$)")
 
 
 def topic(query: str, opts: Sequence[str]) -> str:
-    """질문에서 선택지 이름과 비교 말투를 뺀 주제 ('사내 관리자 페이지')."""
+    """질문에서 선택지 이름과 비교 말투를 뺀 주제 ('사내 관리자 페이지').
+    12/20: 'MySQL이랑 PostgreSQL 중에 뭐가 나아?'의 주제가 '이'가 되어 'PostgreSQL 이 장점 단점'으로 검색했다."""
     q = query or ""
     for o in opts:
-        q = re.sub(re.escape(o), " ", q, flags=re.I)
+        q = re.sub(re.escape(o) + r"\s*(\S*)", lambda m: " " + _PARTICLE.sub("", m.group(1)) + " ", q, flags=re.I)
     q = _FILLER.sub(" ", q)
-    return re.sub(r"\s+", " ", q).strip()[:40]
+    q = " ".join(w for w in q.split() if not re.fullmatch(r"[가-힣]", w))   # 남은 한 글자 조각
+    return q.strip()[:40]
 
 
 def search_queries(query: str, opts: Sequence[str]) -> list[str]:
@@ -103,7 +107,14 @@ def gather(query: str, opts: Sequence[str], search: Callable[[str], str],
         if len(lines) - before < 2:      # 본문을 못 읽었거나 쓸 문장이 없으면 검색 요약으로 채운다
             for r in rows[:PER_OPTION]:
                 add(opt, r["title"], r["body"], r["url"])
+        if len(lines) - before < 2:      # 그래도 모자라면 다른 말로 한 번 더 (12/20 한쪽만 근거가 비었다)
+            for r in parse(_safe(search)(retry_query(opt, t)))[:PER_OPTION]:
+                add(opt, r["title"], r["body"], r["url"])
     return lines
+
+
+def retry_query(opt: str, topic_text: str) -> str:
+    return f"{opt} {topic_text} 장단점 특징".replace("  ", " ").strip()
 
 
 def _safe_read(read: Callable[[str], dict]) -> Callable[[str], dict | None]:

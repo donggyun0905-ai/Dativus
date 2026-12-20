@@ -192,7 +192,8 @@ def _local_compare_once(query: str) -> tuple[str, list[dict]]:
 
     def collect() -> list[dict]:
         return compare_evidence.gather(
-            query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5),
+            query, opts, lambda q: web_search.search(q, limit=compare_evidence.PER_OPTION + 1, timeout=5,
+                                                   backend=web_search.OPINION_BACKEND),
             read=lambda url: link_digest.cached(f"page:{url}", lambda: read_link.read(url)))
 
     key = f"cmp:{query}"

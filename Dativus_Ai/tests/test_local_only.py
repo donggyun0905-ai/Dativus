@@ -116,3 +116,7 @@ def test_dashboard_title_from_query():
     text = "| 단계 | 할 일 | 기간 |\n|---|---|---|\n| 1. 기초 | SQL | 1~3주차 |\n| 2. 도구 | Spark | 4~7주차 |"
     assert lo.dashboard_from_answer(text, "3개월 취업 계획")["title"] == "3개월 취업 계획"
     assert lo.dashboard_from_answer(text)["title"]
+
+
+def test_options_drop_leading_context():
+    assert lo.options("사내 관리자 페이지에는 React와 Vue 중 뭐가 좋아?") == ["React", "Vue"]
