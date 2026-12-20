@@ -152,3 +152,27 @@ def test_render_same_url_gets_one_number():
     out = ce.render(grouped, ["A", "B"], {"pick": "A", "reason": "쉽다", "ref": 1}, lines)
     assert "B는 어렵다 [2]" in out and "B는 복잡하다 [2]" in out and "[3]" not in out
     assert out.count("https://b.example/1") == 1
+
+
+def test_topic_drops_particles_after_option_names():
+    """12/20: 'MySQL이랑 PostgreSQL 중에 뭐가 나아?'의 주제가 '이'로 남아 'PostgreSQL 이 장점 단점'으로 검색."""
+    q = "MySQL이랑 PostgreSQL 중에 뭐가 나아?"
+    assert ce.topic(q, ["MySQL", "PostgreSQL"]) == ""
+    assert ce.search_queries(q, ["MySQL", "PostgreSQL"]) == ["MySQL 장점 단점", "PostgreSQL 장점 단점"]
+
+
+def test_gather_retries_option_left_without_evidence():
+    """한쪽 선택지 검색이 비면(엔진이 백과 결과만 주는 등) 다른 말로 한 번 더 찾는다."""
+    asked = []
+
+    def search(q):
+        asked.append(q)
+        if q.startswith("B") and "장단점" not in q:
+            return ""
+        name = q.split()[0]
+        return (f"- {name} 글: {name}는 배우기 쉬운 장점이 있습니다 (https://{name}.example/1)\n"
+                f"- {name} 글2: {name}는 설정이 복잡한 단점이 있습니다 (https://{name}.example/2)")
+
+    lines = ce.gather("A랑 B 비교", ["A", "B"], search)
+    assert any(q.startswith("B") and "장단점" in q for q in asked)
+    assert sum(1 for l in lines if l["opt"] == "B") >= 2
