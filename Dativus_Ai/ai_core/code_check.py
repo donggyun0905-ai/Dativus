@@ -27,6 +27,29 @@ BANNED_NAMES = frozenset({
     "open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "globals", "locals", "vars", "getattr",
     "setattr", "delattr", "help", "exit", "quit", "memoryview",
 })
+# 허용 모듈의 속성 중 '다른 모듈'을 가리키는 이름 (re.enum → enum.sys → sys.modules['os']처럼 os에 닿았다, 12-20 점검).
+# 허용 목록만으로는 막을 수 없어 기본은 꺼 둔다 (enabled). 켜려면 네트워크·비밀이 없는 따로 된 컨테이너에서 돌릴 것.
+def _module_attrs() -> frozenset:
+    import importlib
+    import types
+    names = {"sys", "os", "modules", "builtins", "subprocess", "importlib", "system", "popen"}
+    for m in ALLOWED_MODULES:
+        try:
+            mod = importlib.import_module(m)
+        except ImportError:
+            continue
+        names |= {a for a in dir(mod) if isinstance(getattr(mod, a, None), types.ModuleType)}
+    return frozenset(names)
+
+
+MODULE_ATTRS = _module_attrs()
+
+
+def enabled() -> bool:
+    """CODE_CHECK=on일 때만 돌린다 (기본 off). 같은 컨테이너에서 돌리면 서버 파일과 비밀에 닿을 수 있다."""
+    return os.getenv("CODE_CHECK", "off").strip().lower() in ("on", "1", "true", "yes")
+
+
 TIMEOUT = 3.0
 NOFILE = 32
 CPU_SEC = 2
@@ -61,6 +84,8 @@ def safe(code: str) -> tuple[bool, str]:
                 return False, f"허용 안 된 모듈 {node.module}"
         elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
             return False, f"허용 안 된 이름 {node.id}"
+        elif isinstance(node, ast.Attribute) and node.attr in MODULE_ATTRS:
+            return False, f"모듈을 거쳐 가는 속성 {node.attr}"
         elif isinstance(node, ast.Attribute) and node.attr.startswith("_"):
             return False, "밑줄로 시작하는 속성"
         elif isinstance(node, ast.Name) and node.id.startswith("__"):
