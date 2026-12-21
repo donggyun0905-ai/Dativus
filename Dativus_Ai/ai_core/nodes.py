@@ -15,6 +15,7 @@ from ai_core.prompts import *
 from ai_core import metrics as _metrics
 from ai_core import sources, search_plan
 from ai_core import foreign_fix
+from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
 from ai_core import answer_format, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
@@ -118,7 +119,18 @@ if local_only.on():
     print(f"🔒 [개인 모드] 외부 AI 없이 로컬 {_local_model}만 씁니다")
 
 
-def _local_answer(kind: str, query: str, show: bool = True, **ctx) -> str:
+def ollama_stats(meta: dict, kind: str) -> dict:
+    """Ollama 응답의 시간 정보 → {kind, prompt_tok, read_ms, out_tok, write_ms} (없으면 {})."""
+    meta = meta or {}
+    if "eval_count" not in meta and "prompt_eval_count" not in meta:
+        return {}
+    ms = lambda ns: round((ns or 0) / 1e6)
+    return {"kind": kind, "prompt_tok": meta.get("prompt_eval_count") or 0, "read_ms": ms(meta.get("prompt_eval_duration")),
+            "out_tok": meta.get("eval_count") or 0, "write_ms": ms(meta.get("eval_duration")),
+            "load_ms": ms(meta.get("load_duration"))}
+
+
+def _local_answer(kind: str, query: str, show: bool = True, trace_id: str = "", **ctx) -> str:
     """개인 모드의 답. 글자를 바로 보내고(노드 안 stream), 같은 줄이 되풀이되면 그 자리에서 멈춘다."""
     if kind == "compare":
         text, _ = _local_compare(query)
@@ -129,9 +141,12 @@ def _local_answer(kind: str, query: str, show: bool = True, **ctx) -> str:
     llm = _answer_llms.get(kind) or _answer_llms["general"]
     text = ""
     cfg = None if show else {"tags": ["nostream"]}   # show=False: 화면에 흘리지 않는다 (LangGraph 기본 태그)
+    meta: dict = {}
     for chunk in llm.stream([SystemMessage(content=system), HumanMessage(content=user)], config=cfg):
         piece = chunk.content if isinstance(chunk.content, str) else ""
         text += piece
+        if getattr(chunk, "response_metadata", None):
+            meta.update(chunk.response_metadata)
         if "\n" in piece:
             cut = local_only.repeat_cut(text)
             if cut is not None:
@@ -139,6 +154,10 @@ def _local_answer(kind: str, query: str, show: bool = True, **ctx) -> str:
                 text = text[:cut]
                 break
     _metrics.record_llm_call()
+    if stats := ollama_stats(meta, kind):
+        print(f"⏱️ [개인 모드] {kind}: 읽기 {stats['prompt_tok']}토큰 {stats['read_ms']}ms · 쓰기 {stats['out_tok']}토큰 {stats['write_ms']}ms")
+        if trace_id:
+            _tracer.record_llm(trace_id, stats)
     return text.strip()
 
 
@@ -1207,10 +1226,9 @@ def selective_search_node(state: AgentState):
     # 턴 저장은 요청이 끝날 때 main.py의 record_exchange가 맡는다
 
     # ── Fix 2: 에피소딕/시맨틱 메모리는 레인과 무관하게 항상 로딩 ─────────────
-    episodic_ctx, semantic_ctx = recall(workspace_id, main_query, model, semantic_limit=8)
-    if episodic_ctx or semantic_ctx:
-        mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
-        print(f"🧠 [Memory] 메모리 계층 로딩 완료 ({mem_info})")
+    # 기억 찾기는 웹 검색과 같이 돌린다 (12/21 속도: 전에는 기억을 다 찾은 뒤에야 검색을 시작했다)
+    _mem_pool = ThreadPoolExecutor(max_workers=1)
+    _mem_future = _mem_pool.submit(recall, workspace_id, main_query, model, semantic_limit=8)
 
     # 실제로 검색할 쿼리 목록: main + sub (중복 제거)
     all_queries = [main_query] + [q for q in sub_queries if q != main_query]
@@ -1317,6 +1335,17 @@ def selective_search_node(state: AgentState):
                 triple_ctx = triple_ctx or ""
             except Exception:
                 pass
+
+    try:
+        episodic_ctx, semantic_ctx = _mem_future.result(timeout=20.0)
+    except Exception as e:  # noqa: BLE001
+        print(f"🧠 [Memory] 기억 찾기 실패: {type(e).__name__}")
+        episodic_ctx, semantic_ctx = "", ""
+    finally:
+        _mem_pool.shutdown(wait=False)
+    if episodic_ctx or semantic_ctx:
+        mem_info = f"에피소딕={'있음' if episodic_ctx else '없음'}, 시맨틱={'있음' if semantic_ctx else '없음'}"
+        print(f"🧠 [Memory] 메모리 계층 로딩 완료 ({mem_info})")
 
     # ── Fix 2: 3계층 합산 (에피소딕/시맨틱은 레인 무관, 트리플은 graph 레인만) ──
     graph_parts = []
@@ -1541,8 +1570,10 @@ def expert_agent_node(state: AgentState):
             return {"draft_answer": text, "evidence": ev}
         if kind == "plan" and (text := _local_plan(query)):   # 계획: 모델은 칸만, 표와 기간은 코드가
             return {"draft_answer": text}
-        ctx = "\n".join(c for c in (web_ctx, search_ctx, graph_ctx[:300]) if c)
-        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx)}
+        # 웹 근거가 있으면 대화 기억 조각은 빼서 읽을 글을 줄인다 (기억이 필요한 질문은 일반·기록 담당으로 간다)
+        ctx = "\n".join(c for c in (web_ctx, search_ctx, "" if web_ctx else graph_ctx[:300]) if c)
+        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx,
+                                              trace_id=state.get("_trace_id", ""))}
     persona_block = build_persona_style_block(state)
 
     print("👔 [전문 대화병] 수집된 입체적 기억(Graph + Vector + Web)을 융합 추론합니다.")
@@ -1672,7 +1703,7 @@ def general_agent_node(state: AgentState):
             text, ev = _local_names(query, kind)
             return {"draft_answer": text, "evidence": ev}
         return {"draft_answer": _local_answer("general", query, facts=semantic_ctx, history=history_str,
-                                              context=episodic_section)}
+                                              context=episodic_section, trace_id=state.get("_trace_id", ""))}
 
     print(f"🗣️ [일반 대화병] 히스토리 {len(history_list)}개 | 에피소딕={'주입' if episodic_section else '스킵'} | 시맨틱={'주입' if semantic_section else '스킵'}")
 
@@ -1747,7 +1778,8 @@ def coding_math_agent_node(state: AgentState):
     active_llm = local_llm if fallback_mode else model_tiers.pick(tier, external_llm, coding_llm)
     search_ctx = (state.get("search_context", "") or "")[:400]
     if local_only.on():
-        draft = _local_answer("coding", query, history=history_str, context=search_ctx)
+        draft = _local_answer("coding", query, history=history_str, context=search_ctx,
+                              trace_id=state.get("_trace_id", ""))
         return {"draft_answer": _checked_code(draft, query, history_str, search_ctx)}
     persona_block = build_persona_style_block(state)
 

@@ -55,16 +55,17 @@ from ai_core.dashboard_kind import answer_shape, asks_difference
 
 KEEP_ALIVE = os.getenv("LOCAL_KEEP_ALIVE", "24h")   # 5분 쉬면 모델이 내려가서 다음 질문에 10초가 더 들었다
 CRITERIA = ("특징", "장점", "단점", "이럴 때 좋음")   # 어떤 비교에도 맞는 기준 (프레임워크든 밥솥이든)
-ANSWER_TOKENS = {"general": 500, "expert": 700, "coding": 800, "compare": 450, "plan": 450, "diff": 600}
+# 설명형 답 길이: CPU에서 초당 10토큰 안팎이라 길이가 곧 시간 (12/21 useEffect 답 50초) → expert 700→400, diff 600→350
+ANSWER_TOKENS = {"general": 500, "expert": 400, "coding": 800, "compare": 450, "plan": 450, "diff": 350}
 
 _BASE = ("당신은 사용자 한 사람만을 위한 개인 비서입니다. 한국어로 답하세요. "
          "모르는 것은 모른다고 하고, 숫자나 사실을 지어내지 마세요. 같은 문장을 되풀이하지 마세요. "
          "중국어나 한자는 쓰지 마세요.")
 _KIND_RULE = {
     "general": "짧게, 두세 문장에서 한 문단으로 답하세요.",
-    "expert": "핵심부터 말하고, 필요하면 3~6개 항목으로 정리하세요. 자료가 있으면 자료를 먼저 쓰세요.",
+    "expert": "핵심을 한두 문장으로 먼저 말하고, 필요하면 3~4개 짧은 항목으로 정리하세요. 자료가 있으면 자료를 먼저 쓰세요.",
     "coding": "먼저 한두 문장으로 답하고, 도움이 되면 짧은 코드 예시 하나를 ``` 블록으로 보여 주세요.",
-    "diff": ("먼저 가장 큰 차이를 한 문장으로 말하고, 이어서 '- 기준: {a} …, {b} …' 모양의 항목 3~5개로 "
+    "diff": ("먼저 가장 큰 차이를 한 문장으로 말하고, 이어서 '- 기준: {a} …, {b} …' 모양의 짧은 항목 3~4개로 "
              "무엇이 다른지 설명하세요. 어느 쪽이 더 낫다고 고르지 말고, 마지막에 '이럴 때 씁니다:' 한 줄로 각각 쓰는 경우를 적으세요."),
 }
 
@@ -108,6 +109,9 @@ def kind_of(dept: str, query: str) -> str:
     return dept
 
 
+_REFERS_RE = _re.compile(r"이거|그거|저거|그것|아까|방금|위에|앞에서|그때|다시|더\s*자세히|계속")
+
+
 def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", history: str = "",
            context: str = "") -> tuple[str, str]:
     """(지시문, 사용자 글). 지시문은 몇 줄로만."""
@@ -137,9 +141,11 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
     if facts:
         lines.append(f"[사용자에 대해 아는 것 — 질문에 필요할 때만 쓰기] {facts[:300]}")
     if history:
-        lines.append(f"[이전 대화]\n{history[-600:]}")
+        # CPU의 3b는 읽는 데도 시간이 든다 (12/21 첫 글자까지 7초). 앞 대화를 가리키지 않는 설명형 질문은 앞 대화를 짧게
+        keep = 600 if kind == "general" or _REFERS_RE.search(query or "") else 200
+        lines.append(f"[이전 대화]\n{history[-keep:]}")
     if context:
-        lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:900]}")
+        lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:700 if kind in ('expert', 'diff') else 900]}")
     return "\n".join(lines), user
 
 

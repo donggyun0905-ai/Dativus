@@ -137,3 +137,14 @@ def test_difference_without_difference_word():
     """12/20: '튜플이랑 리스트는 뭐가 달라?'가 코딩 담당으로 가서 한 줄 답."""
     assert lo.options("튜플이랑 리스트는 뭐가 달라?") == ["튜플", "리스트"]
     assert lo.kind_of("expert", "튜플이랑 리스트는 뭐가 달라?") == "diff"
+
+
+def test_prompt_is_shorter_for_explanations():
+    """12/21 속도: 앞 대화를 가리키지 않는 설명형 질문은 앞 대화를 짧게."""
+    hist = "뷁" * 1000
+    sys_expert, _ = lo.prompt("expert", "Kafka 파티션이 뭐야?", history=hist)
+    sys_follow, _ = lo.prompt("expert", "그거 더 자세히", history=hist)
+    sys_general, _ = lo.prompt("general", "안녕", history=hist)
+    assert sys_expert.count("뷁") == 200
+    assert sys_follow.count("뷁") == 600 and sys_general.count("뷁") == 600
+    assert lo.ANSWER_TOKENS["expert"] <= 400 and lo.ANSWER_TOKENS["diff"] <= 350

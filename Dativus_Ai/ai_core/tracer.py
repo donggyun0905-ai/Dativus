@@ -25,6 +25,7 @@ class TraceContext:
         self.node_timings: list = []   # [{"node": str, "duration_ms": int}]
         self.tool_calls: list = []     # ["rag_search", "web_search_tool", ...]
         self.error: str = ""
+        self.llm: list = []            # [{"kind", "prompt_tok", "read_ms", "out_tok", "write_ms"}] 로컬 모델 호출마다
 
 
 def start_trace(trace_id: str, workspace_id: str, query: str, user_id: str = "") -> TraceContext:
@@ -57,6 +58,13 @@ def record_tool_calls(trace_id: str, calls: list) -> None:
         ctx.tool_calls.extend(calls)
 
 
+def record_llm(trace_id: str, stats: dict) -> None:
+    """로컬 모델 한 번의 읽기(프롬프트 처리)·쓰기(생성) 시간과 토큰 수. 어느 쪽이 느린지 보려고 (12/21)."""
+    ctx = get_trace(trace_id)
+    if ctx and stats:
+        ctx.llm.append(stats)
+
+
 def record_error(trace_id: str, error: str) -> None:
     ctx = get_trace(trace_id)
     if ctx:
@@ -82,6 +90,7 @@ def finish_and_save(trace_id: str, *, total_ms: int, final_answer: str = "") -> 
         "total_ms": total_ms,
         "answer_len": len(final_answer),
         "error": ctx.error,
+        "llm": ctx.llm,
     }
     try:
         _persist(record)
