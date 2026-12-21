@@ -145,7 +145,7 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
         keep = 600 if kind == "general" or _REFERS_RE.search(query or "") else 200
         lines.append(f"[이전 대화]\n{history[-keep:]}")
     if context:
-        lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:700 if kind in ('expert', 'diff') else 900]}")
+        lines.append(f"[찾은 자료 — 질문과 관계없으면 무시]\n{context[:800 if kind in ('expert', 'diff') else 900]}")
     return "\n".join(lines), user
 
 
