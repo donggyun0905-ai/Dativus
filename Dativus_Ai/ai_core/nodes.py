@@ -1250,7 +1250,9 @@ def selective_search_node(state: AgentState):
 
     def _web_one(q: str) -> str:
         try:
-            return web_search.search(q, limit=2)[:500]
+            # ddgs 'auto'는 위키백과·grokipedia부터 묻고 나머지 엔진을 무작위로 골라 5~7초가 걸렸다 (12/21 트레이스).
+            # 비교 검색처럼 일반 검색 엔진을 정한 순서로, 짧게 기다린다. 결과는 3개까지 (근거가 모자라 핵심이 빠졌다)
+            return web_search.search(q, limit=3, timeout=4, backend=web_search.OPINION_BACKEND)[:700]
         except Exception as e:
             print(f"[SelectiveSearch] web 실패({q[:20]}): {e}")
             return ""
@@ -1323,8 +1325,8 @@ def selective_search_node(state: AgentState):
             if f"w_{i}" in futures:
                 try:
                     part = futures[f"w_{i}"].result(timeout=8.0)
-                    if part:
-                        web_parts.append(f"[서브쿼리: {all_queries[i]}]\n{part}")
+                    if part:   # 쿼리가 하나면 머리말 없이 (3b가 읽을 글자를 아낀다)
+                        web_parts.append(part if len(all_queries) == 1 else f"[서브쿼리: {all_queries[i]}]\n{part}")
                 except Exception:
                     pass
         if "graph" in futures:
@@ -1358,7 +1360,7 @@ def selective_search_node(state: AgentState):
     combined_graph = "\n\n".join(graph_parts)
 
     search_ctx = "\n\n".join(vector_parts)[:1000]
-    web_ctx    = "\n\n".join(web_parts)[:600]
+    web_ctx    = "\n\n".join(web_parts)[:700]
     return {
         "search_context": search_ctx,
         "web_context": web_ctx,
@@ -1558,7 +1560,7 @@ def expert_agent_node(state: AgentState):
     web_ctx = (state.get("web_context", "") or "")[:300]
     graph_ctx = (state.get("graph_context", "") or "")[:600]
     if local_only.on():
-        web_ctx = (state.get("web_context", "") or "")[:600]   # 3b는 아는 게 적다: 웹 근거를 더 길게, 맨 앞에
+        web_ctx = (state.get("web_context", "") or "")[:700]   # 3b는 아는 게 적다: 웹 근거를 더 길게, 맨 앞에
         kind = local_only.kind_of("expert", query)
         if kind == "compare":
             text, ev = _local_compare(query)
