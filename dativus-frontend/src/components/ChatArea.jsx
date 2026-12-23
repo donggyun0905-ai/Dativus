@@ -656,6 +656,7 @@ export default function ChatArea({
             general_agent:    { backgroundColor: 'rgba(34,197,94,0.08)',  boxShadow: 'inset 0 0 0 1.5px rgba(34,197,94,0.55)' },
             expert_agent:     { backgroundColor: 'rgba(99,102,241,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(99,102,241,0.55)' },
             coding_math_agent:{ backgroundColor: 'rgba(249,115,22,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(249,115,22,0.55)' },
+            helper_agent:     { backgroundColor: 'rgba(20,184,166,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(20,184,166,0.55)' },
             records_agent:    { backgroundColor: 'rgba(20,184,166,0.08)', boxShadow: 'inset 0 0 0 1.5px rgba(20,184,166,0.55)' },
           };
           return routeColors[currentRoute] || { backgroundColor: 'rgba(0,0,0,0.07)', boxShadow: 'inset 0 0 0 1.5px rgba(0,0,0,0.35), inset 0 0 40px rgba(0,0,0,0.21)' };

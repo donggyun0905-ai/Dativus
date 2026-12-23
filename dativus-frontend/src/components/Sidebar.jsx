@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/axiosInstance';
 import dativusLogo from '../assets/Dativus_logo.png';
 import DatiLaunchButton from './DatiLaunchButton';
+import TodoList from './TodoList';
 
 function Section({ title, hint, badge, defaultOpen = false, storageKey, children }) {
   const [open, setOpen] = useState(() => {
@@ -72,6 +73,7 @@ export default function Sidebar({
   inviteCode, setInviteCode, handleJoinTeam, workspaces, workspaceId,
   currentUserId, teamSessionId, privateSessionId,
   onSelectTeamSession, onSelectPrivateSession,
+  todos,
 }) {
   const navigate = useNavigate();
 
@@ -529,6 +531,11 @@ export default function Sidebar({
 
       {/* 기존 접이식 섹션 */}
       <div style={{ padding: '0 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+
+      {/* 0. 할 일 (나만 본다) */}
+      <Section title="할 일" hint="나만 보여요. 시각을 함께 적으면 그때 알려 드려요." badge={todos.items.length || null} defaultOpen={true} storageKey="todos">
+        <TodoList todos={todos} />
+      </Section>
 
       {/* 1. 지식 베이스 */}
       <Section title="지식 베이스" hint="문서를 올려 두면 그 내용으로 답해요." defaultOpen={true} storageKey="knowledge">

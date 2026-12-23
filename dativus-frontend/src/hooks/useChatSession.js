@@ -279,6 +279,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
     let currentAgentName = '';        // 현재 스트리밍 중인 에이전트 이름
     let currentAgentText = '';        // 현재 에이전트 누적 텍스트
     let completedAgentResponses = []; // 완료된 에이전트 응답 [{name, text}]
+    let routed = '';                  // 이번 답을 맡은 담당
     let finalLatency = 0.0;
     let finalTokens = 0;
 
@@ -342,7 +343,10 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
           if (dataLines.length === 0) continue;
           const dataText = dataLines.join('\n').replace(/\n$/, '');
 
-          if (dataText === '[DONE]') { streamDone = true; break; }
+          if (dataText === '[DONE]') {
+            if (routed === 'helper_agent') window.dispatchEvent(new Event('dativus:todos-changed'));   // 말로 적은 할 일을 왼쪽 목록에
+            streamDone = true; break;
+          }
           if (dataText.startsWith('[CLARIFY]')) {
             try {
               const parsed = JSON.parse(dataText.substring(9));
@@ -368,8 +372,9 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
             }
           } else if (dataText.startsWith('[ROUTE]')) {
             const routeKey = dataText.substring(7);
+            routed = routeKey;
             if (showUI) setCurrentRoute(routeKey);
-            const routeLabels = { general_agent: '일반', expert_agent: '전문가', coding_math_agent: '코딩/수학', records_agent: '내 기록' };
+            const routeLabels = { general_agent: '일반', expert_agent: '전문가', coding_math_agent: '코딩/수학', records_agent: '내 기록', helper_agent: '비서' };
             const routeLabel = routeLabels[routeKey] || '일반';
             apiClient.post('/api/v1/agents/usage', {
               userId: currentUserId,

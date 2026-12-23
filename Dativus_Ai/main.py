@@ -408,6 +408,7 @@ async def chat_with_ai_stream(
             "code_search":          "레퍼런스 검색병",
             "coding_math_agent":    "코딩/수학 전문병",
             "records_agent":        "내 기록 담당",
+            "helper_agent":         "비서",
             # Phase 1 검색 인텔리전스 노드
             "query_rewriter":       "쿼리 재작성",
             "selective_search":     "선택적 검색",
@@ -638,7 +639,7 @@ async def chat_with_ai_stream(
                                         yield chunk
                                     yield f"data: [AGENT_END]\n\n"
                                     await asyncio.sleep(0.05)
-                            elif node_name in ("greeting", "records_agent") and is_dict and "final_answer" in output:
+                            elif node_name in ("greeting", "records_agent", "helper_agent") and is_dict and "final_answer" in output:
                                 # 검수를 거치지 않고 끝나는 길 (인사, 내 기록): 여기서 바로 보낸다
                                 answer_to_stream = _clean_final_answer(current_final_answer)
                                 async for chunk in _stream_answer(answer_to_stream):
@@ -1202,6 +1203,53 @@ async def memory_day(req: DayActivityRequest, request: Request):
     print(f"🌙 [DailyActivity] ws={req.workspace_id[:8]}… {day} 저장")
     return {"status": "success", "day": day}
 
+
+
+# ── 비서: 할 일·알림 (개인 자료, 토큰의 user_id 것만) ─────────────────────────
+from ai_core import helper as _helper
+
+
+class TodoAdd(BaseModel):
+    text: str
+
+
+def _helper_user(token_payload: dict) -> str:
+    return str(token_payload.get("user_id") or "")
+
+
+@app.get("/api/v1/assistant/todos")
+async def todo_list(token_payload: dict = Depends(verify_token)):
+    return {"items": await asyncio.to_thread(_helper.items, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/todos")
+@limiter.limit("30/minute")
+async def todo_add(request: Request, body: TodoAdd, token_payload: dict = Depends(verify_token)):
+    """화면의 할 일 칸. '내일 3시 회의'처럼 적으면 시각도 읽는다."""
+    try:
+        return {"item": await asyncio.to_thread(_helper.add_from_box, _helper_user(token_payload), body.text)}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/v1/assistant/todos/due")
+async def todo_due(token_payload: dict = Depends(verify_token)):
+    """시각이 된 알림을 한 번만 꺼낸다 (화면이 30초마다 묻는다)."""
+    return {"items": await asyncio.to_thread(_helper.due, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/todos/{todo_id}/done")
+async def todo_done(todo_id: int, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_helper.finish, _helper_user(token_payload), todo_id):
+        raise HTTPException(status_code=404, detail="없는 할 일이에요.")
+    return {"status": "ok"}
+
+
+@app.delete("/api/v1/assistant/todos/{todo_id}")
+async def todo_delete(todo_id: int, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_helper.remove, _helper_user(token_payload), todo_id):
+        raise HTTPException(status_code=404, detail="없는 할 일이에요.")
+    return {"status": "ok"}
 
 
 # ── Dati 목소리 (개인용, 허락된 계정만) ─────────────────────────────────────

@@ -10,16 +10,16 @@ import re
 from ai_core import records
 
 PLACEHOLDER = "(내 활동 기록을 보고 답함. 내용은 여기에 남기지 않음)"
-PRIVATE_AGENTS = frozenset({"records_agent", "work_dashboard"})
+PRIVATE_AGENTS = frozenset({"records_agent", "work_dashboard", "helper_agent"})
 # 부서를 직접 고르면 질문만으로는 알 수 없어서, 코드가 쓰는 답의 모양도 본다 (records.answer)
 _ANSWER_RE = re.compile(r"\(\d+월 \d+일(?:~\d+월 \d+일)?\)\s*(?:기록|활동 기록|가장 오래 한|작업 시간|영상 시간|게임 시간)"
                         r"|^\d+월 \d+일(?:~\d+월 \d+일)?\s*(?:기록|활동 기록|가장 오래 한|작업 시간|영상 시간|게임 시간)")
 
 
 def is_private_turn(user_msg: str, ai_msg: str = "", agent: str = "") -> bool:
-    from ai_core import work_dashboard
+    from ai_core import quick, todos, work_dashboard
     return (agent in PRIVATE_AGENTS or records.is_records_query(user_msg)
-            or work_dashboard.is_work_dashboard_query(user_msg) or bool(_ANSWER_RE.search(ai_msg or "")))
+            or work_dashboard.is_work_dashboard_query(user_msg) or todos.parse(user_msg, quick.now()) is not None or bool(_ANSWER_RE.search(ai_msg or "")))
 
 
 def mask_history(history: list | None) -> list:

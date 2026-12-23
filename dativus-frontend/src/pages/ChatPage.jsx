@@ -14,6 +14,8 @@ import { useChatSession } from '../hooks/useChatSession';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useDocuments } from '../hooks/useDocuments';
 import { useAgents } from '../hooks/useAgents';
+import { useTodos } from '../hooks/useTodos';
+import TodoToasts from '../components/TodoToasts';
 
 function ResizeDivider({ onMouseDown }) {
   const [hovered, setHovered] = useState(false);
@@ -251,6 +253,8 @@ export default function ChatPage() {
     handleDeleteAgent,
   } = useAgents(currentUserId);
 
+  const todos = useTodos();
+
   // =========================================================================
   // 가드: 구형 계정 or 비로그인 접근 차단
   // =========================================================================
@@ -389,6 +393,7 @@ export default function ChatPage() {
       <div className="layout-grid" style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <Sidebar
           width={sidebarWidth}
+          todos={todos}
           isOpen={isSidebarOpen}
           setIsOpen={setIsSidebarOpen}
           setIsUploadOpen={setIsUploadOpen}
@@ -461,6 +466,8 @@ export default function ChatPage() {
         </div>
         </div>{/* /알림 줄 + 채팅·캔버스·그래프 */}
       </div>
+
+      <TodoToasts todos={todos} />
 
       {/* Groq 소진 경고 배너 */}
       {groqWarning && (
