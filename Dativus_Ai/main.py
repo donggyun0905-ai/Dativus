@@ -666,7 +666,9 @@ async def chat_with_ai_stream(
                            routed_agent)
 
         # 문장마다 출처: 답의 사실 문장을 이번에 본 자료와 코드로 맞춰 보고 화면에 알린다
-        if current_final_answer and not clarify_text and not current_multi_agent_responses:
+        # (할 일·기능 안내처럼 코드가 쓴 목록에는 붙이지 않는다)
+        if (current_final_answer and not clarify_text and not current_multi_agent_responses
+                and routed_agent != "helper_agent" and not _guide.is_help(body.query)):
             try:
                 cites = await asyncio.to_thread(_cite_answer, _clean_final_answer(current_final_answer),
                                                 cite_sources, body.query)
@@ -1207,6 +1209,7 @@ async def memory_day(req: DayActivityRequest, request: Request):
 
 # ── 비서: 할 일·알림 (개인 자료, 토큰의 user_id 것만) ─────────────────────────
 from ai_core import helper as _helper
+from ai_core import guide as _guide
 
 
 class TodoAdd(BaseModel):
@@ -1230,6 +1233,13 @@ async def todo_add(request: Request, body: TodoAdd, token_payload: dict = Depend
         return {"item": await asyncio.to_thread(_helper.add_from_box, _helper_user(token_payload), body.text)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/v1/assistant/briefing")
+@limiter.limit("10/minute")
+async def assistant_briefing(request: Request, token_payload: dict = Depends(verify_token)):
+    """하루 첫 화면의 브리핑 카드. 팀은 토큰에 적힌 것만 쓴다."""
+    return await asyncio.to_thread(_helper.brief, str(token_payload.get("workspace_id") or ""), _helper_user(token_payload))
 
 
 @app.post("/api/v1/assistant/todos/due")
