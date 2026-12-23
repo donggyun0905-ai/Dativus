@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, Fragment } from 'react';
 import AgentDashboard from './AgentDashboard';
 import MessageBubble from './MessageBubble';
 import FloatingPanel from './FloatingPanel';
+import StartCards from './StartCards';
+import { nextSteps, placeholderAt } from '../utils/features';
 
 const TAB_LABELS = { PRIVATE: '개인 공간', TEAM: '팀 워크스페이스', LOG: '워크플로우' };
 
@@ -30,7 +32,7 @@ function PanelSlot({
   panelCanvases, onToggleCanvas,
   isGraphOpen, onToggleGraph,
   teamChannelMode,
-  clarifyCard = null,
+  clarifyCard = null, onPick,
 }) {
   const { id, tab } = panel;
   const endRef = useRef(null);
@@ -52,6 +54,9 @@ function PanelSlot({
     pressTimerRef.current = null;
   };
   const msgList = isPrivate ? privateMessages : messages;
+  const lastMsg = msgList[msgList.length - 1];
+  const steps = !isStreaming && !clarifyCard && lastMsg?.sender === 'ai'
+    ? nextSteps(msgList[msgList.length - 2]?.text, lastMsg.text) : [];
   const hasClarify = !!clarifyCard;
 
   useEffect(() => {
@@ -166,16 +171,9 @@ function PanelSlot({
       ) : (
         <div className="chat-scroll" style={{ flex: 1, overflowY: 'auto', padding: `20px 30px ${tab === 'TEAM' && teamChannelMode === 'CHAT' ? '145px' : '90px'}`, display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {msgList.length === 0 && (
-            <div style={{ textAlign: 'center', marginTop: '80px' }}>
-              {isPrivate ? (
-                <>
-                  <p style={{ color: '#555', fontWeight: 'bold', fontSize: '15px' }}>비밀 메모장에 오신 것을 환영합니다.</p>
-                  <p style={{ color: '#aaa', fontSize: '13px', marginTop: '8px' }}>이곳의 대화는 다른 팀원들에게 노출되지 않습니다.</p>
-                </>
-              ) : (
-                <p style={{ color: '#aaa', fontSize: '14px' }}>AI 비서에게 무엇이든 물어보세요!</p>
-              )}
-            </div>
+            !isPrivate && teamChannelMode === 'CHAT'
+              ? <p style={{ textAlign: 'center', marginTop: '80px', color: '#767676', fontSize: '14px' }}>팀원끼리 이야기하는 방이에요. 첫 인사를 남겨 보세요.</p>
+              : <StartCards isPrivate={isPrivate} onPick={onPick} />
           )}
           {msgList.map((msg, idx) => (
             <MessageBubble
@@ -185,6 +183,12 @@ function PanelSlot({
               isStreaming={isStreaming} currentTrace={currentTrace}
             />
           ))}
+          {steps.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', color: '#767676' }}>이어서</span>
+              {steps.map(t => <button key={t} className="next-step" onClick={() => onPick(t)}>{t}</button>)}
+            </div>
+          )}
           {/* 되묻기 카드: 대화 흐름 안, 마지막 답 아래에 (입력창 위를 덮지 않게) */}
           {clarifyCard}
           <div ref={endRef} />
@@ -500,6 +504,16 @@ export default function ChatArea({
     document.addEventListener('mouseup', onUp);
   }, []);
 
+  // 입력창 안내 글: 6초마다 다른 예시 (비어 있을 때만 보인다)
+  const inputRef = useRef(null);
+  const [hintIdx, setHintIdx] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setHintIdx(i => i + 1), 6000);
+    return () => clearInterval(t);
+  }, []);
+  // 카드·이어서 버튼: 입력창에 채우기만 한다. 보내는 것은 사용자가
+  const pickExample = (text) => { setInput(text); inputRef.current?.focus(); };
+
   const clarifyCard = clarifyData ? (
         <div style={{
           margin: '4px 0', maxWidth: '640px', alignSelf: 'flex-start', width: '100%',
@@ -605,6 +619,7 @@ export default function ChatArea({
               isGraphOpen={isGraphOpen}
               onToggleGraph={onToggleGraph}
               teamChannelMode={teamChannelMode}
+              onPick={pickExample}
               clarifyCard={panel.id === activePanelId && panel.tab === currentTab ? clarifyCard : null}
             />
           </Fragment>
@@ -655,14 +670,15 @@ export default function ChatArea({
           <AgentDropdown selectedAgentId={selectedAgentId} setSelectedAgentId={setSelectedAgentId} agentList={agentList} />
         )}
         <input
+          ref={inputRef}
           type="text" className="chat-input"
           style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '16px' }}
           placeholder={
             clarifyData ? '위에서 고르거나, 그냥 새로 물어보세요' :
             isStreaming ? '응답을 기다리는 중...' :
             (currentTab === 'TEAM' && teamChannelMode === 'CHAT') ? '팀원에게 메시지 보내기...' :
-            currentTab === 'TEAM' ? '질문하면 AI가 답해요 · 팀원에게 남기는 말은 그대로 보내세요' :
-            '명령을 하달해 주십시오...'
+            currentTab === 'TEAM' && hintIdx % 2 === 0 ? '질문하면 AI가 답해요 · 팀원에게 남기는 말은 그대로 보내세요' :
+            placeholderAt(hintIdx, currentTab === 'PRIVATE')
           }
           value={input} disabled={isStreaming}
           onChange={(e) => setInput(e.target.value)}

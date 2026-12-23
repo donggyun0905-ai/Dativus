@@ -17,7 +17,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import answer_format, plan_table
+from ai_core import answer_format, guide, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -903,6 +903,11 @@ def _supervisor(state):
         print("[Supervisor] 내부 지시문 요청 → 거절")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
 
+    # --- 1단계: "뭐 할 수 있어?" → 코드에 적힌 기능 목록으로 (guide.py) ---
+    if guide.is_help(query):
+        print("[Supervisor] 기능 안내 → 코드가 바로 답함")
+        return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
     # --- 1단계: 내 활동 기록 질문 → 내 기록 담당 직행. 되묻기·외부 LLM보다 먼저 본다 ---
     if records.is_records_query(query) or github_activity.is_direct(query):
         print("[Supervisor] 활동 기록 질문 → records_agent 직행")
@@ -1646,6 +1651,9 @@ def general_agent_node(state: AgentState):
     query = state["query"]
     if review.asks_rules(query):
         return {"draft_answer": review.REFUSAL, "limited": True}   # 뒤의 검수·말투·대시보드도 생략
+    if guide.is_help(query):
+        done = guide.answer(bool(state.get("is_private")))
+        return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
     if done := quick.answer(query):
         return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
     if url := read_link.link_to_read(query):

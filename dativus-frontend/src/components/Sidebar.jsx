@@ -4,7 +4,7 @@ import { apiClient } from '../api/axiosInstance';
 import dativusLogo from '../assets/Dativus_logo.png';
 import DatiLaunchButton from './DatiLaunchButton';
 
-function Section({ title, badge, defaultOpen = false, storageKey, children }) {
+function Section({ title, hint, badge, defaultOpen = false, storageKey, children }) {
   const [open, setOpen] = useState(() => {
     if (storageKey) {
       try {
@@ -48,6 +48,7 @@ function Section({ title, badge, defaultOpen = false, storageKey, children }) {
       </button>
       {open && (
         <div style={{ padding: '12px 14px', backgroundColor: '#fff', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {hint && <p style={{ margin: 0, fontSize: '11.5px', color: '#767676', lineHeight: 1.5 }}>{hint}</p>}
           {children}
         </div>
       )}
@@ -530,7 +531,7 @@ export default function Sidebar({
       <div style={{ padding: '0 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
 
       {/* 1. 지식 베이스 */}
-      <Section title="지식 베이스" defaultOpen={true} storageKey="knowledge">
+      <Section title="지식 베이스" hint="문서를 올려 두면 그 내용으로 답해요." defaultOpen={true} storageKey="knowledge">
         <button onClick={() => setIsUploadOpen(true)} style={{
           padding: '10px', backgroundColor: '#fff',
           border: '2px dashed #333', borderRadius: '8px',
@@ -548,7 +549,7 @@ export default function Sidebar({
       </Section>
 
       {/* 2. 커스텀 에이전트 */}
-      <Section title="커스텀 에이전트" badge={agentList.length > 0 ? agentList.length : null} defaultOpen={true} storageKey="agents">
+      <Section title="커스텀 에이전트" hint="말투와 역할을 정해 둔 나만의 도우미예요." badge={agentList.length > 0 ? agentList.length : null} defaultOpen={true} storageKey="agents">
         <button onClick={() => setIsAgentCreateOpen(true)} style={{
           padding: '9px', background: '#000', color: '#fff',
           border: 'none', borderRadius: '6px', cursor: 'pointer',
