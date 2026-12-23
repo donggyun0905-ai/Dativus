@@ -17,7 +17,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import answer_format, guide, plan_table
+from ai_core import answer_format, guide, helper, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -802,6 +802,8 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
+    if agent == "helper_agent":     # 할 일 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+        return "general_agent"
     return agent
 
 
@@ -907,6 +909,11 @@ def _supervisor(state):
     if guide.is_help(query):
         print("[Supervisor] 기능 안내 → 코드가 바로 답함")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: 할 일·알림 → 비서 담당 (모델 없음) ---
+    if helper.wants(query, state.get("user_id", "")):
+        print("[Supervisor] 할 일·알림 → helper_agent 직행")
+        return {"target_agent_name": "helper_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: 내 활동 기록 질문 → 내 기록 담당 직행. 되묻기·외부 LLM보다 먼저 본다 ---
     if records.is_records_query(query) or github_activity.is_direct(query):
@@ -1774,6 +1781,14 @@ def records_agent_node(state: AgentState):
     answer = "\n\n".join(parts)
     return {"draft_answer": answer, "final_answer": answer,
             "evidence": [{"kind": "memory", "label": "내 기록 (코드가 씀)", "text": answer}],
+            "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
+def helper_agent_node(state: AgentState):
+    """비서 담당 — 할 일·알림. 답은 코드가 쓰고(helper.py) 여기서 끝낸다. 개인 자료라 외부 LLM을 거치지 않는다."""
+    answer = helper.answer(state["query"], state.get("user_id", ""), bool(state.get("is_private")))
+    return {"draft_answer": answer, "final_answer": answer,
+            "evidence": [{"kind": "memory", "label": "내 할 일 (코드가 씀)", "text": answer}],
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 

@@ -32,6 +32,9 @@ CARDS: tuple[AgentCard, ...] = (
     AgentCard("records_agent", "내 기록",
               "사용자가 PC에서 실제로 쓴 앱·사이트·작업 시간 기록을 묻는 질문 (대화 내용이나 파일을 묻는 것은 아님)",
               entry="records_agent", review="none", semantic=False, private=True),
+    AgentCard("helper_agent", "비서",
+              "사용자의 할 일을 적고, 보여 주고, 정한 시각에 알려 달라는 말",
+              entry="helper_agent", review="none", semantic=False, private=True),
 )
 BY_NAME = {c.name: c for c in CARDS}
 NAMES = tuple(BY_NAME)

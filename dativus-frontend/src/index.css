@@ -156,3 +156,14 @@ pre code {
   padding: 5px 12px; font-size: 12px; cursor: pointer; font-family: inherit;
 }
 .next-step:hover, .next-step:focus-visible { border-color: #6366f1; }
+
+/* 왼쪽 할 일 목록 */
+.todo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.todo-list li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 2px; }
+.todo-check { width: 17px; height: 17px; margin-top: 1px; flex-shrink: 0; border: 1.5px solid #999; border-radius: 5px; background: #fff; cursor: pointer; padding: 0; }
+.todo-check:hover, .todo-check:focus-visible { border-color: #16a34a; background: #dcfce7; }
+.todo-text { flex: 1; min-width: 0; font-size: 13px; color: #111; line-height: 1.4; overflow-wrap: anywhere; }
+.todo-when { display: block; font-size: 11.5px; color: #6b6b6b; }
+.todo-when.late { color: #b91c1c; }
+.todo-x { border: none; background: none; color: #888; cursor: pointer; font-size: 12px; padding: 2px 4px; }
+.todo-x:hover, .todo-x:focus-visible { color: #b91c1c; }

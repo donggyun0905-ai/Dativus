@@ -1,6 +1,7 @@
 // 첫 화면 카드와 입력창 예시. Dativus_Ai/ai_core/guide.py와 같은 목록이다 (한쪽을 고치면 다른 쪽도, 테스트가 확인)
 // privateOnly: 나만 보는 자료를 쓰는 기능이라 개인 공간에서만 보인다
 export const FEATURES = [
+  { icon: '✅', title: '할 일·알림', say: '내일 3시에 회의 알려줘', privateOnly: true },
   { icon: '📅', title: '내가 한 일 돌아보기', say: '어제 내가 뭐 했지?', privateOnly: true },
   { icon: '⚖️', title: '둘 중 골라 주기', say: 'React랑 Vue 중 뭐가 나아?' },
   { icon: '🗓️', title: '계획 짜기', say: '3개월 영어 공부 계획 짜줘' },
