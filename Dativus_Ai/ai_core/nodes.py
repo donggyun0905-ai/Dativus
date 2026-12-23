@@ -1786,7 +1786,8 @@ def records_agent_node(state: AgentState):
 
 def helper_agent_node(state: AgentState):
     """비서 담당 — 할 일·알림. 답은 코드가 쓰고(helper.py) 여기서 끝낸다. 개인 자료라 외부 LLM을 거치지 않는다."""
-    answer = helper.answer(state["query"], state.get("user_id", ""), bool(state.get("is_private")))
+    answer = helper.answer(state["query"], state.get("user_id", ""), bool(state.get("is_private")),
+                           state.get("workspace_id", ""))
     return {"draft_answer": answer, "final_answer": answer,
             "evidence": [{"kind": "memory", "label": "내 할 일 (코드가 씀)", "text": answer}],
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}

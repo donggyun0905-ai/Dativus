@@ -2,6 +2,7 @@
 // privateOnly: 나만 보는 자료를 쓰는 기능이라 개인 공간에서만 보인다
 export const FEATURES = [
   { icon: '✅', title: '할 일·알림', say: '내일 3시에 회의 알려줘', privateOnly: true },
+  { icon: '🌅', title: '오늘 브리핑', say: '오늘 브리핑 해줘', privateOnly: true },
   { icon: '📅', title: '내가 한 일 돌아보기', say: '어제 내가 뭐 했지?', privateOnly: true },
   { icon: '⚖️', title: '둘 중 골라 주기', say: 'React랑 Vue 중 뭐가 나아?' },
   { icon: '🗓️', title: '계획 짜기', say: '3개월 영어 공부 계획 짜줘' },

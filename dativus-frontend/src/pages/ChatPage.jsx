@@ -15,6 +15,7 @@ import { useWorkspace } from '../hooks/useWorkspace';
 import { useDocuments } from '../hooks/useDocuments';
 import { useAgents } from '../hooks/useAgents';
 import { useTodos } from '../hooks/useTodos';
+import BriefingCard from '../components/BriefingCard';
 import TodoToasts from '../components/TodoToasts';
 
 function ResizeDivider({ onMouseDown }) {
@@ -413,6 +414,7 @@ export default function ChatPage() {
         {isSidebarOpen && <ResizeDivider onMouseDown={startSidebarResize} />}
 
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        <BriefingCard />
         {/* 지식 그래프 대기 알림 — 화면 위 한 줄. 답과 입력창을 덮지 않는다 */}
         {showGraphPending && (
           <div style={{

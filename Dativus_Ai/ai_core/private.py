@@ -17,9 +17,10 @@ _ANSWER_RE = re.compile(r"\(\d+월 \d+일(?:~\d+월 \d+일)?\)\s*(?:기록|활�
 
 
 def is_private_turn(user_msg: str, ai_msg: str = "", agent: str = "") -> bool:
-    from ai_core import quick, todos, work_dashboard
+    from ai_core import briefing, quick, todos, work_dashboard
     return (agent in PRIVATE_AGENTS or records.is_records_query(user_msg)
-            or work_dashboard.is_work_dashboard_query(user_msg) or todos.parse(user_msg, quick.now()) is not None or bool(_ANSWER_RE.search(ai_msg or "")))
+            or work_dashboard.is_work_dashboard_query(user_msg) or briefing.is_briefing(user_msg)
+            or todos.parse(user_msg, quick.now()) is not None or bool(_ANSWER_RE.search(ai_msg or "")))
 
 
 def mask_history(history: list | None) -> list:

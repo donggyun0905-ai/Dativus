@@ -1,7 +1,7 @@
-"""비서 담당: 할 일·알림을 말과 저장소에 잇는다 (모델 없음). 말 알아듣기는 todos.py, 저장은 database/todo_store.py."""
+"""비서 담당: 할 일·알림·브리핑을 말과 저장소에 잇는다 (모델 없음). 말 알아듣기는 todos.py, 저장은 database/todo_store.py."""
 from __future__ import annotations
 
-from ai_core import quick, todos
+from ai_core import briefing, quick, todos
 from database import todo_store as store
 
 DOWN = "지금은 할 일 목록을 열지 못했어요. 잠시 뒤 다시 말해 주세요."
@@ -9,6 +9,8 @@ DOWN = "지금은 할 일 목록을 열지 못했어요. 잠시 뒤 다시 말�
 
 def wants(query: str, user_id: str) -> bool:
     """비서가 맡을 말인지. '1번 끝', '보고서 끝냈어'는 맞는 할 일이 있을 때만 (다른 이야기일 수 있다)."""
+    if briefing.is_briefing(query):
+        return True
     p = todos.parse(query, quick.now())
     if not p:
         return False
@@ -27,10 +29,12 @@ def _target(rows: list[dict], p: dict) -> dict | None:
     return rows[p["nth"] - 1] if 1 <= p["nth"] <= len(rows) else None
 
 
-def answer(query: str, user_id: str, is_private: bool) -> str:
+def answer(query: str, user_id: str, is_private: bool, workspace_id: str = "") -> str:
     if not is_private:                  # 팀 채널의 답은 팀원 모두에게 간다
         return todos.TEAM_NOTICE
     now = quick.now()
+    if briefing.is_briefing(query):
+        return briefing.text(brief(workspace_id, user_id))
     p = todos.parse(query, now) or {"action": "list", "range": ""}
     if p["action"] == "error":
         return p["text"]
@@ -58,6 +62,10 @@ def answer(query: str, user_id: str, is_private: bool) -> str:
     except Exception as e:
         print(f"🗒️ [비서] 저장소 오류: {type(e).__name__}")
         return DOWN
+
+
+def brief(workspace_id: str, user_id: str) -> dict:
+    return briefing.make(workspace_id, user_id, quick.now(), store.open_items)
 
 
 # ── 화면(할 일 칸)용 ──────────────────────────────────────────

@@ -18,6 +18,7 @@ class Feature(NamedTuple):
 
 FEATURES: tuple[Feature, ...] = (
     Feature("✅", "할 일·알림", "내일 3시에 회의 알려줘", True),
+    Feature("🌅", "오늘 브리핑", "오늘 브리핑 해줘", True),
     Feature("📅", "내가 한 일 돌아보기", "어제 내가 뭐 했지?", True),
     Feature("⚖️", "둘 중 골라 주기", "React랑 Vue 중 뭐가 나아?"),
     Feature("🗓️", "계획 짜기", "3개월 영어 공부 계획 짜줘"),
