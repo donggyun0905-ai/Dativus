@@ -140,3 +140,19 @@ pre code {
   font-size: inherit !important;
   white-space: pre !important;
 }
+
+/* 첫 화면 기능 카드, 답 아래 '이어서' 버튼 */
+.start-card {
+  display: flex; flex-direction: column; gap: 5px; text-align: left;
+  padding: 13px 14px; border: 1px solid #e3e3e3; border-radius: 12px;
+  background: #fff; cursor: pointer; font-family: inherit; min-width: 0;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.start-card:hover, .start-card:focus-visible { border-color: #6366f1; background: #f8f8ff; }
+.start-card-title { font-size: 13px; font-weight: 700; color: #111; }
+.start-card-say { font-size: 12px; color: #6b6b6b; line-height: 1.45; overflow-wrap: anywhere; }
+.next-step {
+  border: 1px solid #d5d5ea; background: #f8f8ff; color: #4338ca; border-radius: 16px;
+  padding: 5px 12px; font-size: 12px; cursor: pointer; font-family: inherit;
+}
+.next-step:hover, .next-step:focus-visible { border-color: #6366f1; }
