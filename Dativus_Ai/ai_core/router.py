@@ -18,6 +18,7 @@ workflow.add_node("general_agent", general_agent_node)
 # 내 기록 경로 (모델 없이 코드가 답하고, 뒷단 없이 끝)
 workflow.add_node("records_agent", records_agent_node)
 workflow.add_node("helper_agent", helper_agent_node)       # 할 일·알림 (모델 없음)
+workflow.add_node("erd_agent", erd_agent_node)             # 테이블 관계도 (모델은 이름만)
 
 # 코딩 경로
 workflow.add_node("code_search", code_search_node)
@@ -61,6 +62,7 @@ workflow.add_conditional_edges(
 workflow.add_edge("clarify", END)
 workflow.add_edge("records_agent", END)
 workflow.add_edge("helper_agent", END)
+workflow.add_edge("erd_agent", END)
 
 # ==========================================
 # 일반 대화 경로

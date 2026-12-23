@@ -35,6 +35,9 @@ CARDS: tuple[AgentCard, ...] = (
     AgentCard("helper_agent", "비서",
               "사용자의 할 일을 적고, 보여 주고, 정한 시각에 알려 달라는 말",
               entry="helper_agent", review="none", semantic=False, private=True),
+    AgentCard("erd_agent", "ERD",
+              "데이터베이스 테이블 관계도(ERD)를 그려 달라는 말, CREATE TABLE SQL을 그림으로 바꿔 달라는 말",
+              entry="erd_agent", review="none", semantic=False),
 )
 BY_NAME = {c.name: c for c in CARDS}
 NAMES = tuple(BY_NAME)

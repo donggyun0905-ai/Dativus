@@ -4,6 +4,8 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
 } from 'recharts';
 
+import ErdCard from './ErdCard';
+
 const PALETTE = ['#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#3b82f6', '#a78bfa'];
 
 function ChartWrapper({ accentColor, title, children }) {
@@ -235,6 +237,7 @@ function renderChart(chart) {
     case 'bar':       return <BarChartCard key={chart.id} chart={chart} />;
     case 'progress':  return <ProgressCard key={chart.id} chart={chart} />;
     case 'scorecard': return <ScorecardCard key={chart.id} chart={chart} />;
+    case 'erd':       return <ErdCard key={chart.id} chart={chart} />;
     case 'table':     return <TableCard key={chart.id} chart={chart} />;
     default:          return null;
   }
@@ -258,7 +261,7 @@ export default function CanvasArea({ isCanvasOpen, setIsCanvasOpen, canvasData, 
       backgroundColor: '#f7f8fc',
       overflow: 'hidden',
       borderLeft: isCanvasOpen ? '1px solid #e8e8ef' : 'none',
-      zIndex: 1, position: 'relative',
+      position: 'relative',
     }}>
       {/* 헤더 */}
       <div style={{
