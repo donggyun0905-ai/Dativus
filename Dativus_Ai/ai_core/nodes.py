@@ -18,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review
+from ai_core import active_model, answer_format, config_review, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review, sql_writer
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -810,7 +810,7 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
-    if agent in ("helper_agent", "erd_agent", "sql_agent", "flow_agent"):     # 할 일·ERD·SQL·데이터 흐름 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+    if agent in ("helper_agent", "erd_agent", "sql_agent", "flow_agent", "config_agent"):     # 할 일·ERD·SQL·데이터 흐름·설정 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
         return "general_agent"
     return agent
 
@@ -880,7 +880,7 @@ def encode_texts(texts: list[str]) -> np.ndarray:
 
 def has_own_path(query: str) -> bool:
     """전용 길이 있는 질문인지 (안내·ERD·기록·날짜·링크·비교·계획·추천). 도우미가 끼어들지 않는다."""
-    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or flow_review.is_flow(query) or records.is_records_query(query)
+    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or flow_review.is_flow(query) or config_review.is_config(query) or records.is_records_query(query)
                 or github_activity.is_direct(query) or quick.answer(query) is not None or read_link.link_to_read(query)
                 or local_only.kind_of("expert", query) in ("compare", "plan", "diff") or name_list.category(query))
 
@@ -956,10 +956,20 @@ def _supervisor(state):
         print("[Supervisor] 기능 안내 → 코드가 바로 답함")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
 
+    # --- 1단계: 설정(docker-compose·Kafka·ClickHouse 테이블)을 붙여 넣음 → 설정 담당. ClickHouse 정의를 일반 DB로 보지 않게 ERD·SQL보다 먼저 ---
+    if config_review.is_config(query):
+        print("[Supervisor] 설정 봐주기 → config_agent 직행")
+        return {"target_agent_name": "config_agent", "fallback_mode": False, "route_stage": "rule"}
+
     # --- 1단계: SQL 봐 달라는 말 → SQL 담당 (모델 없음). 테이블 정의가 함께 있어도 조회문이 있으면 이쪽 ---
     if sql_review.is_sql(query):
         print("[Supervisor] SQL 봐주기 → sql_agent 직행")
         return {"target_agent_name": "sql_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: 조회 SQL을 짜 달라는 말 → 코딩 담당 (거기서 스스로 검사하고 돌려 본다) ---
+    if sql_writer.wants(query):
+        print("[Supervisor] SQL 짜기 → coding_math_agent 직행")
+        return {"target_agent_name": "coding_math_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: ERD → 관계도 담당. 붙여 넣은 SQL이 길어도 다른 규칙이 가로채지 않게 먼저 본다 ---
     if erd.is_erd(query):
@@ -1868,6 +1878,25 @@ def _make_erd(query: str) -> dict:
     return data
 
 
+# SQL 초안: 온도 0, SQL 블록 하나만
+_sql_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=600, base_url=_ollama_url, keep_alive=_keep)
+
+
+def _write_sql(query: str, table_sql: str) -> str:
+    """SQL 짜 주기: 초안 → 검사·고치기 → 돌려 보기 (sql_writer.py). 화면에는 다 끝난 것만 보낸다."""
+    def ask(system: str, user: str) -> str:
+        text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        return text
+    def fill(system: str, user: str, form: dict) -> str:
+        text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], format=form, config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        return text
+    got = sql_writer.write(query, ask, table_sql, fill=fill)
+    print(f"🔎 [SQL 짜기] {'조립' if got['tries'] == 0 else str(got['tries']) + '번 씀'} · 고침 {len(got['done'])} · 남은 문제 {len(got['wrong'])} · 돌려 봄 {got['run']['ok']}")
+    return got["answer"]
+
+
 def erd_agent_node(state: AgentState):
     """ERD 담당 — SQL이 있으면 코드가 읽고, 없으면 로컬 모델이 테이블 이름만 채운다 (erd.py). 여기서 끝낸다."""
     query = state["query"]
@@ -1904,6 +1933,12 @@ def flow_agent_node(state: AgentState):
     return {"draft_answer": said, "final_answer": said, "dashboard_data": board, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
+def config_agent_node(state: AgentState):
+    """설정 담당 — docker-compose·Kafka·ClickHouse 테이블에서 탈이 날 곳을 짚는다 (config_review.py, 모델 없음). 비밀값은 답에 쓰지 않는다."""
+    text = config_review.answer(state["query"])
+    return {"draft_answer": text, "final_answer": text, "dashboard_data": config_review.dashboard(state["query"]), "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
 def helper_agent_node(state: AgentState):
     """비서 담당 — 할 일·알림. 답은 코드가 쓰고(helper.py) 여기서 끝낸다. 개인 자료라 외부 LLM을 거치지 않는다."""
     answer = helper.answer(state["query"], state.get("user_id", ""), bool(state.get("is_private")),
@@ -1917,6 +1952,12 @@ def coding_math_agent_node(state: AgentState):
     query = state["query"]
     if done := quick.answer(query):
         return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
+    if local_only.on() and not state.get("helper_rule") and sql_writer.wants(query):
+        try:
+            done = _write_sql(query, state.get("table_sql") or "")
+            return {"draft_answer": done, "limited": True}      # 뒤의 검수·말투가 SQL을 다시 쓰지 않게
+        except Exception as e:  # noqa: BLE001 — 안 되면 예전 길로
+            print(f"🔎 [SQL 짜기] 실패 → 보통 답: {type(e).__name__}")
     history_str = format_history(state.get("history", []))
     fallback_mode = state.get("fallback_mode", False)
     # 짧고 쉬운 코딩·수학 질문은 작은 모델로 (MODEL_TIERS=on일 때만)

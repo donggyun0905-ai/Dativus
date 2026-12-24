@@ -221,6 +221,14 @@ class _Select:
                 return True
         return None
 
+    def key(self, alias: str) -> str:
+        """짝이 있을 때만 채워지는 칸: 기본 키, 모르면 이은 칸, 그것도 모르면 id."""
+        if t := self.table(alias):
+            if pk := next((c["name"] for c in t["columns"] if c.get("pk")), ""):
+                return pk
+        joined = [sorted(cb)[0] for (a, b), (_ca, cb) in self.edges.items() if b == alias]
+        return joined[0] if joined and self.table(alias) else "id"
+
     def one_row(self) -> bool:
         """키를 값으로 정해서 한 행만 나오는 조회인가."""
         fixed: dict[str, set[str]] = {}
@@ -274,7 +282,7 @@ def _group_names(sel: exp.Select, group: exp.Group) -> set[str]:
 # ── 규칙 ──────────────────────────────────────────────────────
 
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_COUNTED = re.compile(r"(?:^|_)(?:stock|inventory|balance|remaining|remain|points?|seats_left)(?:$|_)|재고|잔액|잔여")
+_COUNTED = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|remain|available|points?|credits?|seats_left)(?:$|_)|재고|잔액|잔여")
 
 
 def _next_day(day: str) -> str:
@@ -282,6 +290,10 @@ def _next_day(day: str) -> str:
         return str(dt.date.fromisoformat(day) + dt.timedelta(days=1))
     except ValueError:
         return "다음 날"
+
+
+def _month_end(day: str) -> bool:
+    return _next_day(day).endswith("-01")
 
 
 def _day(node) -> str:
@@ -300,9 +312,14 @@ def review(sql: str, *context: str) -> list[Finding]:
     return _look(sql, *context)[0]
 
 
-def _look(sql: str, *context: str) -> tuple[list[Finding], bool]:
-    """(찾은 것, 관계를 이름으로 짐작했나)"""
-    trees, dialect = parse(sql)
+# 고친 조각을 그 자리에 그대로 끼우면 되는 것 (sql_writer가 스스로 짠 SQL을 고칠 때 쓴다)
+SWAPS = ("NULL은 `=`로", "마지막 날의 자료가", "마지막 하루가", "그날 0시 정각", "글자 칸을 숫자와", "하나도 없는 쪽이", "개수가 불어나요")
+
+
+def _look(sql: str, *context: str, trees: list | None = None, dialect: str | None = None, swaps: list | None = None) -> tuple[list[Finding], bool]:
+    """(찾은 것, 관계를 이름으로 짐작했나). swaps를 주면 (바꿀 노드, 고친 조각, 무엇이)를 담는다."""
+    if trees is None:
+        trees, dialect = parse(sql)
     tables = _schema(*context, sql)
     out: list[Finding] = []
     guessed = False
@@ -313,6 +330,8 @@ def _look(sql: str, *context: str) -> tuple[list[Finding], bool]:
 
     def add(level, where, what, when, fix, why):
         out.append(Finding(level, show(where), what, when, fix, why))
+        if swaps is not None and isinstance(where, exp.Expression) and any(s in what for s in SWAPS):
+            swaps.append((where, fix, what))
 
     raw = re.compile(r"\$\{[^}]*\}|(?<![{#$])\{\w+\}(?!\})")
     value_at = re.compile(r"(?:[=<>]|\bLIKE|\bIN\s*\(|\bVALUES\s*\([^)]*)\s*'?%?$", re.I)
@@ -490,7 +509,7 @@ def _joins(s: _Select, add):
             star = next((x for x in _own_aggs(sel) if isinstance(x, exp.Count) and isinstance(x.this, exp.Star)), None)
             if star is not None and len(s.joins) == 1:
                 add("위험", star, "하나도 없는 쪽이 0이 아니라 1로 세어져요", f"`{s.names[a]}`가 하나도 없어도 LEFT JOIN은 빈 줄을 하나 남기고, COUNT(*)는 그 줄도 세요.",
-                    f"COUNT({a}.id)", "COUNT(칸)은 비어 있는 값을 세지 않아요. 짝이 있을 때만 채워지는 칸을 고르세요.")
+                    f"COUNT({a}.{s.key(a)})", "COUNT(칸)은 비어 있는 값을 세지 않아요. 짝이 있을 때만 채워지는 칸을 고르세요.")
     # 이어지지 않은 테이블
     names = [a for a in s.sources if isinstance(s.sources[a], (exp.Table, exp.Select))]
     crossed = any((j.kind or "").upper() == "CROSS" or (j.method or "").upper() == "NATURAL" or isinstance(j.this, (exp.Lateral, exp.Unnest)) for j in s.joins)
@@ -541,6 +560,8 @@ def _filters(s: _Select, dialect, add):
                     add("위험", c, "마지막 날의 자료가 빠져요", f"'{hi}'는 그날 0시 0분을 뜻해서, 그날 낮에 생긴 자료가 들어오지 않아요.", f"{n} < '{_next_day(hi)}'", "끝나는 날의 다음 날 '미만'으로 적으면 빠짐없이 들어와요.")
                 elif stamp and isinstance(c, exp.EQ) and (day := _day(right)):
                     add("위험", c, "그날 0시 정각의 자료만 나와요", "시각까지 있는 칸이라 '그날 전체'가 아니라 0시 0분 0초와만 같아요. 거의 늘 0건이 나와요.", f"{n} >= '{day}' AND {n} < '{_next_day(day)}'", "하루를 뽑을 때는 시작과 끝을 범위로 적어요.")
+                if isinstance(c, exp.LT) and left is c.this and (hi := _day(right)) and _month_end(hi) and any(isinstance(o, exp.GTE) and o.this == left and _day(o.expression).endswith("-01") for o in conds):
+                    add("위험", c, "마지막 하루가 빠져요", f"`<`는 그날을 넣지 않아서 {hi} 하루치가 통째로 빠져요. 월말 매출이 모자라요.", f"{n} < '{_next_day(hi)}'", "한 달은 '1일 이상, 다음 달 1일 미만'으로 적으면 28일이든 31일이든 틀릴 일이 없어요. 일부러 마지막 날을 뺀 것이면 넘어가세요.")
                 if info and isinstance(c, exp.EQ) and isinstance(right, exp.Literal) and not right.is_string and _TEXTY.match((info.get("type") or "").upper()):
                     add("주의", c, "글자 칸을 숫자와 비교해요", "MySQL은 모든 행을 숫자로 바꿔 보느라 인덱스를 못 쓰고, PostgreSQL은 오류가 나요. '010…'의 앞자리 0도 사라져요.", f"{n} = '{right.this}'", "칸의 타입과 같은 모양으로 적어야 인덱스를 그대로 써요.")
             # 칸을 함수로 감쌈
@@ -588,6 +609,11 @@ def _groups(s: _Select, dialect, add):
             add("주의" if any(s.unique(h, c) for h, c in by_home.items() if h) else "위험", loose, f"`{loose.name}`을 묶지 않고 꺼내요", "PostgreSQL·Oracle은 오류가 나고, 설정이 느슨한 MySQL은 묶음 안의 아무 값이나 하나 줘요. 볼 때마다 이름이 바뀔 수 있어요.",
                 f"GROUP BY {', '.join([*(k.sql(dialect=dialect) for k in keys), loose.sql(dialect=dialect)])}", "여러 줄을 한 줄로 묶을 때는, 어느 값을 보여 줄지 정해 줘야 해요. 묶는 칸에 넣거나 MAX() 등으로 고르세요.")
             break
+        # 이름으로만 묶음
+        plain = [k for k in keys if isinstance(k, exp.Column)]
+        if aggs and len(plain) == len(keys) == 1 and re.search(r"^(?:name|user_?name|full_?name|nickname|이름)$|_name$", plain[0].name.lower()) and (h := s.home(plain[0])) and s.base(h) and re.search(r"user|member|customer|patient|student|employee|author|회원|고객|사용자", s.names[h].lower()) \
+                and not s.unique(h, {plain[0].name.lower()}):
+            add("주의", f"GROUP BY {plain[0].sql(dialect=dialect)}", "이름이 같은 사람이 하나로 합쳐져요", "'김민수'가 두 명이면 두 사람의 횟수와 금액이 한 줄에 더해져요.", f"GROUP BY {h}.id, {plain[0].sql(dialect=dialect)}", "사람은 이름이 아니라 번호(기본 키)로 구별해야 해요. 이름은 보여 주기만 하세요.")
     if having := sel.args.get("having"):
         shown = {p.alias.lower() for p in sel.expressions if p.alias}
         for c in _conj(having.this):

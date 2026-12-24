@@ -148,6 +148,8 @@ def parse_ddl(sql: str) -> dict:
 
 def _singular(name: str) -> str:
     n = name.lower()
+    if re.search(r"(?:mov|cook|zomb|calor|rook|ser)ies$", n):      # movies는 movy가 아니다
+        return n if n.endswith("series") else n[:-1]
     if n.endswith("ies") and len(n) > 4:
         return n[:-3] + "y"
     if re.search(r"(?:ss|x|ch|sh)es$", n):

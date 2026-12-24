@@ -20,6 +20,10 @@ _ORDER = re.compile(r"^(?:orders?|purchases?|carts?|sales|주문|구매|장바�
 _PEOPLE = re.compile(r"^(?:users?|members?|customers?|accounts?|회원|사용자|고객)$")
 _BOOKING = re.compile(r"reserv|booking|appointment|schedule|ticket|예약|예매")
 _TRACE = re.compile(r"log|history|event|usage|outbox|audit|이력|기록|로그")      # 쌓기만 하는 기록: 같은 짝이 여러 번 나오고 바뀌지 않는 것이 맞다
+_RENTAL = re.compile(r"rental|rent(?:s|$)|loan|borrow|lending|checkouts?$|대여|대출")
+_PLACE = re.compile(r"station|place|branch|store|shop|location|warehouse|zone|대여소|지점|장소")
+_LEFT = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|available|points?|credits?|seats_left)(?:_(?:quantity|count|qty|amount|balance))?$|재고|잔액|잔여|포인트")
+_CODE = re.compile(r"^(?:coupon_?|promo_?|invite_?|voucher_?)?code$|^(?:sku|isbn|serial_(?:no|number)|order_(?:no|number)|쿠폰번호|주문번호)$")
 _RESERVED = frozenset("order user group table select index key desc asc column check default rank row condition".split())
 
 
@@ -109,6 +113,15 @@ def review(erd: dict) -> list[Finding]:
                 add("위험", name, slot[-1], "같은 시간에 두 사람이 예약될 수 있어요", "두 사람이 거의 동시에 누르면 둘 다 '비어 있음'을 보고 둘 다 저장돼요. 코드에서 먼저 확인해도 막지 못해요.",
                     f"ALTER TABLE {name} ADD UNIQUE ({', '.join(slot)});", "동시에 들어오는 요청은 DB의 제약만 확실히 막아요. 취소한 예약이나 시간이 겹치는 예약까지 다루려면 따로 더 필요해요.")
 
+        # 빌려 간 것을 또 빌려 줌
+        if (thing := _lent(erd, t)) and not _guarded(t, [thing]):
+            back = _has(t, _BACK)
+            add("위험", name, thing, f"같은 {_things(erd, name, thing)} 하나를 두 사람이 동시에 빌릴 수 있어요", "두 사람이 거의 동시에 누르면 둘 다 '빌릴 수 있음'을 보고 둘 다 저장돼요. 하나뿐인 물건에 빌린 기록이 두 줄 생겨요.",
+                f"CREATE UNIQUE INDEX one_open_{name} ON {name} ({thing}) WHERE {back} IS NULL;  -- PostgreSQL", f"아직 돌려주지 않은 기록({back}이 빈 것)은 물건 하나에 한 줄뿐이라고 DB가 지키게 해요. MySQL은 WHERE가 없어서, 물건 테이블을 `UPDATE … SET status='rented' WHERE id=? AND status='free'`로 먼저 바꾸고 1행이 바뀌었을 때만 빌려 줘요.")
+        code = _has(t, _CODE)
+        if code and not _guarded(t, [code]) and not any(any(x.lower() == code.lower() for x in u) for u in t.get("uniques", [])) and not re.search(r"item|line|detail|내역", low) and not _TRACE.search(low):
+            add("주의", name, code, f"같은 {code}가 두 개 생길 수 있어요", f"{code} 하나를 찾았는데 두 줄이 나와요. 어느 쪽을 쓸지 몰라서 할인이나 처리가 엉뚱한 데 붙어요.", f"ALTER TABLE {name} ADD UNIQUE ({code});", "사람이 쓰거나 보여 주는 번호는 하나뿐임을 DB가 지키게 하세요. 겹쳐도 되는 분류 코드면 넘어가도 돼요.")
+
         for c in cols:
             n, ty = c["name"], (c.get("type") or "").upper()
             l = n.lower()
@@ -124,7 +137,7 @@ def review(erd: dict) -> list[Finding]:
             if re.search(r"resident|ssn|jumin|card_?(?:no|num|number)$|cvc|cvv|주민|카드번호", l):
                 add("위험", name, n, "그대로 저장하면 안 되는 개인정보예요", "법으로 저장이 막히거나 암호화가 의무인 정보라, 유출되면 책임이 커요.",
                     "저장하지 말고 결제사·본인확인 업체가 주는 토큰만 저장하기", "안 가진 정보는 새지도 않아요.")
-            if (re.search(r"(?:_ids|_list)$|^(?:tags|categories|images|options|hobbies)$", l) and _TEXTY.match(ty)):
+            if (re.search(r"(?:_ids|_list|_urls|_tags|_names|_images|_photos)$|^(?:tags|categories|images|photos|urls|links|files|attachments|options|hobbies)$", l) and _TEXTY.match(ty)):
                 add("주의", name, n, "한 칸에 여러 값을 넣으려는 것 같아요", f"'1,5,12'처럼 넣으면 5가 든 행만 찾거나 5를 지우기가 어렵고, 없는 번호가 들어가도 몰라요.",
                     f"CREATE TABLE {name}_{re.sub(r'_(ids|list)$', '', l)} (…);  -- 값 하나에 한 줄", "한 칸에는 값 하나. 제1정규형이라고 불러요.")
             if c.get("fk") and c["fk"] in tables and ty:
@@ -134,8 +147,8 @@ def review(erd: dict) -> list[Finding]:
                     declared = any(r["from"] == name and r["column"] == n and not r["guess"] for r in erd["relations"])
                     add("위험" if declared else "주의", name, n, f"가리키는 쪽과 타입이 달라요 ({kind(ty)} → {c['fk']}.{pk['name']} {kind(pk['type'])})", "외래 키가 안 만들어지거나, 번호가 21억을 넘는 날 저장이 멈춰요." if "INT" in kind(ty) else "외래 키가 안 만들어지고, 조인할 때마다 타입을 바꾸느라 느려져요.",
                         f"{n} {pk['type'].upper()}", "이어지는 두 칸은 타입이 똑같아야 해요.")
-            if l in ("stock", "stock_quantity", "inventory", "재고") and not c.get("check"):
-                add("주의", name, n, "재고가 0 아래로 내려갈 수 있어요", "마지막 한 개를 두 사람이 동시에 사면 둘 다 성공하고 재고가 -1이 돼요.",
+            if _LEFT.search(l) and re.match(r"(?:BIG|SMALL|TINY|MEDIUM)?INT|DEC|NUM|FLOAT|DOUBLE|REAL|$", ty) and "UNSIGNED" not in ty and not c.get("check") and not _TRACE.search(low):
+                add("주의", name, n, f"{'재고' if re.search('stock|inventory|재고', l) else n}가 0 아래로 내려갈 수 있어요", "마지막 하나를 두 사람이 동시에 쓰면 둘 다 성공하고 -1이 돼요.",
                     f"ALTER TABLE {name} ADD CHECK ({n} >= 0);  -- 뺄 때는 UPDATE … WHERE {n} >= 수량", "'읽고 나서 빼기'는 동시에 오면 깨져요. DB가 한 번에 확인하고 빼게 하세요.")
             if re.fullmatch(r"(?:.*_)?(?:status|state)", l) and _TEXTY.match(ty) and not c.get("check"):
                 add("제안", name, n, "아무 글자나 들어갈 수 있는 상태 칸이에요", "'paid'와 'PAID', '결제완료'가 섞이면 집계에서 조용히 빠져요.",
@@ -188,8 +201,27 @@ def review(erd: dict) -> list[Finding]:
     for f in sorted(out, key=lambda f: LEVELS.index(f.level)):
         if (f.table, f.what) not in seen:
             seen.add((f.table, f.what))
-            uniq.append(f)
+            also = list(dict.fromkeys(x.column for x in out if (x.table, x.what) == (f.table, f.what) and x.column != f.column))
+            uniq.append(f._replace(when=f.when + (f" (`{'`, `'.join(also[:3])}`도 같아요)" if also else "")))
     return uniq
+
+
+_BACK = re.compile(r"^(?:end|ended|return|returned|finish|finished|closed|completed)_(?:at|date|time|on)$|반납")
+
+
+def _lent(erd: dict, t: dict) -> str:
+    """빌려 가고 돌려받는 테이블에서, 한 번에 한 사람만 쓸 수 있는 물건을 가리키는 칸. 아니면 빈 글자."""
+    low = t["name"].lower()
+    if not _RENTAL.search(low) or _TRACE.search(low) and not re.search(r"record|기록$", low) or _PLACE.search(low) or not _has(t, _BACK):
+        return ""
+    things = [r["column"] for r in erd["relations"] if r["from"] == t["name"] and not _PEOPLE.match(r["to"].lower()) and not _PLACE.search(r["to"].lower()) and r["to"] != t["name"]
+              and not re.search(r"pay|coupon|plan|policy|order|결제|쿠폰|요금", r["to"].lower())]
+    return things[0] if len(things) == 1 else ""
+
+
+def _things(erd: dict, table: str, column: str) -> str:
+    to = next(r["to"] for r in erd["relations"] if r["from"] == table and r["column"] == column)
+    return next((t.get("label") for t in erd["tables"] if t["name"] == to), "") or re.sub(r"s$", "", to)
 
 
 def _booking_slot(erd: dict, t: dict) -> list[str] | None:

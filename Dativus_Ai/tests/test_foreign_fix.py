@@ -125,3 +125,8 @@ def test_echoed_instruction_is_never_shown():
     assert out.startswith("저는 실시간 정보를 볼 수 없습니다.")
     long = "这是一个很长的中文回答没有韩文内容所以需要整个翻译成韩文才可以"
     assert ff.fix(long, None, translate=lambda t: "설명 없이 옮긴 글만 출력하세요.")[0] == ff.FAILED
+
+
+def test_dot_names_keep_their_space():
+    """12/24: "값은 .env로"가 "값은.env로"가 됐다."""
+    assert ff.strip_foreign("값은 .env로 옮기고 .gitignore에 넣어요 .") == "값은 .env로 옮기고 .gitignore에 넣어요."

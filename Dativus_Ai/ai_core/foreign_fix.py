@@ -45,7 +45,7 @@ def strip_foreign(text: str) -> str:
             chunk = FOREIGN_RE.sub("", chunk)
             chunk = re.sub(r"[。，、]", lambda m: {"。": ".", "，": ",", "、": ","}[m.group(0)], chunk)
             chunk = re.sub(r"[ \t]{2,}", " ", chunk)
-            chunk = re.sub(r" +([.,!?])", r"\1", chunk)
+            chunk = re.sub(r" +([.,!?])(?![A-Za-z0-9])", r"\1", chunk)      # ` .env`, ` .5`의 점은 문장부호가 아니다
             chunk = re.sub(r",\s*\.", ".", chunk)          # "있습니다.," / ",。" 지운 자리
             chunk = re.sub(r"\.\s*,", ".", chunk)
         parts.append(chunk)

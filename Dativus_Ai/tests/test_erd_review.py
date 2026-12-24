@@ -39,6 +39,11 @@ CASES = [
     ("재고", "CREATE TABLE products (id INT PRIMARY KEY, stock INT, updated_at TIMESTAMP);", "0 아래", "CREATE TABLE products (id INT PRIMARY KEY, stock INT CHECK (stock >= 0), updated_at TIMESTAMP);"),
     ("상태 글자", "CREATE TABLE a (id INT PRIMARY KEY, status VARCHAR(20), updated_at TIMESTAMP);", "아무 글자", "CREATE TABLE a (id INT PRIMARY KEY, status VARCHAR(20), updated_at TIMESTAMP, CHECK (status IN ('a','b')));"),
     ("이메일 중복", "CREATE TABLE users (id INT PRIMARY KEY, email TEXT);", "두 번 가입", "CREATE TABLE users (id INT PRIMARY KEY, email TEXT); ALTER TABLE users ADD CONSTRAINT u UNIQUE (email);"),
+    # 아래는 12/24 성능 시험(공유 자전거)에서 놓친 것
+    ("빌려 간 것을 또", USERS + "CREATE TABLE bikes (id BIGINT PRIMARY KEY); CREATE TABLE rentals (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES users(id), bike_id BIGINT REFERENCES bikes(id), started_at TIMESTAMP, ended_at TIMESTAMP);", "동시에 빌릴 수", USERS + "CREATE TABLE bikes (id BIGINT PRIMARY KEY); CREATE TABLE rentals (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES users(id), bike_id BIGINT REFERENCES bikes(id), started_at TIMESTAMP, ended_at TIMESTAMP); CREATE UNIQUE INDEX one ON rentals (bike_id) WHERE ended_at IS NULL;"),
+    ("사진 주소 여러 개", "CREATE TABLE reports (id BIGINT PRIMARY KEY, photo_urls TEXT);", "한 칸에 여러 값", "CREATE TABLE reports (id BIGINT PRIMARY KEY, photo_url TEXT);"),
+    ("남은 자전거 수", "CREATE TABLE stations (id BIGINT PRIMARY KEY, bikes_available INT, updated_at TIMESTAMP);", "0 아래", "CREATE TABLE stations (id BIGINT PRIMARY KEY, bikes_available INT CHECK (bikes_available >= 0), is_available BOOLEAN, updated_at TIMESTAMP);"),
+    ("쿠폰 코드", "CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(30));", "같은 code가", "CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(30) UNIQUE);"),
     ("예약어", "CREATE TABLE `order` (id INT PRIMARY KEY);", "이미 쓰는 낱말", "CREATE TABLE orders (id INT PRIMARY KEY);"),
     ("외래 키 빠짐", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT);", "외래 키가 없", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT REFERENCES users(id));"),
     ("서로 물림", "CREATE TABLE a (id INT PRIMARY KEY, b_id INT REFERENCES b(id)); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id));", "서로를 가리켜", "CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id));"),
@@ -148,3 +153,8 @@ def test_stay_starts_on_a_day():
 @pytest.mark.parametrize("said,yes", [("이 테이블 설계 봐줘", True), ("이 구조 문제 없을까?", True), ("이거 괜찮아?", True), ("이 SQL 왜 오류나?", False), ("이거 실행하면 에러 나는데 봐줘", False)])
 def test_review_request(said, yes):
     assert erd.is_erd(said + "\n" + USERS) is yes
+
+
+def test_same_problem_names_every_column():
+    f = next(f for f in er.review(erd.parse_ddl("CREATE TABLE a (id BIGINT PRIMARY KEY, started_at VARCHAR(30), ended_at VARCHAR(30));")) if "글자로 저장" in f.what)
+    assert "ended_at" in f.when
