@@ -18,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, config_review, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review
+from ai_core import active_model, answer_format, config_review, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review, sql_writer
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -966,6 +966,11 @@ def _supervisor(state):
         print("[Supervisor] SQL 봐주기 → sql_agent 직행")
         return {"target_agent_name": "sql_agent", "fallback_mode": False, "route_stage": "rule"}
 
+    # --- 1단계: 조회 SQL을 짜 달라는 말 → 코딩 담당 (거기서 스스로 검사하고 돌려 본다) ---
+    if sql_writer.wants(query):
+        print("[Supervisor] SQL 짜기 → coding_math_agent 직행")
+        return {"target_agent_name": "coding_math_agent", "fallback_mode": False, "route_stage": "rule"}
+
     # --- 1단계: ERD → 관계도 담당. 붙여 넣은 SQL이 길어도 다른 규칙이 가로채지 않게 먼저 본다 ---
     if erd.is_erd(query):
         print("[Supervisor] ERD → erd_agent 직행")
@@ -1873,6 +1878,25 @@ def _make_erd(query: str) -> dict:
     return data
 
 
+# SQL 초안: 온도 0, SQL 블록 하나만
+_sql_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=600, base_url=_ollama_url, keep_alive=_keep)
+
+
+def _write_sql(query: str, table_sql: str) -> str:
+    """SQL 짜 주기: 초안 → 검사·고치기 → 돌려 보기 (sql_writer.py). 화면에는 다 끝난 것만 보낸다."""
+    def ask(system: str, user: str) -> str:
+        text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        return text
+    def fill(system: str, user: str, form: dict) -> str:
+        text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], format=form, config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        return text
+    got = sql_writer.write(query, ask, table_sql, fill=fill)
+    print(f"🔎 [SQL 짜기] {'조립' if got['tries'] == 0 else str(got['tries']) + '번 씀'} · 고침 {len(got['done'])} · 남은 문제 {len(got['wrong'])} · 돌려 봄 {got['run']['ok']}")
+    return got["answer"]
+
+
 def erd_agent_node(state: AgentState):
     """ERD 담당 — SQL이 있으면 코드가 읽고, 없으면 로컬 모델이 테이블 이름만 채운다 (erd.py). 여기서 끝낸다."""
     query = state["query"]
@@ -1928,6 +1952,12 @@ def coding_math_agent_node(state: AgentState):
     query = state["query"]
     if done := quick.answer(query):
         return {"draft_answer": done, "limited": True, "evidence": [_code_evidence(done)]}
+    if local_only.on() and not state.get("helper_rule") and sql_writer.wants(query):
+        try:
+            done = _write_sql(query, state.get("table_sql") or "")
+            return {"draft_answer": done, "limited": True}      # 뒤의 검수·말투가 SQL을 다시 쓰지 않게
+        except Exception as e:  # noqa: BLE001 — 안 되면 예전 길로
+            print(f"🔎 [SQL 짜기] 실패 → 보통 답: {type(e).__name__}")
     history_str = format_history(state.get("history", []))
     fallback_mode = state.get("fallback_mode", False)
     # 짧고 쉬운 코딩·수학 질문은 작은 모델로 (MODEL_TIERS=on일 때만)

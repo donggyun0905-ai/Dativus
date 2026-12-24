@@ -221,6 +221,14 @@ class _Select:
                 return True
         return None
 
+    def key(self, alias: str) -> str:
+        """짝이 있을 때만 채워지는 칸: 기본 키, 모르면 이은 칸, 그것도 모르면 id."""
+        if t := self.table(alias):
+            if pk := next((c["name"] for c in t["columns"] if c.get("pk")), ""):
+                return pk
+        joined = [sorted(cb)[0] for (a, b), (_ca, cb) in self.edges.items() if b == alias]
+        return joined[0] if joined and self.table(alias) else "id"
+
     def one_row(self) -> bool:
         """키를 값으로 정해서 한 행만 나오는 조회인가."""
         fixed: dict[str, set[str]] = {}
@@ -304,9 +312,14 @@ def review(sql: str, *context: str) -> list[Finding]:
     return _look(sql, *context)[0]
 
 
-def _look(sql: str, *context: str) -> tuple[list[Finding], bool]:
-    """(찾은 것, 관계를 이름으로 짐작했나)"""
-    trees, dialect = parse(sql)
+# 고친 조각을 그 자리에 그대로 끼우면 되는 것 (sql_writer가 스스로 짠 SQL을 고칠 때 쓴다)
+SWAPS = ("NULL은 `=`로", "마지막 날의 자료가", "마지막 하루가", "그날 0시 정각", "글자 칸을 숫자와", "하나도 없는 쪽이", "개수가 불어나요")
+
+
+def _look(sql: str, *context: str, trees: list | None = None, dialect: str | None = None, swaps: list | None = None) -> tuple[list[Finding], bool]:
+    """(찾은 것, 관계를 이름으로 짐작했나). swaps를 주면 (바꿀 노드, 고친 조각, 무엇이)를 담는다."""
+    if trees is None:
+        trees, dialect = parse(sql)
     tables = _schema(*context, sql)
     out: list[Finding] = []
     guessed = False
@@ -317,6 +330,8 @@ def _look(sql: str, *context: str) -> tuple[list[Finding], bool]:
 
     def add(level, where, what, when, fix, why):
         out.append(Finding(level, show(where), what, when, fix, why))
+        if swaps is not None and isinstance(where, exp.Expression) and any(s in what for s in SWAPS):
+            swaps.append((where, fix, what))
 
     raw = re.compile(r"\$\{[^}]*\}|(?<![{#$])\{\w+\}(?!\})")
     value_at = re.compile(r"(?:[=<>]|\bLIKE|\bIN\s*\(|\bVALUES\s*\([^)]*)\s*'?%?$", re.I)
@@ -494,7 +509,7 @@ def _joins(s: _Select, add):
             star = next((x for x in _own_aggs(sel) if isinstance(x, exp.Count) and isinstance(x.this, exp.Star)), None)
             if star is not None and len(s.joins) == 1:
                 add("위험", star, "하나도 없는 쪽이 0이 아니라 1로 세어져요", f"`{s.names[a]}`가 하나도 없어도 LEFT JOIN은 빈 줄을 하나 남기고, COUNT(*)는 그 줄도 세요.",
-                    f"COUNT({a}.id)", "COUNT(칸)은 비어 있는 값을 세지 않아요. 짝이 있을 때만 채워지는 칸을 고르세요.")
+                    f"COUNT({a}.{s.key(a)})", "COUNT(칸)은 비어 있는 값을 세지 않아요. 짝이 있을 때만 채워지는 칸을 고르세요.")
     # 이어지지 않은 테이블
     names = [a for a in s.sources if isinstance(s.sources[a], (exp.Table, exp.Select))]
     crossed = any((j.kind or "").upper() == "CROSS" or (j.method or "").upper() == "NATURAL" or isinstance(j.this, (exp.Lateral, exp.Unnest)) for j in s.joins)

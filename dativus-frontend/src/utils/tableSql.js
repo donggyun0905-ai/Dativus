@@ -2,7 +2,7 @@ const LIMIT = 40000;   // Dativus_Ai/main.py의 table_sql 길이 제한과 같�
 
 /** SQL을 물을 때, 앞 대화에서 내가 붙여 넣은 CREATE TABLE. 대화 기록은 400자로 잘려 가서 따로 온전히 보낸다. 없으면 빈 글자 */
 export function tableSql(messages, query) {
-  if (!/\b(?:SELECT|UPDATE|DELETE|INSERT|MERGE)\b/i.test(query || '')) return '';
+  if (!/\b(?:SELECT|UPDATE|DELETE|INSERT|MERGE|SQL|QUERY)(?![A-Za-z])|쿼리/i.test(query || '')) return '';      // SQL을 봐 달라거나 짜 달라는 말
   const found = [];
   let size = 0;
   for (const m of [...(messages || [])].reverse()) {

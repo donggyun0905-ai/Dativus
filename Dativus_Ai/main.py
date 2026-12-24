@@ -676,7 +676,8 @@ async def chat_with_ai_stream(
         # 문장마다 출처: 답의 사실 문장을 이번에 본 자료와 코드로 맞춰 보고 화면에 알린다
         # (할 일·기능 안내처럼 코드가 쓴 목록에는 붙이지 않는다)
         if (current_final_answer and not clarify_text and not current_multi_agent_responses
-                and routed_agent not in ("helper_agent", "erd_agent", "sql_agent", "flow_agent", "config_agent") and not _guide.is_help(body.query)):
+                and routed_agent not in ("helper_agent", "erd_agent", "sql_agent", "flow_agent", "config_agent") and not _guide.is_help(body.query)
+                and not (routed_agent == "coding_math_agent" and _sql_writer.wants(body.query))):
             try:
                 cites = await asyncio.to_thread(_cite_answer, _clean_final_answer(current_final_answer),
                                                 cite_sources, body.query)
@@ -1218,6 +1219,7 @@ async def memory_day(req: DayActivityRequest, request: Request):
 # ── 비서: 할 일·알림 (개인 자료, 토큰의 user_id 것만) ─────────────────────────
 from ai_core import helper as _helper
 from ai_core import guide as _guide
+from ai_core import sql_writer as _sql_writer
 from ai_core import helper_lab as _helper_lab
 
 _helper_lab.start()   # 뒤에서 도우미 초안을 시험한다 (개인 모드에서만)
