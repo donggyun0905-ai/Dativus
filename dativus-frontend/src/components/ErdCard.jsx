@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { layoutErd, issueMarks, BOX_W, HEAD_H, ROW_H } from '../utils/erdLayout';
+import IssueList from './IssueList';
+import { ISSUE_COLOR as COLOR } from '../utils/issueColor';
 
 const LINE = '#64748b';
-const COLOR = { 위험: '#dc2626', 주의: '#ca8a04', 제안: '#2563eb' };
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 function ErdSvg({ chart, svgRef, zoom, picked }) {
@@ -81,19 +82,8 @@ export default function ErdCard({ chart }) {
       </div>
       {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} picked={picked} /></div>}
       {legend}
-      {chart.issues?.length > 0 && (
-        <div className="erd-issues">
-          <strong>이렇게 하면 문제가 생길 수 있어요 {chart.issues.length}개</strong>
-          {chart.issues.map((f, i) => (
-            <details key={i} onToggle={e => setPicked(e.currentTarget.open ? f.table : '')}>
-              <summary><span style={{ color: COLOR[f.level] }}>● {f.level}</span> <code>{f.column ? `${f.table}.${f.column}` : f.table}</code> {f.what}</summary>
-              <p>{f.when}</p>
-              <pre>{f.fix}</pre>
-              <p className="erd-why">{f.why}</p>
-            </details>
-          ))}
-        </div>
-      )}
+      <IssueList issues={chart.issues} title="이렇게 하면 문제가 생길 수 있어요" onPick={f => setPicked(f?.table || '')}
+        where={f => (f.column ? `${f.table}.${f.column}` : f.table)} />
       {big && (
         <div role="dialog" aria-modal="true" aria-label={chart.title} onKeyDown={e => { if (e.key === 'Escape') setBig(false); }}
           style={{ position: 'fixed', inset: 0, zIndex: 3000, background: '#fff', display: 'flex', flexDirection: 'column' }}>

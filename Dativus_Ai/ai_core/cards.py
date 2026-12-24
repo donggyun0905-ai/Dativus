@@ -41,6 +41,9 @@ CARDS: tuple[AgentCard, ...] = (
     AgentCard("sql_agent", "SQL 봐주기",
               "붙여 넣은 SQL에 틀린 답이 나오거나 느려질 곳이 있는지 봐 달라는 말",
               entry="sql_agent", review="none", semantic=False),
+    AgentCard("flow_agent", "데이터 흐름 봐주기",
+              "Kafka·Airflow·ClickHouse 등으로 만들려는 데이터 흐름에서 빠진 것을 봐 달라는 말",
+              entry="flow_agent", review="none", semantic=False),
 )
 BY_NAME = {c.name: c for c in CARDS}
 NAMES = tuple(BY_NAME)

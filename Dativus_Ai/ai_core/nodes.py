@@ -18,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, erd, erd_review, guide, helper, own_helpers, plan_table, sql_review
+from ai_core import active_model, answer_format, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -810,7 +810,7 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
-    if agent in ("helper_agent", "erd_agent", "sql_agent"):     # 할 일·ERD·SQL 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+    if agent in ("helper_agent", "erd_agent", "sql_agent", "flow_agent"):     # 할 일·ERD·SQL·데이터 흐름 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
         return "general_agent"
     return agent
 
@@ -880,7 +880,7 @@ def encode_texts(texts: list[str]) -> np.ndarray:
 
 def has_own_path(query: str) -> bool:
     """전용 길이 있는 질문인지 (안내·ERD·기록·날짜·링크·비교·계획·추천). 도우미가 끼어들지 않는다."""
-    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or records.is_records_query(query)
+    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or flow_review.is_flow(query) or records.is_records_query(query)
                 or github_activity.is_direct(query) or quick.answer(query) is not None or read_link.link_to_read(query)
                 or local_only.kind_of("expert", query) in ("compare", "plan", "diff") or name_list.category(query))
 
@@ -965,6 +965,11 @@ def _supervisor(state):
     if erd.is_erd(query):
         print("[Supervisor] ERD → erd_agent 직행")
         return {"target_agent_name": "erd_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: 데이터 흐름 설계를 봐 달라는 말, 또는 방금 봐 준 설계에 덧붙이는 말 ---
+    if flow_review.design(query, state.get("history")):
+        print("[Supervisor] 데이터 흐름 → flow_agent 직행")
+        return {"target_agent_name": "flow_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: 할 일·알림 → 비서 담당 (모델 없음) ---
     if helper.wants(query, state.get("user_id", "")):
@@ -1887,6 +1892,16 @@ def sql_agent_node(state: AgentState):
     """SQL 담당 — 붙여 넣은 SQL에서 틀린 답·느림·사고를 짚는다 (sql_review.py, 모델 없음). 여기서 끝낸다."""
     text = sql_review.answer(state["query"], state.get("table_sql") or "")     # 앞에서 준 테이블 정의 (기록은 잘려 와서 따로 받는다)
     return {"draft_answer": text, "final_answer": text, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
+def flow_agent_node(state: AgentState):
+    """데이터 흐름 담당 — 말로 쓴 설계에서 빠진 것을 짚는다 (flow_review.py, 모델 없음). 여기서 끝낸다."""
+    text = flow_review.design(state["query"], state.get("history")) or state["query"]
+    if not flow_review.stages(text):
+        said, board = "어떤 도구로 받아서 어디에 넣는지 적어 주시면 빠진 것을 볼게요. (예: “주문을 Kafka로 받아서 ClickHouse에 넣을 거야. 문제 없을까?”)", {}
+    else:
+        said, board = flow_review.answer(text), flow_review.dashboard(text)
+    return {"draft_answer": said, "final_answer": said, "dashboard_data": board, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
 def helper_agent_node(state: AgentState):
