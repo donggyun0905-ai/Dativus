@@ -658,6 +658,7 @@ export default function Sidebar({
         display: 'flex', flexDirection: 'column', gap: '6px',
       }}>
         <DatiLaunchButton />
+        <button className="sb-training" onClick={() => navigate('/training')}>학습 자료 고르기</button>
         <button
           onClick={() => navigate('/mypage')}
           style={{

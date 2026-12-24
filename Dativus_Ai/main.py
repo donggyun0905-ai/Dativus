@@ -1265,6 +1265,43 @@ async def helper_decide(draft_id: int, body: HelperDecision, token_payload: dict
     return {"status": "ok"}
 
 
+class TrainingItem(BaseModel):
+    id: Optional[uuid.UUID] = None      # 없으면 직접 쓴 자료
+    question: str
+    answer: str
+    confirmed: bool = False             # 비밀처럼 보여도 사람이 아니라고 확인함
+
+
+@app.get("/api/v1/assistant/training")
+async def training_list(token_payload: dict = Depends(verify_token)):
+    """학습 자료로 고를 수 있는 내 질문·답과 이미 고른 것."""
+    return await asyncio.to_thread(_helper.training, _helper_user(token_payload))
+
+
+@app.post("/api/v1/assistant/training")
+async def training_keep(body: TrainingItem, token_payload: dict = Depends(verify_token)):
+    res = await asyncio.to_thread(_helper.keep_training, _helper_user(token_payload), str(body.id) if body.id else None,
+                                  body.question, body.answer, body.confirmed)
+    if not res:
+        raise HTTPException(status_code=404, detail="없는 자료예요.")
+    return res
+
+
+@app.delete("/api/v1/assistant/training/{item_id}")
+async def training_drop(item_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    """빼기: 내용은 지우고 다시 묻지 않게 표시만 남긴다."""
+    if not await asyncio.to_thread(_helper.drop_training, _helper_user(token_payload), str(item_id)):
+        raise HTTPException(status_code=404, detail="없는 자료예요.")
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/assistant/training/export")
+async def training_export(token_payload: dict = Depends(verify_token)):
+    from fastapi.responses import Response
+    text = await asyncio.to_thread(_helper.export_training, _helper_user(token_payload))
+    return Response(text, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/v1/assistant/todos/due")
 async def todo_due(token_payload: dict = Depends(verify_token)):
     """시각이 된 알림을 한 번만 꺼낸다 (화면이 30초마다 묻는다)."""

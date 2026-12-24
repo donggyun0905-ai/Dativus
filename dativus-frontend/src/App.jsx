@@ -4,6 +4,7 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ChatPage from './pages/ChatPage';
 import MyPage from './pages/MyPage';
+import TrainingPage from './pages/TrainingPage';
 import ProtectedRoute from './components/ProtectedRoute'; // 💡 인가 검문소(방어막) 요원 호출!
 import './App.css';
 
@@ -34,6 +35,8 @@ function App() {
           } 
         />
         
+        <Route path="/training" element={<ProtectedRoute><TrainingPage /></ProtectedRoute>} />
+
         {/* 🚨 그 외 존재하지 않는 모든 구역은 즉시 로그인 화면으로 이송 */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
