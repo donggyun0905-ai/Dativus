@@ -1,4 +1,5 @@
 import copy
+import re
 
 import pytest
 
@@ -45,7 +46,7 @@ CASES = [
     ("남은 자전거 수", "CREATE TABLE stations (id BIGINT PRIMARY KEY, bikes_available INT, updated_at TIMESTAMP);", "0 아래", "CREATE TABLE stations (id BIGINT PRIMARY KEY, bikes_available INT CHECK (bikes_available >= 0), is_available BOOLEAN, updated_at TIMESTAMP);"),
     ("쿠폰 코드", "CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(30));", "같은 code가", "CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(30) UNIQUE);"),
     ("예약어", "CREATE TABLE `order` (id INT PRIMARY KEY);", "이미 쓰는 낱말", "CREATE TABLE orders (id INT PRIMARY KEY);"),
-    ("외래 키 빠짐", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT);", "외래 키가 없", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT REFERENCES users(id));"),
+    ("외래 키 빠짐", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT);", "외래 키가 하나도 없", "CREATE TABLE users (id INT PRIMARY KEY); CREATE TABLE posts (id INT PRIMARY KEY, user_id INT REFERENCES users(id));"),
     ("서로 물림", "CREATE TABLE a (id INT PRIMARY KEY, b_id INT REFERENCES b(id)); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id));", "서로를 가리켜", "CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id));"),
     ("바뀐 때 모름", "CREATE TABLE a (id INT PRIMARY KEY, status INT);", "언제 바뀌었는지", "CREATE TABLE a (id INT PRIMARY KEY, status INT, updated_at TIMESTAMP);"),
     ("홀로 있음", "CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id)); CREATE TABLE c (id INT PRIMARY KEY);", "이어져 있지", "CREATE TABLE a (id INT PRIMARY KEY); CREATE TABLE b (id INT PRIMARY KEY, a_id INT REFERENCES a(id)); CREATE TABLE c (id INT PRIMARY KEY, b_id INT REFERENCES b(id));"),
@@ -59,13 +60,14 @@ def test_finds_problem_and_is_quiet_after_fix(bad, word, good):
 
 
 GOOD = """
-CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE, password_hash VARCHAR(255), created_at TIMESTAMP, updated_at TIMESTAMP);
-CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(20) UNIQUE, discount_price DECIMAL(12,2), updated_at TIMESTAMP);
-CREATE TABLE products (id BIGINT PRIMARY KEY, name VARCHAR(200), price DECIMAL(12,2) NOT NULL, stock INT CHECK (stock >= 0), updated_at TIMESTAMP);
-CREATE TABLE orders (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES users(id), coupon_id BIGINT REFERENCES coupons(id), status VARCHAR(20) CHECK (status IN ('ready','paid')), created_at TIMESTAMP, updated_at TIMESTAMP);
-CREATE TABLE order_items (order_id BIGINT REFERENCES orders(id), product_id BIGINT REFERENCES products(id), quantity INT, unit_price DECIMAL(12,2), PRIMARY KEY (order_id, product_id));
+CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, created_at TIMESTAMP, updated_at TIMESTAMP);
+CREATE TABLE coupons (id BIGINT PRIMARY KEY, code VARCHAR(20) UNIQUE, discount_price DECIMAL(12,2) NOT NULL, updated_at TIMESTAMP);
+CREATE TABLE products (id BIGINT PRIMARY KEY, name VARCHAR(200) NOT NULL, price DECIMAL(12,2) NOT NULL, stock INT CHECK (stock >= 0), updated_at TIMESTAMP);
+CREATE TABLE orders (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), coupon_id BIGINT REFERENCES coupons(id), status VARCHAR(20) CHECK (status IN ('ready','paid')), created_at TIMESTAMP, updated_at TIMESTAMP);
+CREATE TABLE order_items (order_id BIGINT REFERENCES orders(id), product_id BIGINT REFERENCES products(id), quantity INT NOT NULL, unit_price DECIMAL(12,2), PRIMARY KEY (order_id, product_id));
 CREATE TABLE payments (id BIGINT PRIMARY KEY, order_id BIGINT REFERENCES orders(id), amount DECIMAL(12,2), paid_at TIMESTAMP, updated_at TIMESTAMP);
-CREATE TABLE reviews (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES users(id), product_id BIGINT REFERENCES products(id), rating INT, content TEXT, created_at TIMESTAMP, UNIQUE (user_id, product_id));
+CREATE TABLE reviews (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), product_id BIGINT REFERENCES products(id), rating INT, content TEXT, created_at TIMESTAMP, UNIQUE (user_id, product_id));
+CREATE INDEX ON orders (user_id); CREATE INDEX ON orders (coupon_id); CREATE INDEX ON payments (order_id);
 """
 
 
@@ -93,12 +95,13 @@ def test_quiet_on_real_project_shapes():
     CREATE TABLE reservation_history (id BIGINT PRIMARY KEY, reservation_id BIGINT REFERENCES reservation(id), status INT, changed_at TIMESTAMP);
     CREATE TABLE outbox_event (id BIGINT PRIMARY KEY, payload TEXT);
     CREATE TABLE usage_logs (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES users(id), seat_id BIGINT REFERENCES seats(id));"""
-    assert found(sql) == [], [(f.table, f.what) for f in found(sql)]
+    left = [f for f in found(sql) if not re.search("인덱스가 없|비어 있어도", f.what)]      # 줄여 적은 예라서 이 둘은 맞는 말
+    assert left == [], [(f.table, f.what) for f in left]
 
 
 def test_same_finding_on_many_tables_is_one_line():
     f = found("".join(f"CREATE TABLE t{i} (msg TEXT);" for i in range(9)))
-    assert len([x for x in f if "기본 키" in x.what]) == 1 and "등 9개" in f[0].what
+    assert [x.what for x in f if "기본 키" in x.what] == ["기본 키가 없어요 (t0, t1, t2, t3 등 9개)"]
 
 
 def test_text_orders_by_level_and_limits():

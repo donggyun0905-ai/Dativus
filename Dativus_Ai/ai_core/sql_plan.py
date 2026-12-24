@@ -29,13 +29,15 @@ class Db(NamedTuple):
 def read(ddl: str) -> Db | None:
     e = erd.parse_ddl(ddl)
     cols = {t["name"]: {c["name"]: (c.get("type") or "").upper() for c in t["columns"]} for t in e["tables"]}
-    keys = {t["name"]: next((c["name"] for c in t["columns"] if c.get("pk")), "id" if "id" in cols[t["name"]] else "") for t in e["tables"]}
+    pks = {t["name"]: [c["name"] for c in t["columns"] if c.get("pk")] for t in e["tables"]}
+    keys = {t: ks[0] if len(ks) == 1 else "id" if "id" in cols[t] else "" for t, ks in pks.items()}      # 여러 칸을 묶은 키는 한 줄을 가리키는 칸이 없다
     links = {(r["from"], r["column"]): r["to"] for r in e["relations"] if r["to"] in cols and r["from"] != r["to"]}
     for t in cols:                           # start_station_id → stations 처럼 앞에 말이 붙은 것
         for c in cols[t]:
             if c.endswith("_id") and (t, c) not in links and (to := next((p for p in cols if p != t and re.search(rf"(?:^|_){re.escape(erd._singular(p))}_id$", c)), "")):
                 links[(t, c)] = to
-    return Db(cols, keys, links) if cols and all(keys.values()) else None
+    links = {k: p for k, p in links.items() if keys[p]}
+    return Db(cols, keys, links) if cols and any(keys.values()) else None
 
 
 # ── 무엇을 부탁했나 (코드가 정하는 것) ───────────────────────
@@ -203,6 +205,8 @@ class _Build:
         return f"{self.a[t]}.{c}"
 
     def key(self, t: str) -> str:
+        if not self.db.keys[t]:
+            raise ValueError(t)                # 한 줄을 가리킬 칸이 없는 표: 조립하지 않는다
         return f"{self.a[t]}.{self.db.keys[t]}"
 
     def show(self, t: str) -> list[str]:
@@ -344,7 +348,7 @@ class _Build:
             picks = []
             for p in parts:
                 many = p["t"] != deepest or extra and any(s[3] for s in extra)
-                picks.append(f"COUNT({'DISTINCT ' if many else ''}{self.key(p['t'])}) AS {p['name']}" if p["fn"] == "COUNT" and (longest or by != NONE) else f"COUNT(*) AS {p['name']}" if p["fn"] == "COUNT" else f"{'COALESCE(' if zero else ''}{p['fn']}({p['body']}){', 0)' if zero else ''} AS {p['name']}")
+                picks.append(f"COUNT({'DISTINCT ' if many else ''}{self.key(p['t']) if many or self.db.keys[p['t']] else self.a[p['t']] + '.' + ways[p['t']][-1][2]}) AS {p['name']}" if p["fn"] == "COUNT" and (longest or by != NONE) else f"COUNT(*) AS {p['name']}" if p["fn"] == "COUNT" else f"{'COALESCE(' if zero else ''}{p['fn']}({p['body']}){', 0)' if zero else ''} AS {p['name']}")
             lines = [f"FROM {base} {self.a[base]}"]
             for i, s in enumerate(longest):
                 left = zero or i >= first
@@ -421,7 +425,7 @@ class _Build:
             when = next((f"{what}.{c}" for c, ty in self.db.cols[what].items() if _TIME.search(ty)), "")
         down = "" if re.search(r"처음|첫", self.q) else " DESC"
         cols = ", ".join(self.db.cols[what])
-        order = ", ".join(f"{c}{down}" for c in ([when.split(".")[1]] if when else []) + [self.db.keys[what]])
+        order = ", ".join(f"{c}{down}" for c in ([when.split(".")[1]] if when else []) + [k for k in [self.db.keys[what]] if k])
         return f"SELECT {cols}\nFROM (\n  SELECT {cols}, ROW_NUMBER() OVER (PARTITION BY {link} ORDER BY {order}) AS rn\n  FROM {what}\n) ranked\nWHERE rn = 1"
 
     def list(self, plan: dict) -> str | None:

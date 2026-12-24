@@ -6,8 +6,10 @@ import { ISSUE_COLOR as COLOR } from '../utils/issueColor';
 const LINE = '#64748b';
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-function ErdSvg({ chart, svgRef, zoom, picked }) {
+function ErdSvg({ chart, svgRef, zoom, picked, onPick }) {
   const { boxes, edges, width, height } = useMemo(() => layoutErd(chart.tables, chart.relations), [chart]);
+  // 표를 고르면 이어진 것만 또렷하게 (표가 많으면 선을 눈으로 따라갈 수 없다)
+  const near = useMemo(() => (picked ? new Set([picked, ...edges.filter(e => e.from === picked || e.to === picked).flatMap(e => [e.from, e.to])]) : null), [picked, edges]);
   const marks = useMemo(() => issueMarks(chart.issues), [chart]);
   return (
     <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" width={width * zoom} height={height * zoom} viewBox={`0 0 ${width} ${height}`}
@@ -15,7 +17,8 @@ function ErdSvg({ chart, svgRef, zoom, picked }) {
       fontFamily="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" style={{ display: 'block' }}>
       <rect width={width} height={height} fill="#ffffff" />
       {edges.map((e, i) => (
-        <g key={i} fill="none" stroke={LINE} strokeWidth="1.4">
+        <g key={i} fill="none" stroke={near && (e.from === picked || e.to === picked) ? '#4f46e5' : LINE} strokeWidth={near && (e.from === picked || e.to === picked) ? 2.4 : 1.4}
+          opacity={near && e.from !== picked && e.to !== picked ? 0.12 : 1}>
           <path d={e.path} strokeLinejoin="round" strokeDasharray={e.guess ? '5 4' : undefined} />
           {/* 까마귀 발: 여럿(자식) 쪽 / 막대: 하나(부모) 쪽 */}
           <path d={`M${e.x1} ${e.y1 - 5} L${e.x1 + e.out * 9} ${e.y1} L${e.x1} ${e.y1 + 5}`} />
@@ -25,7 +28,8 @@ function ErdSvg({ chart, svgRef, zoom, picked }) {
       {chart.tables.map(t => {
         const b = boxes[t.name];
         return (
-          <g key={t.name} transform={`translate(${b.x} ${b.y})`}>
+          <g key={t.name} transform={`translate(${b.x} ${b.y})`} opacity={near && !near.has(t.name) ? 0.25 : 1} style={{ cursor: 'pointer' }}
+            onClick={() => onPick(picked === t.name ? '' : t.name)}>
             <rect width={b.w} height={b.h} rx="8" fill="#fff" stroke={picked === t.name ? '#6366f1' : '#cbd5e1'} strokeWidth={picked === t.name ? 3 : 1} />
             <path d={`M0 ${HEAD_H} V8 a8 8 0 0 1 8 -8 H${b.w - 8} a8 8 0 0 1 8 8 V${HEAD_H} Z`} fill="#312e81" />
             <text x="10" y="22" fontSize="13" fontWeight="700" fill="#fff">
@@ -70,7 +74,7 @@ export default function ErdCard({ chart }) {
   const guess = chart.relations.some(r => r.guess);
   const legend = (
     <p style={{ margin: '8px 0 0', fontSize: '11.5px', color: '#666' }}>
-      갈라진 쪽이 여럿, 막대 쪽이 하나{guess ? ' · 점선은 이름으로 짐작한 관계' : ''}
+      갈라진 쪽이 여럿, 막대 쪽이 하나 · 표를 누르면 이어진 것만 보여요{guess ? ' · 점선은 이름으로 짐작한 관계' : ''}
     </p>
   );
   return (
@@ -80,7 +84,7 @@ export default function ErdCard({ chart }) {
         <button style={btn} onClick={() => setBig(true)}>크게 보기</button>
         <button style={btn} onClick={save}>그림 저장</button>
       </div>
-      {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} picked={picked} /></div>}
+      {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} picked={picked} onPick={setPicked} /></div>}
       {legend}
       <IssueList issues={chart.issues} title="이렇게 하면 문제가 생길 수 있어요" onPick={f => setPicked(f?.table || '')}
         where={f => (f.column ? `${f.table}.${f.column}` : f.table)} />
@@ -95,7 +99,7 @@ export default function ErdCard({ chart }) {
             <button style={btn} onClick={save}>그림 저장</button>
             <button style={btn} autoFocus onClick={() => setBig(false)}>닫기</button>
           </div>
-          <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={zoom} picked={picked} /></div>
+          <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={zoom} picked={picked} onPick={setPicked} /></div>
           <div style={{ padding: '0 16px 12px' }}>{legend}</div>
         </div>
       )}

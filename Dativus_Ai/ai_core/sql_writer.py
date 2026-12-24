@@ -32,7 +32,7 @@ def wants(query: str) -> bool:
     """조회 SQL을 짜 달라는 말인가. 고치기·설명·다른 언어의 코드는 코딩 담당이 한다."""
     q = query or ""
     said = re.sub(r"CREATE\s+TABLE[\s\S]*?\)\s*;", " ", q, flags=re.I)
-    return 6 <= len(q) <= 6000 and bool(_SQL.search(said)) and bool(_MAKE.search(said)) and not _NOT.search(re.sub(r"\w+\s*\([^()]*\)", " ", said)) and not sr._WORK.search(said)
+    return len(q) >= 6 and len(said) <= 2000 and bool(_SQL.search(said)) and bool(_MAKE.search(said)) and not _NOT.search(re.sub(r"\w+\s*\([^()]*\)", " ", said)) and not sr._WORK.search(said)
 
 
 # ── 재료: 표와 날짜 ───────────────────────────────────────────
@@ -334,6 +334,8 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
                     row.append(None if re.search(r"^(?:end|return|cancel|delet|deliver|finish)", n) and i % 3 == 0 else f"{when} 09:30:00")
                 elif ty.startswith("DATE") or n.endswith("date"):
                     row.append(str(when))
+                elif re.match(r"CHAR\(1\)", ty):
+                    row.append("YN"[i % 2])
                 elif re.match(r"(?:BIG|SMALL|TINY)?INT|DEC|NUM|FLOAT|DOUBLE|REAL|SERIAL|BIGSERIAL", ty):
                     row.append((i * 37) % 9 * 1000 + 500)
                 elif ty.startswith("BOOL"):
@@ -343,7 +345,9 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
                 else:
                     row.append(f"{n}{i % 4}")
             rows.append(tuple(row))
-        out.append((t["name"], [c["name"] for c in t["columns"]], rows))
+        first = {c["name"].lower(): i for i, c in reversed(list(enumerate(t["columns"])))}      # 같은 칸을 두 번 적은 표
+        keep = sorted(first.values())
+        out.append((t["name"], [t["columns"][i]["name"] for i in keep], [tuple(r[i] for i in keep) for r in rows]))
     return out
 
 
@@ -404,6 +408,8 @@ def gaps(query: str, sql: str, ddl: str, span) -> list[str]:
     if (m := re.search(r"(?:상위|top|많은|높은|큰)\s*(?:순\S*\s*)?(\d{1,3})\s*(?:명|개|건|곳|위)?|(\d{1,3})\s*(?:위까지|등까지)", query, re.I)) and (n := m.group(1) or m.group(2)):
         if not any(l.this == n for l in tree.find_all(exp.Literal)):
             out.append(f"{n}개만 뽑는 조건(ORDER BY … DESC LIMIT {n})이 없어요")
+    if re.search(r"\S(?:별|마다)(?:로)?\s", sql_plan._head(query)) and not tree.find(exp.Group, exp.Window):
+        out.append("'~별'로 나누라고 했는데 나누지 않았어요. GROUP BY가 필요해요")
     if _all(query) and not any((j.side or "").upper() in ("LEFT", "RIGHT", "FULL") for j in tree.find_all(exp.Join)) and tree.find(exp.Join):
         out.append("하나도 없는 쪽도 나와야 하니 LEFT JOIN을 쓰고, 기간 같은 조건은 ON에 넣으세요")
     return out

@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from ai_core import erd_checks
+from ai_core.erd import snake
+
 LEVELS = ("위험", "주의", "제안")
 SHOW = 3      # 채팅에는 무거운 것 몇 개만. 전부는 캔버스의 ERD 아래에 있다
 
@@ -22,7 +25,7 @@ _BOOKING = re.compile(r"reserv|booking|appointment|schedule|ticket|예약|예매
 _TRACE = re.compile(r"log|history|event|usage|outbox|audit|이력|기록|로그")      # 쌓기만 하는 기록: 같은 짝이 여러 번 나오고 바뀌지 않는 것이 맞다
 _RENTAL = re.compile(r"rental|rent(?:s|$)|loan|borrow|lending|checkouts?$|대여|대출")
 _PLACE = re.compile(r"station|place|branch|store|shop|location|warehouse|zone|대여소|지점|장소")
-_LEFT = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|available|points?|credits?|seats_left)(?:_(?:quantity|count|qty|amount|balance))?$|재고|잔액|잔여|포인트")
+_LEFT = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|available|(?:user_|member_|reward_|bonus_)?points?|(?:user_|store_)?credits?_balance|seats_left)(?:_(?:quantity|count|qty|amount|balance))?$|재고|잔액|잔여|포인트")
 _CODE = re.compile(r"^(?:coupon_?|promo_?|invite_?|voucher_?)?code$|^(?:sku|isbn|serial_(?:no|number)|order_(?:no|number)|쿠폰번호|주문번호)$")
 _RESERVED = frozenset("order user group table select index key desc asc column check default rank row condition".split())
 
@@ -38,7 +41,7 @@ class Finding(NamedTuple):
 
 
 def _has(t: dict, pat) -> str:
-    return next((c["name"] for c in t["columns"] if re.search(pat, c["name"].lower())), "")
+    return next((c["name"] for c in t["columns"] if re.search(pat, snake(c["name"]))), "")
 
 
 def _unique_sets(t: dict) -> list[frozenset]:
@@ -74,8 +77,10 @@ def review(erd: dict) -> list[Finding]:
     out: list[Finding] = []
     add = lambda *a: out.append(Finding(*a))
 
+    free: list[str] = []
+    any_link = any(not r["guess"] for r in erd["relations"])
     for name, t in tables.items():
-        low = name.lower()
+        low = snake(name)
         cols = t["columns"]
         ref = {r["column"].lower(): r["to"] for r in fks[name]}
         pks = [c for c in cols if c.get("pk")]
@@ -97,7 +102,7 @@ def review(erd: dict) -> list[Finding]:
                 f"ALTER TABLE {name} ADD COLUMN unit_price DECIMAL(12,2) NOT NULL;", "바뀌는 값은 그 일이 일어난 순간의 값을 따로 적어 둬야 해요.")
 
         # 다대다 연결 테이블의 중복
-        others = [c for c in cols if not c.get("pk") and c["name"].lower() not in ref and not _DATEY.search(c["name"].lower())]
+        others = [c for c in cols if not c.get("pk") and c["name"].lower() not in ref and not _DATEY.search(snake(c["name"]))]
         if len(fks[name]) == 2 and len(others) <= 1 and not children[name] and not _TRACE.search(low) and not any(r["column"].lower().endswith("_code") for r in fks[name]) and not _ORDER.match(low) and not _BOOKING.search(low):
             pair = [r["column"] for r in fks[name]]
             if pks and not _guarded(t, pair) and fks[name][0]["to"] != fks[name][1]["to"]:
@@ -124,7 +129,7 @@ def review(erd: dict) -> list[Finding]:
 
         for c in cols:
             n, ty = c["name"], (c.get("type") or "").upper()
-            l = n.lower()
+            l = snake(n)
             if _MONEY.search(l) and _FLOAT.match(ty):
                 add("위험", name, n, f"돈을 {ty.split('(')[0]}로 저장해요", "0.1을 세 번 더해도 0.3이 안 되는 방식이라, 많이 더하면 정산이 몇 원씩 어긋나요.",
                     f"{n} DECIMAL(12,2)", "FLOAT은 어림값, DECIMAL은 정확한 값이에요.")
@@ -150,7 +155,9 @@ def review(erd: dict) -> list[Finding]:
             if _LEFT.search(l) and re.match(r"(?:BIG|SMALL|TINY|MEDIUM)?INT|DEC|NUM|FLOAT|DOUBLE|REAL|$", ty) and "UNSIGNED" not in ty and not c.get("check") and not _TRACE.search(low):
                 add("주의", name, n, f"{'재고' if re.search('stock|inventory|재고', l) else n}가 0 아래로 내려갈 수 있어요", "마지막 하나를 두 사람이 동시에 쓰면 둘 다 성공하고 -1이 돼요.",
                     f"ALTER TABLE {name} ADD CHECK ({n} >= 0);  -- 뺄 때는 UPDATE … WHERE {n} >= 수량", "'읽고 나서 빼기'는 동시에 오면 깨져요. DB가 한 번에 확인하고 빼게 하세요.")
-            if re.fullmatch(r"(?:.*_)?(?:status|state)", l) and _TEXTY.match(ty) and not c.get("check"):
+            if re.fullmatch(r"(?:.*_)?(?:status|state)", l) and not (l.endswith("state") and _has(t, r"city|zip|postal|street|country")) and _TEXTY.match(ty) and not c.get("check"):
+                free.append(f"{name}.{n}")
+            if free and free[0] == f"{name}.{n}":
                 add("제안", name, n, "아무 글자나 들어갈 수 있는 상태 칸이에요", "'paid'와 'PAID', '결제완료'가 섞이면 집계에서 조용히 빠져요.",
                     f"CHECK ({n} IN ('ready', 'paid', 'cancelled'))  -- 쓰는 값으로", "정해진 값만 받게 하면 오타를 저장할 때 잡아요.")
 
@@ -159,6 +166,10 @@ def review(erd: dict) -> list[Finding]:
         for c in cols:
             if m := re.fullmatch(r"(.*?[^\d_])_?(\d)", c["name"].lower()):
                 stems.setdefault(m.group(1), []).append(c["name"])
+            elif m := re.fullmatch(r"(?:first|second|third|fourth)_(?!name)(\w+)", snake(c["name"])):
+                stems.setdefault(m.group(1), []).append(c["name"])
+            elif re.fullmatch(r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|febr)uary|march|april|june|july|august|(?:septem|octo|novem|decem)ber", snake(c["name"])):
+                stems.setdefault("day", []).append(c["name"])
         for stem, same in stems.items():
             if len(same) >= 2:
                 add("주의", name, same[0], f"{', '.join(same[:3])}처럼 번호 붙은 칸이 있어요", f"{len(same) + 1}번째가 필요해지면 테이블을 고쳐야 하고, 찾을 때마다 모든 칸을 뒤져야 해요.",
@@ -170,12 +181,15 @@ def review(erd: dict) -> list[Finding]:
                 f"ALTER TABLE {name} ADD UNIQUE ({mail});", "코드로 먼저 찾아보는 것만으로는 동시에 온 요청을 못 막아요.")
         if low in _RESERVED:
             add("주의", name, "", f"'{name}'은 SQL이 이미 쓰는 낱말이에요", f"SELECT * FROM {name} 이 문법 오류가 나거나, 엉뚱한 결과를 내는 DB가 있어요.", f"ALTER TABLE \"{name}\" RENAME TO {low}s;", "예약어를 피하면 따옴표를 붙일 일이 없어요.")
-        if len(tables) > 2 and not fks[name] and not children[name] and not _TRACE.search(low):
+        if any_link and len(tables) > 2 and not fks[name] and not children[name] and not _TRACE.search(low):
             add("주의", name, "", "어디와도 이어져 있지 않아요", "이 테이블의 행이 누구 것인지, 무엇에 대한 것인지 찾을 방법이 없어요.", "이어질 테이블의 _id 칸을 더하기", "코드표나 로그처럼 홀로 있는 게 맞으면 넘어가도 돼요.")
 
+    if len(free) > 1:                               # 상태 칸이 열 개면 열 번 말하지 않는다
+        i = next(i for i, f in enumerate(out) if f.what == "아무 글자나 들어갈 수 있는 상태 칸이에요")
+        out[i] = out[i]._replace(when=out[i].when + f" ({', '.join(f'`{x}`' for x in free[1:4])}{f' 등 모두 {len(free)}개' if len(free) > 4 else ''}도 같아요)")
     # 적히지 않은 외래 키는 한 번에
     loose = [r for r in erd["relations"] if r["guess"]]
-    if loose:
+    if loose and any_link:
         r = loose[0]
         more = f" (이런 칸이 {len(loose)}개예요)" if len(loose) > 1 else ""
         add("주의", r["from"], r["column"], f"{r['to']}와 이어지는 것 같은데 외래 키가 없어요{more}", f"{r['to']}의 행을 지워도 {r['from']}에는 남아서, 주인 없는 행이 쌓이고 조인하면 조용히 사라져요.",
@@ -191,6 +205,7 @@ def review(erd: dict) -> list[Finding]:
     if moving:
         add("제안", moving[0], "", f"언제 바뀌었는지 알 수 없어요 ({', '.join(moving[:3])}{' 등' if len(moving) > 3 else ''})", "나중에 분석용 DB로 매일 옮길 때, 바뀐 행만 고를 수가 없어서 매번 통째로 옮겨야 해요.",
             f"ALTER TABLE {moving[0]} ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;", "데이터 파이프라인은 updated_at으로 '어제부터 바뀐 것'을 가져가요. 저장할 때마다 갱신해야 하고, 지운 행은 이걸로도 못 찾아요.")
+    erd_checks.check(erd, tables, fks, add)
     # 같은 말이 여러 테이블에 되풀이되면 하나로 묶는다
     for what in {f.what for f in out if not f.column}:
         same = [f for f in out if f.what == what]

@@ -14,6 +14,6 @@ test('다른 질문에는 보내지 않는다', () => {
   assert.equal(tableSql([], 'SELECT 1'), '');
 });
 test('너무 길면 최근 것만 통째로', () => {
-  const big = { sender: 'user', text: `CREATE TABLE a (${'x INT,'.repeat(7000)})` };
+  const big = { sender: 'user', text: `CREATE TABLE a (${'x INT,'.repeat(35000)})` };
   assert.equal(tableSql([big, ...chat], 'select 1'), ddl);
 });
