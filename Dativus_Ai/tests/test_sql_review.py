@@ -43,6 +43,10 @@ RULES = [
     ("UNION은 중복", "SELECT id FROM users UNION SELECT user_id FROM orders", "SELECT id FROM users UNION ALL SELECT user_id FROM orders"),
     ("0 아래로", "UPDATE products SET stock = stock - 1 WHERE id = ?", "UPDATE products SET stock = stock - 1 WHERE id = ? AND stock >= 1"),
     ("계산한 값으로 덮어", "UPDATE products SET stock = ? WHERE id = ?", "UPDATE products SET stock = stock + ? WHERE id = ?"),
+    # 아래 셋은 12/24 성능 시험에서 놓친 것
+    ("계산한 값으로 덮어", "UPDATE stations SET bikes_available = ? WHERE id = ?", "UPDATE bikes SET is_available = ? WHERE id = ?"),
+    ("마지막 하루가", "SELECT id FROM orders WHERE created_at >= '2026-12-01' AND created_at < '2026-12-31'", "SELECT id FROM orders WHERE created_at >= '2026-12-01' AND created_at < '2027-01-01'"),
+    ("이름이 같은 사람", "SELECT u.name, COUNT(o.id) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.name", "SELECT u.name, COUNT(o.id) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.id, u.name"),
     ("넣을 칸 이름", "INSERT INTO users VALUES (1, 'a', 'b', NOW())", "INSERT INTO users (id, name) VALUES (1, 'a')"),
     ("두 번 돌리면", "INSERT INTO daily (d, s) SELECT order_day, SUM(total) FROM orders GROUP BY order_day", "DELETE FROM daily WHERE d = :d; INSERT INTO daily (d, s) SELECT order_day, SUM(total) FROM orders WHERE order_day = :d GROUP BY order_day"),
     ("SQL 글자에 바로", "SELECT id FROM users WHERE name = '${name}'", "SELECT id FROM users WHERE name = #{name}"),
