@@ -108,6 +108,45 @@ def decide_helper(user_id: str, draft_id: int, on: bool) -> bool:
     return draft_store.decide(user_id, draft_id, on)
 
 
+# ── 학습 자료 고르기 (training_data.py) ───────────────────────
+
+def _own_path(q: str) -> bool:
+    from ai_core import nodes
+    return nodes.has_own_path(q) or wants(q, "")
+
+
+def training(user_id: str) -> dict:
+    from ai_core import training_data as td
+    from database import training_store
+    todo, kept = td.pick(training_store.undecided(user_id), _own_path), training_store.kept(user_id)
+    return {"goal": td.GOAL, "candidates": todo, "kept": kept}
+
+
+def keep_training(user_id: str, item_id: str | None, question: str, answer: str, confirmed: bool) -> dict:
+    """{id} 또는 {problem, secrets}. 없는 번호면 {}."""
+    from ai_core import training_data as td
+    from database import training_store
+    problem, found = td.check(question, answer, confirmed)
+    if problem:
+        return {"problem": problem, "secrets": found}
+    try:
+        saved = training_store.keep(user_id, item_id, question.strip(), answer.strip())
+    except training_store.Full:
+        return {"problem": f"자료가 {training_store.MAX_KEPT}개로 가득 찼어요.", "secrets": []}
+    return {"id": saved} if saved else {}
+
+
+def drop_training(user_id: str, item_id: str) -> bool:
+    from database import training_store
+    return training_store.drop(user_id, item_id)
+
+
+def export_training(user_id: str) -> str:
+    from ai_core import training_data as td
+    from database import training_store
+    return td.to_jsonl(training_store.kept(user_id), local_only._BASE)
+
+
 # ── 화면(할 일 칸)용 ──────────────────────────────────────────
 
 def _view(t: dict, now) -> dict:

@@ -187,3 +187,33 @@ pre code {
 .helper-on { border: none; background: #4338ca; color: #fff; border-radius: 16px; padding: 5px 16px; font-size: 12px; cursor: pointer; font-family: inherit; }
 .helper-on:hover, .helper-on:focus-visible { background: #312e81; }
 .helper-on:disabled { opacity: 0.6; cursor: default; }
+
+/* 학습 자료 고르기 */
+.tr-page { width: 100%; max-width: 720px; box-sizing: border-box; margin: 0 auto; padding: 28px 20px 80px; color: #222; }
+.tr-page header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.tr-page h1 { font-size: 22px; margin: 0; }
+.tr-page h2 { font-size: 16px; margin: 30px 0 10px; }
+.tr-page h2 small { font-weight: 400; font-size: 13px; color: #666; margin-left: 6px; }
+.tr-page button { border: 1px solid #d0d0d8; background: #fff; color: #333; border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; font-family: inherit; }
+.tr-page button:hover:not(:disabled), .tr-page button:focus-visible { border-color: #6366f1; }
+.tr-page button:disabled { opacity: 0.5; cursor: default; }
+.tr-page button.tr-main { background: #4338ca; border-color: #4338ca; color: #fff; font-weight: 700; }
+.tr-page button.tr-link { border: none; background: none; padding: 0 2px; color: #4338ca; text-decoration: underline; }
+.tr-page .tr-lead { margin: 14px 0 20px; font-size: 14px; line-height: 1.65; color: #444; }
+.tr-progress { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.tr-progress progress { width: 100%; height: 10px; accent-color: #4338ca; }
+.tr-card { background: #fff; border: 1px solid #e2e2ea; border-radius: 12px; padding: 16px; }
+.tr-card label { display: block; font-size: 13px; font-weight: 700; color: #444; margin-bottom: 12px; }
+.tr-card textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; padding: 10px 12px; border: 1px solid #d5d5dd; border-radius: 8px; font-family: inherit; font-size: 14px; font-weight: 400; line-height: 1.6; background: #fff; color: #111; resize: vertical; }
+.tr-empty { font-size: 14px; color: #555; line-height: 1.6; }
+.tr-note { margin: 0 0 12px; font-size: 13px; color: #4338ca; }
+.tr-warn { background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.6; margin: 0 0 12px; }
+.tr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tr-card .tr-actions { margin-bottom: 0; }
+.tr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tr-list li { min-width: 0; }
+.tr-page button.tr-row { width: 100%; box-sizing: border-box; min-width: 0; align-items: stretch; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 11px 14px; }
+.tr-row b, .tr-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tr-row span { color: #666; }
+.sb-training { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid #e0e0e0; background: #fff; cursor: pointer; font-size: 12px; font-weight: 600; color: #333; font-family: inherit; }
+.sb-training:hover, .sb-training:focus-visible { border-color: #6366f1; }
