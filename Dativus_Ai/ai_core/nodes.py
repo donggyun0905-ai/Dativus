@@ -18,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review
+from ai_core import active_model, answer_format, config_review, erd, erd_review, flow_review, guide, helper, own_helpers, plan_table, sql_review
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -810,7 +810,7 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
-    if agent in ("helper_agent", "erd_agent", "sql_agent", "flow_agent"):     # 할 일·ERD·SQL·데이터 흐름 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+    if agent in ("helper_agent", "erd_agent", "sql_agent", "flow_agent", "config_agent"):     # 할 일·ERD·SQL·데이터 흐름·설정 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
         return "general_agent"
     return agent
 
@@ -880,7 +880,7 @@ def encode_texts(texts: list[str]) -> np.ndarray:
 
 def has_own_path(query: str) -> bool:
     """전용 길이 있는 질문인지 (안내·ERD·기록·날짜·링크·비교·계획·추천). 도우미가 끼어들지 않는다."""
-    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or flow_review.is_flow(query) or records.is_records_query(query)
+    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or flow_review.is_flow(query) or config_review.is_config(query) or records.is_records_query(query)
                 or github_activity.is_direct(query) or quick.answer(query) is not None or read_link.link_to_read(query)
                 or local_only.kind_of("expert", query) in ("compare", "plan", "diff") or name_list.category(query))
 
@@ -955,6 +955,11 @@ def _supervisor(state):
     if guide.is_help(query):
         print("[Supervisor] 기능 안내 → 코드가 바로 답함")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: 설정(docker-compose·Kafka·ClickHouse 테이블)을 붙여 넣음 → 설정 담당. ClickHouse 정의를 일반 DB로 보지 않게 ERD·SQL보다 먼저 ---
+    if config_review.is_config(query):
+        print("[Supervisor] 설정 봐주기 → config_agent 직행")
+        return {"target_agent_name": "config_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: SQL 봐 달라는 말 → SQL 담당 (모델 없음). 테이블 정의가 함께 있어도 조회문이 있으면 이쪽 ---
     if sql_review.is_sql(query):
@@ -1902,6 +1907,12 @@ def flow_agent_node(state: AgentState):
     else:
         said, board = flow_review.answer(text), flow_review.dashboard(text)
     return {"draft_answer": said, "final_answer": said, "dashboard_data": board, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
+def config_agent_node(state: AgentState):
+    """설정 담당 — docker-compose·Kafka·ClickHouse 테이블에서 탈이 날 곳을 짚는다 (config_review.py, 모델 없음). 비밀값은 답에 쓰지 않는다."""
+    text = config_review.answer(state["query"])
+    return {"draft_answer": text, "final_answer": text, "dashboard_data": config_review.dashboard(state["query"]), "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
 def helper_agent_node(state: AgentState):

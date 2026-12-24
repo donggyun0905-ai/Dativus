@@ -30,4 +30,4 @@ def test_same_list_as_screen():
         pytest.skip("화면 소스가 없는 곳")
     text = js.read_text(encoding="utf-8")
     for f in guide.FEATURES:
-        assert f.title in text and f.say in text, f.title
+        assert f.title in text and f.say.replace("\n", "\\n") in text, f.title
