@@ -101,9 +101,13 @@ def review(erd: dict) -> list[Finding]:
                     f"ALTER TABLE {name} ADD UNIQUE ({pair[0]}, {pair[1]});", "연결 테이블은 짝이 하나뿐임을 DB가 지키게 하는 게 안전해요. 여러 번이 맞는 기록이면 넘어가도 돼요.")
 
         # 예약 겹침
-        if (pair := _booking_pair(erd, t)) and not _guarded(t, list(pair)):
-            add("위험", name, pair[1], "같은 시간에 두 사람이 예약될 수 있어요", "두 사람이 거의 동시에 누르면 둘 다 '비어 있음'을 보고 둘 다 저장돼요. 코드에서 먼저 확인해도 막지 못해요.",
-                f"ALTER TABLE {name} ADD UNIQUE ({pair[0]}, {pair[1]});", "동시에 들어오는 요청은 DB의 제약만 확실히 막아요. 취소한 예약이나 시간이 겹치는 예약까지 다루려면 따로 더 필요해요.")
+        if (slot := _booking_slot(erd, t)) and not _guarded(t, slot):
+            if _day_only(t, slot):
+                add("주의", name, slot[1], f"예약 날짜(`{slot[1]}`)만 있고 몇 시인지가 없어요", "같은 날 오전 예약과 오후 예약을 구별하지 못하고, 같은 시각에 두 번 예약되는 것도 막을 수 없어요.",
+                    f"{slot[1]} TIMESTAMP", f"시각까지 적은 뒤 {slot[0]}와 짝지어 UNIQUE를 걸면 겹침을 막을 수 있어요. 하루에 한 건만 받는 예약이면 지금 칸 그대로 UNIQUE ({', '.join(slot)})를 걸면 돼요.")
+            else:
+                add("위험", name, slot[-1], "같은 시간에 두 사람이 예약될 수 있어요", "두 사람이 거의 동시에 누르면 둘 다 '비어 있음'을 보고 둘 다 저장돼요. 코드에서 먼저 확인해도 막지 못해요.",
+                    f"ALTER TABLE {name} ADD UNIQUE ({', '.join(slot)});", "동시에 들어오는 요청은 DB의 제약만 확실히 막아요. 취소한 예약이나 시간이 겹치는 예약까지 다루려면 따로 더 필요해요.")
 
         for c in cols:
             n, ty = c["name"], (c.get("type") or "").upper()
@@ -188,15 +192,33 @@ def review(erd: dict) -> list[Finding]:
     return uniq
 
 
-def _booking_pair(erd: dict, t: dict) -> tuple[str, str] | None:
-    """예약 테이블의 (자리, 시각) 칸."""
+def _booking_slot(erd: dict, t: dict) -> list[str] | None:
+    """예약 테이블에서 겹치면 안 되는 칸들: [자리, 시각] 또는 [자리, 날짜, 시각]."""
     if not _BOOKING.search(t["name"].lower()) or _TRACE.search(t["name"].lower()):
         return None
     # 자리를 쓰는 시각만. held_at(잡은 때)·paid_at 같은 처리 시각은 아니다
-    when = [c["name"] for c in t["columns"] if re.search(r"^start|_start|slot|^(?:date|time)$|(?:reserv|book|appoint|visit|use|check_?in|schedul)\w*_(?:at|date|time|for)$", c["name"].lower())
+    when = [c for c in t["columns"] if re.search(r"^start|_start|slot|^(?:date|time)$|(?:reserv|book|appoint|visit|use|check_?in|schedul)\w*_(?:at|date|time|for)$", c["name"].lower())
             and not re.search(r"creat|updat|delet|cancel|end", c["name"].lower())]
     what = [r["column"] for r in erd["relations"] if r["from"] == t["name"] and not _PEOPLE.match(r["to"].lower()) and not re.search(r"patient|환자", r["to"].lower())]
-    return (what[0], when[0]) if when and what else None
+    if not when or not what:
+        return None
+    # 날짜 칸만 묶으면 하루에 한 건밖에 못 받는다. 시각 칸이 있으면 그쪽을 쓴다 (12/24)
+    day = [c["name"] for c in when if _type(c) == "DATE"]
+    clock = [c["name"] for c in when if _type(c) == "TIME"]
+    full = [c["name"] for c in when if _type(c) not in ("DATE", "TIME")]
+    if full:
+        return [what[0], full[0]]
+    return [what[0], *day[:1], *clock[:1]]
+
+
+def _type(c: dict) -> str:
+    return re.split(r"[\s(]", (c.get("type") or "").upper())[0]
+
+
+def _day_only(t: dict, slot: list[str]) -> bool:
+    """시각 없이 날짜만 있나. 숙박·대여의 시작일은 날짜가 맞다."""
+    types = {c["name"]: _type(c) for c in t["columns"]}
+    return all(types[n] == "DATE" for n in slot[1:]) and not re.search(r"check_?in|start", slot[1].lower())
 
 
 def improve(erd: dict) -> list[str]:
@@ -231,9 +253,16 @@ def improve(erd: dict) -> list[str]:
         if _PEOPLE.match(name.lower()) and mail and not _guarded(t, [mail]):
             next(c for c in t["columns"] if c["name"] == mail)["unique"] = True
             done.append(f"같은 {mail}로 두 번 가입하지 못하게 했어요.")
-        if (pair := _booking_pair(erd, t)) and not _guarded(t, list(pair)):
-            t.setdefault("uniques", []).append(list(pair))
-            done.append(f"같은 시각에 두 번 예약되지 않게 `{pair[0]}`와 `{pair[1]}` 짝을 하나로 막아 두었어요.")
+        if slot := _booking_slot(erd, t):
+            # 초안은 `…_date`(DATE) 옆의 `…_time`도 TIMESTAMP로 적는다. 날짜가 두 번 들어가지 않게 시각만 남긴다
+            days = [c for c in t["columns"] if _type(c) == "DATE" and re.search(r"_date$|^date$", c["name"])]
+            for c in t["columns"]:
+                if c["name"] == slot[-1] and _type(c) == "TIMESTAMP" and re.search(r"_time$|^time$", c["name"]) and any(re.sub(r"date$", "", d["name"]) == re.sub(r"time$", "", c["name"]) for d in days):
+                    c["type"] = "TIME"
+            slot = _booking_slot(erd, t)
+            if not _guarded(t, slot) and not _day_only(t, slot):
+                t.setdefault("uniques", []).append(slot)
+                done.append(f"같은 시각에 두 번 예약되지 않게 {', '.join(f'`{c}`' for c in slot)}를 묶어 하나로 막아 두었어요. 취소한 자리를 다시 받으려면 취소한 행은 지우거나 다른 표로 옮겨 주세요.")
         if _changes(t) and not _has(t, r"updat"):
             t["columns"].append({"name": "updated_at", "type": "TIMESTAMP", "pk": False, "fk": ""})
     if any(_has(t, r"^updated_at$") for t in erd["tables"]):

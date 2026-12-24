@@ -120,12 +120,29 @@ def test_own_draft_is_fixed_before_showing():
     assert not [x for x in er.improve(again) if "나눴어요" in x or "막아" in x and "예약" in x]
 
 
-def test_booking_draft():
-    d = erd.from_model({"tables": [{"name": "doctors", "korean": "의사", "columns": ["name"], "belongs_to": []}, {"name": "patients", "korean": "환자", "columns": ["name"], "belongs_to": []},
-                                   {"name": "appointments", "korean": "예약", "columns": ["appointment_date", "status"], "belongs_to": ["patients", "doctors"]}]})
+def booking(*columns):
+    return erd.from_model({"tables": [{"name": "doctors", "korean": "의사", "columns": ["name"], "belongs_to": []}, {"name": "patients", "korean": "환자", "columns": ["name"], "belongs_to": []},
+                                      {"name": "appointments", "korean": "예약", "columns": [*columns, "status"], "belongs_to": ["patients", "doctors"]}]})
+
+
+@pytest.mark.parametrize("columns,unique", [(["appointment_date", "appointment_time"], "UNIQUE (doctor_id, appointment_date, appointment_time)"), (["appointment_at"], "UNIQUE (doctor_id, appointment_at)")])
+def test_booking_draft(columns, unique):
+    d = booking(*columns)
     assert says(erd.to_sql(d), "같은 시간에 두 사람")
     er.improve(d)
-    assert "UNIQUE (doctor_id, appointment_date)" in erd.to_sql(d) and not says(erd.to_sql(d), "같은 시간에 두 사람")
+    assert unique in erd.to_sql(d) and not says(erd.to_sql(d), "같은 시간에 두 사람")
+
+
+def test_booking_with_only_a_day_is_not_locked():
+    """12/24: (의사, 날짜)를 묶어서 의사 한 명이 하루에 한 건밖에 못 받는 초안을 냈다."""
+    d = booking("appointment_date")
+    er.improve(d)
+    assert "UNIQUE (doctor_id" not in erd.to_sql(d) and says(erd.to_sql(d), "몇 시인지가 없어요")
+
+
+def test_stay_starts_on_a_day():
+    sql = "CREATE TABLE rooms (id BIGINT PRIMARY KEY); CREATE TABLE bookings (id BIGINT PRIMARY KEY, room_id BIGINT REFERENCES rooms(id), check_in_date DATE);"
+    assert says(sql, "같은 시간에 두 사람") and not says(sql, "몇 시인지")
 
 
 @pytest.mark.parametrize("said,yes", [("이 테이블 설계 봐줘", True), ("이 구조 문제 없을까?", True), ("이거 괜찮아?", True), ("이 SQL 왜 오류나?", False), ("이거 실행하면 에러 나는데 봐줘", False)])
