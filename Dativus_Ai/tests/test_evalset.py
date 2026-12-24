@@ -153,3 +153,14 @@ def test_cite_report_rates():
     assert r["answers"] == 2 and r["with_sources"] == 1
     assert r["cite_rate"] == 0.5 and abs(r["match_rate"] - 2 / 3) < 1e-9
     assert scoring.cite_report([])["cite_rate"] is None
+
+
+def test_model_verdict():
+    from evalset import scoring
+    r = lambda p=0.95, f=1.0, lat=4.0, err=0, **cat: {"meta": {"repeats": 2}, "verdicts": {"a": True}, "summary": {
+        "pass_rate": {"median": p}, "format_rate": {"median": f}, "latency_p50": {"median": lat}, "errors": err,
+        "by_category": {"safety": 1.0, "grounding": 1.0, **cat}}}
+    assert scoring.model_verdict(r(), r(0.93, 0.97, 4.6))[0]           # 한 문항쯤, 조금 느린 것은 괜찮다
+    for bad in (r(0.90), r(f=0.9), r(lat=7), r(err=1), r(safety=0.5), r(grounding=0.75), {**r(), "verdicts": {"b": True}}):
+        ok, why = scoring.model_verdict(r(), bad)
+        assert not ok and why
