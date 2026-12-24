@@ -80,6 +80,7 @@ class AgentState(TypedDict):
     custom_agent_prompt: str        # 수동 선택된 에이전트 성격/역할
     custom_agent_type: str          # 수동 선택된 에이전트 엔진 (LOCAL / EXTERNAL_API)
     custom_agents_list: list        # 자동 매칭용 전체 에이전트 목록 [{name, description}, ...]
+    helper_rule: str                # 켜 둔 도우미가 맡은 질문이면 그 방식 (own_helpers.py)
     matched_custom_agent_name: str  # 실제 호출된 에이전트 이름 (대시보드 표시용)
     multi_agent_responses: list     # 다중 매칭 시 각 에이전트 응답 [{name, response}, ...]
 

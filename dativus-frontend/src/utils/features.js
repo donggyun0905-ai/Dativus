@@ -7,6 +7,7 @@ export const FEATURES = [
   { icon: '⚖️', title: '둘 중 골라 주기', say: 'React랑 Vue 중 뭐가 나아?' },
   { icon: '🗓️', title: '계획 짜기', say: '3개월 영어 공부 계획 짜줘' },
   { icon: '🧩', title: 'ERD 그리기', say: '회원, 상품, 주문이 있는 쇼핑몰 ERD 그려줘' },
+  { icon: '🪶', title: '나만의 도우미', say: '영어 메일 고쳐 주는 도우미 만들어줘', privateOnly: true },
   { icon: '🔗', title: '링크 요약', say: 'https://ko.wikipedia.org/wiki/파이썬 요약해줘' },
   { icon: '📄', title: '내 문서에 물어보기', say: '올린 문서 기준으로 핵심만 알려줘' },
   { icon: '🎬', title: '영화·책·노래 추천', say: '친구랑 볼 영화 추천해줘' },

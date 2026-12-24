@@ -203,7 +203,8 @@ async def chat_with_ai(
         "user_id": user_id,
         "is_private": True,   # Dati 전용 창구라 본인만 본다
     }
-    result = await asyncio.to_thread(langgraph_app.invoke, inputs, {"recursion_limit": RECURSION_LIMIT})
+    with _helper_lab.chatting():
+        result = await asyncio.to_thread(langgraph_app.invoke, inputs, {"recursion_limit": RECURSION_LIMIT})
 
     latency = round(time.time() - start_time, 2)
     final_answer = result.get("final_answer", "")
@@ -437,17 +438,18 @@ async def chat_with_ai_stream(
 
         async def run_langgraph():
             try:
-                cfg = {"recursion_limit": RECURSION_LIMIT}
-                if live:
-                    async for mode, payload in langgraph_app.astream(inputs, config=cfg,
-                                                                     stream_mode=_live.STREAM_MODES):
-                        if mode == "updates":
-                            await queue.put(("event", payload))
-                        elif (got := _live.piece(mode, payload)) is not None:
-                            await queue.put(("token", got))
-                else:
-                    async for event in langgraph_app.astream(inputs, config=cfg):
-                        await queue.put(("event", event))
+                with _helper_lab.chatting():      # 대화하는 동안 도우미 시험은 멈춘다
+                    cfg = {"recursion_limit": RECURSION_LIMIT}
+                    if live:
+                        async for mode, payload in langgraph_app.astream(inputs, config=cfg,
+                                                                         stream_mode=_live.STREAM_MODES):
+                            if mode == "updates":
+                                await queue.put(("event", payload))
+                            elif (got := _live.piece(mode, payload)) is not None:
+                                await queue.put(("token", got))
+                    else:
+                        async for event in langgraph_app.astream(inputs, config=cfg):
+                            await queue.put(("event", event))
             except Exception as e:
                 import traceback
                 traceback.print_exc()
@@ -1211,6 +1213,9 @@ async def memory_day(req: DayActivityRequest, request: Request):
 # ── 비서: 할 일·알림 (개인 자료, 토큰의 user_id 것만) ─────────────────────────
 from ai_core import helper as _helper
 from ai_core import guide as _guide
+from ai_core import helper_lab as _helper_lab
+
+_helper_lab.start()   # 뒤에서 도우미 초안을 시험한다 (개인 모드에서만)
 
 
 class TodoAdd(BaseModel):
@@ -1241,6 +1246,23 @@ async def todo_add(request: Request, body: TodoAdd, token_payload: dict = Depend
 async def assistant_briefing(request: Request, token_payload: dict = Depends(verify_token)):
     """하루 첫 화면의 브리핑 카드. 팀은 토큰에 적힌 것만 쓴다."""
     return await asyncio.to_thread(_helper.brief, str(token_payload.get("workspace_id") or ""), _helper_user(token_payload))
+
+
+class HelperDecision(BaseModel):
+    on: bool
+
+
+@app.get("/api/v1/assistant/helpers")
+async def helper_drafts(token_payload: dict = Depends(verify_token)):
+    """Dativus가 만들어 시험한 도우미 초안. 켜기 전에는 아무 답에도 쓰이지 않는다."""
+    return {"items": await asyncio.to_thread(_helper.helper_drafts, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/helpers/{draft_id}/decide")
+async def helper_decide(draft_id: int, body: HelperDecision, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_helper.decide_helper, _helper_user(token_payload), draft_id, body.on):
+        raise HTTPException(status_code=404, detail="이미 정했거나 없는 도우미예요.")
+    return {"status": "ok"}
 
 
 @app.post("/api/v1/assistant/todos/due")

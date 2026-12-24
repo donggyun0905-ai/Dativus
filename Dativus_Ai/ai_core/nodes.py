@@ -17,7 +17,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import answer_format, erd, guide, helper, plan_table
+from ai_core import answer_format, erd, guide, helper, own_helpers, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -137,7 +137,14 @@ def _local_answer(kind: str, query: str, show: bool = True, trace_id: str = "", 
         if text:
             return text
         kind = "expert"
-    system, user = local_only.prompt(kind, query, now_line=quick.now_line(), **ctx)
+    now_line = quick.now_line()
+    if own_helpers.only_given(ctx.get("helper", "")):     # 준 글만 다루는 도우미: 날짜·기억·찾은 자료를 섞지 않는다 (앞 대화는 글이 거기 있을 수 있어 남긴다)
+        if ask := own_helpers.needs_text(query, ctx.get("history", "")):
+            if show:
+                live_stream.emit(ask)
+            return ask
+        now_line, ctx = "", {**ctx, "facts": "", "context": ""}
+    system, user = local_only.prompt(kind, query, now_line=now_line, **ctx)
     llm = _answer_llms.get(kind) or _answer_llms["general"]
     text = ""
     cfg = None if show else {"tags": ["nostream"]}   # show=False: 화면에 흘리지 않는다 (LangGraph 기본 태그)
@@ -856,10 +863,48 @@ def _route_or_ask(query: str, history_str: str, scores: dict) -> tuple[str, dict
     return _parse_agent(str(data.get("agent", "")), query), clean_clarification(data)
 
 
+_vec_cache: dict[str, np.ndarray] = {}
+
+
+def encode_texts(texts: list[str]) -> np.ndarray:
+    """정규화된 벡터. 도우미 예시 질문처럼 되풀이되는 글은 다시 계산하지 않는다."""
+    new = [t for t in dict.fromkeys(texts) if t not in _vec_cache]
+    if new:
+        if len(_vec_cache) + len(new) > 2000:
+            _vec_cache.clear()
+            new = list(dict.fromkeys(texts))
+        _vec_cache.update(zip(new, model.encode(new, normalize_embeddings=True)))
+    return np.stack([_vec_cache[t] for t in texts])
+
+
+def has_own_path(query: str) -> bool:
+    """전용 길이 있는 질문인지 (안내·ERD·기록·날짜·링크·비교·계획·추천). 도우미가 끼어들지 않는다."""
+    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or records.is_records_query(query)
+                or github_activity.is_direct(query) or quick.answer(query) is not None or read_link.link_to_read(query)
+                or local_only.kind_of("expert", query) in ("compare", "plan", "diff") or name_list.category(query))
+
+
+def _pick_helper(state: dict) -> dict:
+    """이 질문을 맡을 켜 둔 도우미가 있으면 {helper_rule, matched_custom_agent_name}. 직접 고른 도우미가 먼저."""
+    query = state["query"]
+    chosen = own_helpers.parse_text(state.get("custom_agent_prompt", ""))
+    if chosen:
+        return {"helper_rule": own_helpers.rule_text(chosen[0]), "matched_custom_agent_name": state.get("custom_agent_name", "")}
+    if state.get("custom_agent_name"):
+        return {}
+    hit = own_helpers.match(query, state.get("custom_agents_list") or [], encode_texts)
+    if not hit:
+        return {}
+    print(f"🧑‍🔬 [도우미] '{hit[0].get('name', '')}' 이 맡음")
+    return {"helper_rule": own_helpers.rule_text(hit[1]), "matched_custom_agent_name": hit[0].get("name", "")}
+
+
 def supervisor_node(state):
     out = _supervisor(state)
     if local_only.on() and out.get("target_agent_name") != "clarify":
         out = {**out, "fallback_mode": True}   # 답·검수·고쳐 쓰기 모두 로컬 길로
+        if out.get("target_agent_name") in ("general_agent", "expert_agent", "coding_math_agent") and not has_own_path(state["query"]):
+            out.update(_pick_helper(state))
     return out
 
 
@@ -1591,7 +1636,7 @@ def expert_agent_node(state: AgentState):
             return {"draft_answer": text}
         # 웹 근거가 있으면 대화 기억 조각은 빼서 읽을 글을 줄인다 (기억이 필요한 질문은 일반·기록 담당으로 간다)
         ctx = "\n".join(c for c in (web_ctx, search_ctx, "" if web_ctx else graph_ctx[:300]) if c)
-        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx,
+        return {"draft_answer": _local_answer(kind, query, history=history_str, context=ctx, helper=state.get("helper_rule", ""),
                                               trace_id=state.get("_trace_id", ""))}
     persona_block = build_persona_style_block(state)
 
@@ -1725,7 +1770,8 @@ def general_agent_node(state: AgentState):
             text, ev = _local_names(query, kind)
             return {"draft_answer": text, "evidence": ev}
         return {"draft_answer": _local_answer("general", query, facts=semantic_ctx, history=history_str,
-                                              context=episodic_section, trace_id=state.get("_trace_id", ""))}
+                                              context=episodic_section, helper=state.get("helper_rule", ""),
+                                              trace_id=state.get("_trace_id", ""))}
 
     print(f"🗣️ [일반 대화병] 히스토리 {len(history_list)}개 | 에피소딕={'주입' if episodic_section else '스킵'} | 시맨틱={'주입' if semantic_section else '스킵'}")
 
@@ -1847,7 +1893,7 @@ def coding_math_agent_node(state: AgentState):
     active_llm = local_llm if fallback_mode else model_tiers.pick(tier, external_llm, coding_llm)
     search_ctx = (state.get("search_context", "") or "")[:400]
     if local_only.on():
-        draft = _local_answer("coding", query, history=history_str, context=search_ctx,
+        draft = _local_answer("coding", query, history=history_str, context=search_ctx, helper=state.get("helper_rule", ""),
                               trace_id=state.get("_trace_id", ""))
         return {"draft_answer": _checked_code(draft, query, history_str, search_ctx)}
     persona_block = build_persona_style_block(state)
@@ -2316,6 +2362,13 @@ def custom_agent_gate_node(state: AgentState):
     history_str = format_history(state.get("history", []))
     fallback_mode = state.get("fallback_mode", False)
 
+    # 0. 켜 둔 도우미가 맡은 답: 답 자체를 그 방식으로 썼으니 덧붙이지 않고 누가 답했는지만 적는다
+    if state.get("helper_rule"):
+        name = state.get("matched_custom_agent_name", "") or "도우미"
+        if own_helpers.only_given(state["helper_rule"]):
+            draft = own_helpers.drop_added_years(draft, f"{query}\n{history_str}")
+        return {"draft_answer": f"{draft}\n\n> 🪶 {name} 방식으로 답했어요", "matched_custom_agent_name": name}
+
     # 1. 수동 선택된 에이전트 우선
     agent_name = state.get("custom_agent_name", "")
     agent_prompt = state.get("custom_agent_prompt", "")
@@ -2323,7 +2376,7 @@ def custom_agent_gate_node(state: AgentState):
 
     # 2. 수동 선택 없으면 자동 매칭
     if not agent_name or not agent_prompt:
-        agents_list = state.get("custom_agents_list", [])
+        agents_list = [a for a in state.get("custom_agents_list", []) if not own_helpers.parse_text((a or {}).get("description", ""))]
         if not agents_list:
             return {}
 

@@ -2,16 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
-import threading
-from contextlib import contextmanager
 
-import psycopg2
-import psycopg2.extras
+from database import pg
 
 MAX_OPEN = 200
-_ready = False
-_lock = threading.Lock()
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS assistant_todos (
@@ -35,21 +29,8 @@ class Full(RuntimeError):
     """열린 할 일이 너무 많다"""
 
 
-@contextmanager
 def _cursor():
-    global _ready
-    conn = psycopg2.connect(dbname=os.getenv("DB_NAME", "dativus_db"), user=os.getenv("DB_USER", "postgres"),
-                            password=os.getenv("DB_PASSWORD"), host=os.getenv("DB_HOST", "localhost"),
-                            port=os.getenv("DB_PORT", "5432"), connect_timeout=5)
-    try:
-        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            if not _ready:
-                with _lock:
-                    cur.execute(_DDL)
-                    _ready = True
-            yield cur
-    finally:
-        conn.close()
+    return pg.cursor(_DDL)
 
 
 def add(user_id: str, text: str, at: dt.datetime | None = None, timed: bool = False, repeat: str = "") -> dict:
