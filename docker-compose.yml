@@ -77,7 +77,7 @@ services:
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:14b}
       LOCAL_ONLY: ${LOCAL_ONLY:-off}   # on이면 Groq 등 외부 AI를 부르지 않고 로컬 모델만 (ai_core/local_only.py)
       ROUTE_CLF: ${ROUTE_CLF:-off}   # on이면 개인 모드 라우팅을 bge-m3 분류기로 (ai_core/route_clf.py)
-      CODE_CHECK: ${CODE_CHECK:-off}   # on이면 코딩 답의 파이썬을 돌려 확인. 같은 컨테이너라 켜지 말 것 (ai_core/code_check.py)
+      CODE_CHECK: ${CODE_CHECK:-on}   # 코딩 답의 파이썬을 아래 sandbox 컨테이너에서 돌려 확인 (ai_core/code_check.py)
       # Brain_Data 연결 (비워 두면 꺼짐). docs/brain-data-integration.md 참고
       BRAIN_KAFKA_BOOTSTRAP: ${BRAIN_KAFKA_BOOTSTRAP:-}
       BRAIN_EPISODE_TOPIC: ${BRAIN_EPISODE_TOPIC:-dativus.episodes}
@@ -97,11 +97,37 @@ services:
     volumes:
       - hf_cache:/root/.cache/huggingface
       - chroma_data:/app/chroma_storage
+      - sandbox_sock:/run/sandbox:ro
     depends_on:
+      sandbox:
+        condition: service_started
       db:
         condition: service_healthy
       neo4j:
         condition: service_healthy
+
+  # ── 샌드박스: Dativus가 쓴 코드를 돌려 보는 곳 (sandbox/README.md) ──
+  # 코드가 파이썬을 빠져나가도 닿을 것이 없게 한다. 여기에 네트워크·볼륨·환경 변수를 더하지 말 것
+  sandbox:
+    build: ./sandbox
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    ipc: none                         # /dev/shm도 없앤다: 쓸 수 있는 곳이 하나도 없다
+    sysctls:                          # 다음 실행에 쪽지를 남길 수 있는 공유 메모리·메시지 큐·세마포어도 0개
+      kernel.shmmni: "0"
+      kernel.msgmni: "0"
+      kernel.sem: "250 0 32 0"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]         # 권한 없는 사용자로 내려가는 데만 쓴다
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1.0
+    volumes:
+      - sandbox_sock:/run/sandbox
 
   # ── React 프론트엔드 (Nginx) ────────────────────────────
   frontend:
@@ -121,3 +147,4 @@ volumes:
   neo4j_data:
   chroma_data:
   hf_cache:
+  sandbox_sock:
