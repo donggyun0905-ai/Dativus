@@ -25,7 +25,7 @@ _BOOKING = re.compile(r"reserv|booking|appointment|schedule|ticket|예약|예매
 _TRACE = re.compile(r"log|history|event|usage|outbox|audit|이력|기록|로그")      # 쌓기만 하는 기록: 같은 짝이 여러 번 나오고 바뀌지 않는 것이 맞다
 _RENTAL = re.compile(r"rental|rent(?:s|$)|loan|borrow|lending|checkouts?$|대여|대출")
 _PLACE = re.compile(r"station|place|branch|store|shop|location|warehouse|zone|대여소|지점|장소")
-_LEFT = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|available|(?:user_|member_|reward_|bonus_)?points?|(?:user_|store_)?credits?_balance|seats_left)(?:_(?:quantity|count|qty|amount|balance))?$|재고|잔액|잔여|포인트")
+_LEFT = re.compile(r"^(?!is_|has_)(?:.*_)?(?:stock|inventory|balance|remaining|(?:seats|bikes|rooms|tickets|cars|units|items|slots|copies|qty|quantity|stock)_available|available_(?:seats|bikes|rooms|tickets|cars|units|items|slots|copies|qty|quantity|stock)|(?:user_|member_|reward_|bonus_)?points?|(?:user_|store_)?credits?_balance|seats_left)(?:_(?:quantity|count|qty|amount|balance))?$|재고|잔액|잔여|포인트")
 _CODE = re.compile(r"^(?:coupon_?|promo_?|invite_?|voucher_?)?code$|^(?:sku|isbn|serial_(?:no|number)|order_(?:no|number)|쿠폰번호|주문번호)$")
 _RESERVED = frozenset("order user group table select index key desc asc column check default rank row condition".split())
 
@@ -87,7 +87,7 @@ def review(erd: dict) -> list[Finding]:
 
         if not pks:
             add("위험", name, "", "기본 키가 없어요", "똑같은 행이 두 번 들어가면 하나만 골라 고치거나 지울 수 없어요.",
-                f"ALTER TABLE {name} ADD COLUMN id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY;", "기본 키는 행 하나를 가리키는 이름표예요.")
+                f"ALTER TABLE {name} ADD PRIMARY KEY ({', '.join(t['uniques'][0])});  -- 이미 하나뿐이게 막아 둔 묶음" if t.get("uniques") else f"ALTER TABLE {name} ADD COLUMN id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY;", "기본 키는 행 하나를 가리키는 이름표예요.")
 
         # 주문 하나에 상품 하나
         goods = _goods(erd, name)
@@ -133,6 +133,10 @@ def review(erd: dict) -> list[Finding]:
             if _MONEY.search(l) and _FLOAT.match(ty):
                 add("위험", name, n, f"돈을 {ty.split('(')[0]}로 저장해요", "0.1을 세 번 더해도 0.3이 안 되는 방식이라, 많이 더하면 정산이 몇 원씩 어긋나요.",
                     f"{n} DECIMAL(12,2)", "FLOAT은 어림값, DECIMAL은 정확한 값이에요.")
+            if _MONEY.search(l) and _TEXTY.match(ty) and not re.search(r"currency|method|type|status|unit|note|memo|name|code|id$|token|key|_no$|number", l):
+                add("위험", name, n, "금액을 글자로 저장해요", "'1,000'과 '1000원'이 섞여 들어가고, 더하거나 비교할 수 없어요. 글자로는 '9'가 '10'보다 커요.", f"{n} DECIMAL(12,2)", "숫자로 두면 이상한 값은 아예 못 들어와요. 통화가 여럿이면 currency 칸을 따로 두세요.")
+            if re.search(r"^(?:file_?)?size$|^(?:quantity|qty|latitude|longitude|lat|lng|lon|weight|height|width|coordinates?)$|_(?:quantity|qty|count|size_bytes)$", l) and _TEXTY.match(ty):
+                add("주의", name, n, "숫자를 글자로 저장해요", "크기순으로 늘어놓으면 '100'이 '9'보다 앞에 와요. 합계를 내거나 범위로 찾을 때마다 바꿔 줘야 해요.", f"{n} {'DECIMAL(9,6)  -- 위도와 경도를 따로' if re.search('lat|lng|lon|coord', l) else 'BIGINT'}", "계산하거나 비교할 값은 숫자로, 보여 주기만 할 값은 글자로 두면 돼요.")
             if _DATEY.search(l) and _TEXTY.match(ty):
                 add("위험", name, n, "날짜를 글자로 저장해요", "'2026-1-5'와 '2026-01-05'가 섞이면 정렬과 기간 조회가 틀리고, 인덱스도 제 몫을 못 해요.",
                     f"{n} {'DATE' if re.search('date|birth|날짜', l) and not l.endswith('_at') else 'TIMESTAMP'}", "날짜 타입이면 이상한 날짜는 아예 들어오지 못해요.")
@@ -148,7 +152,7 @@ def review(erd: dict) -> list[Finding]:
             if c.get("fk") and c["fk"] in tables and ty:
                 pk = next((p for p in tables[c["fk"]]["columns"] if p.get("pk")), None)
                 kind = lambda x: re.sub(r"\(.*|UNSIGNED", "", (x or "").upper()).replace("INTEGER", "INT").replace("BIGSERIAL", "BIGINT").replace("SERIAL", "INT")
-                if pk and pk.get("type") and kind(pk["type"]) != kind(ty):
+                if pk and pk.get("type") and not re.match(r"BOOL|DATE|TIME", ty) and kind(pk["type"]) != kind(ty):
                     declared = any(r["from"] == name and r["column"] == n and not r["guess"] for r in erd["relations"])
                     add("위험" if declared else "주의", name, n, f"가리키는 쪽과 타입이 달라요 ({kind(ty)} → {c['fk']}.{pk['name']} {kind(pk['type'])})", "외래 키가 안 만들어지거나, 번호가 21억을 넘는 날 저장이 멈춰요." if "INT" in kind(ty) else "외래 키가 안 만들어지고, 조인할 때마다 타입을 바꾸느라 느려져요.",
                         f"{n} {pk['type'].upper()}", "이어지는 두 칸은 타입이 똑같아야 해요.")
@@ -193,7 +197,7 @@ def review(erd: dict) -> list[Finding]:
         r = loose[0]
         more = f" (이런 칸이 {len(loose)}개예요)" if len(loose) > 1 else ""
         add("주의", r["from"], r["column"], f"{r['to']}와 이어지는 것 같은데 외래 키가 없어요{more}", f"{r['to']}의 행을 지워도 {r['from']}에는 남아서, 주인 없는 행이 쌓이고 조인하면 조용히 사라져요.",
-            f"ALTER TABLE {r['from']} ADD FOREIGN KEY ({r['column']}) REFERENCES {r['to']}(id);", "외래 키는 '없는 것을 가리키지 못하게' 막아 줘요. 성능 때문에 일부러 뺐다면 대신 확인하는 작업이 필요해요.")
+            f"ALTER TABLE {r['from']} ADD FOREIGN KEY ({r['column']}) REFERENCES {r['to']}({next((c['name'] for c in tables[r['to']]['columns'] if c.get('pk')), 'id')});", "외래 키는 '없는 것을 가리키지 못하게' 막아 줘요. 성능 때문에 일부러 뺐다면 대신 확인하는 작업이 필요해요.")
     # 서로 물린 관계
     up = {n: {r["to"] for r in fks[n] if r["to"] != n} for n in tables}
     for a in up:

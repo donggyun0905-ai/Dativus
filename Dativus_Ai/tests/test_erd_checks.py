@@ -39,6 +39,10 @@ RULES = [
     ("끝난 것까지", "CREATE TABLE outbox_event (id INT PRIMARY KEY, status TEXT, body TEXT);", "CREATE TABLE outbox_event (id INT PRIMARY KEY, status TEXT, body TEXT); CREATE INDEX i ON outbox_event (id) WHERE status = 'PENDING';"),
     ("인덱스를 또", "CREATE TABLE maps (maps_id INT, PRIMARY KEY (maps_id), INDEX(maps_id)) ENGINE=InnoDB;", "CREATE TABLE maps (maps_id INT, sent_at TIMESTAMP, PRIMARY KEY (maps_id)); CREATE INDEX i ON maps (maps_id) WHERE sent_at IS NULL;"),
     ("어느 나라 시각", "CREATE TABLE a (id SERIAL PRIMARY KEY, created_at TIMESTAMP, updated_at TIMESTAMP);", "CREATE TABLE a (id SERIAL PRIMARY KEY, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);"),
+    # 처음 보는 설계 15개로 채점한 뒤에 더한 것
+    ("금액을 글자로", "CREATE TABLE pay (id INT PRIMARY KEY, amount varchar(255));", "CREATE TABLE pay (id INT PRIMARY KEY, amount BIGINT, payment_method varchar(20));"),
+    ("숫자를 글자로", "CREATE TABLE up (id INT PRIMARY KEY, size varchar(200));", "CREATE TABLE up (id INT PRIMARY KEY, size BIGINT, shirt_size_name varchar(5));"),
+    ("비밀번호를 그대로", "CREATE TABLE Users('user_id' int(20) NOT NULL, 'password' VARCHAR(255) NOT NULL, PRIMARY KEY ('user_id'));", "CREATE TABLE Users('user_id' int(20) NOT NULL, 'password_hash' VARCHAR(255) NOT NULL, PRIMARY KEY ('user_id'));"),
     ("번호 붙은 칸", "CREATE TABLE g (id INT PRIMARY KEY, FirstTrimester INT, SecondTrimester INT, ThirdTrimester INT);", "CREATE TABLE g (id INT PRIMARY KEY, first_name TEXT, second_name TEXT);"),
 ]
 
@@ -85,3 +89,9 @@ def test_sql_planner_works_around_a_table_without_a_key():
 def test_forgetting_to_split_is_noticed():
     ddl = O
     assert any("GROUP BY" in g for g in sql_writer.gaps("회원별 주문 수 구하는 SQL 짜줘", "SELECT COUNT(o.order_id) FROM orders o", ddl, None))
+
+
+def test_fixes_name_columns_that_exist():
+    f = {x.what[:6]: x.fix for x in er.review(erd.parse_ddl(O + "CREATE TABLE s (run INT, seat INT, UNIQUE (run, seat)); CREATE TABLE m (id INT PRIMARY KEY, order_id BIGINT);"))}
+    assert f["기본 키가 "].startswith("ALTER TABLE s ADD PRIMARY KEY (run, seat)")
+    assert any("REFERENCES orders(order_id)" in x for x in f.values())

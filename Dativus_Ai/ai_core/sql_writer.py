@@ -432,6 +432,20 @@ def _left_out(tree, ddl: str, query: str) -> str:
     return f"{f'`{s.names[other]}`가' if other else '이어진 자료가'} 하나도 없는 `{s.names[h]}`는 결과에 안 나와요. 0으로라도 보고 싶으면 “없는 것도 0으로”라고 말해 주세요." if other else ""
 
 
+def _mixed_states(tree, ddl: str) -> str:
+    """금액을 더하는 표에 상태 칸이 있는데 거르지 않았으면, 실패·취소한 것까지 더해진다."""
+    tables = sr._schema(ddl)
+    for s in _selects(tree, ddl):
+        for agg in sr._own_aggs(s.sel):
+            homes = {s.home(c) for c in agg.find_all(exp.Column)} if isinstance(agg, exp.Sum) else set()
+            t = s.table(next(iter(homes))) if len(homes) == 1 and "" not in homes else None
+            col = next((c for c in t["columns"] if re.search(r"^(?:status|state)$|_status$", erd.snake(c["name"]))), None) if t else None
+            if col and tables and not any(x.name.lower() == col["name"].lower() and s.home(x) in homes for x in tree.find_all(exp.Column)):
+                values = " / ".join(re.findall(r"\b[A-Z][A-Z_]{2,}\b", col.get("note", "")))[:80]
+                return f"`{t['name']}`에는 `{col['name']}` 칸이 있어요{f' ({values})' if values else ''}. 실패하거나 취소한 것까지 더해지면 안 되면 조건을 말해 주세요. (예: “승인된 것만”)"
+    return ""
+
+
 # ── 이어 붙이기 ───────────────────────────────────────────────
 
 def _judge(query: str, sql: str, ddl: str, span) -> dict:
@@ -464,7 +478,7 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
     db = sql_plan.read(ddl) if ddl else None
     if fill is None or db is None:
         return None
-    kind = sql_plan.intent(query)
+    db, kind = sql_plan.focus(query, db), sql_plan.intent(query)
     sql, skip = None, ""
     for _ in range(2):
         try:
@@ -523,10 +537,14 @@ def answer(query: str, best: dict, ddl: str, span, guess: str = "") -> str:
         lines += ["이 SQL은 여기서 돌려 보지 못했어요. 실제 DB에서 한 번 확인해 주세요.", ""]
     notes = []
     tree = sr.parse(best["sql"])[0][0]
+    for word in (best.get("plan") or {}).get("못넣음", []):
+        notes.append(f"**“{word}” 조건은 넣지 못했어요.** 상태 칸에 어떤 값이 들어가는지 몰라서예요. `WHERE 상태칸 = '값'`을 더해 주세요.")
     if best.get("reading"):
         notes.append(f"이렇게 읽었어요: {best['reading']}. 다르면 말해 주세요.")
     if span:
         notes.append(f"{span[0]}은 {span[1]}부터 {span[2] - dt.timedelta(days=1)}까지로 봤어요.")
+    if mixed := _mixed_states(tree, ddl or guess):
+        notes.append(mixed)
     if left := _left_out(tree, ddl or guess, query):
         notes.append(left)
     if guess:

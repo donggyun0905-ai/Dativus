@@ -47,7 +47,7 @@ _CONSTRAINT_RE = re.compile(rf"^(?:CONSTRAINT\s+{_NAME}\s+)?(PRIMARY\s+KEY|FOREI
 
 
 def _bare(name: str) -> str:
-    return name.strip().strip("`\"[]").strip()
+    return name.strip().strip("`\"'[]").strip()
 
 
 def snake(name: str) -> str:
@@ -133,7 +133,7 @@ def parse_ddl(sql: str) -> dict:
                 elif kind == "FOREIGN KEY" and (f := _FK_RE.search(part)):
                     rels.append(_fk(name, f, joint))
                 continue
-            cm = re.match(rf"({_NAME})\s*([A-Za-z]\w*(?:\s+(?:VARYING|PRECISION|UNSIGNED))?\s*(?:\([^)]*\))?)?", part, re.I)
+            cm = re.match(rf"({_NAME}|'\w+')\s*([A-Za-z]\w*(?:\s+(?:VARYING|PRECISION|UNSIGNED))?\s*(?:\([^)]*\))?)?", part, re.I)
             if not cm or len(cols) >= MAX_COLUMNS:
                 continue
             col = _bare(cm.group(1))
