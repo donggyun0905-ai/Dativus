@@ -26,7 +26,9 @@ def is_erd(query: str) -> bool:
     q = query or ""
     if has_ddl(q):
         said = _DDL_RE.split(q)[0] + " " + q.rsplit(")", 1)[-1]      # SQL 앞뒤의 말만 본다
-        return bool(re.search(_WORD, said, re.I) or re.search(r"그려|그림|관계도|다이어그램|시각화", said)) or not said.strip(" ;`\n")
+        if re.search(r"오류|에러|error|안\s*돼|안\s*되", said, re.I):
+            return False                                                # 돌아가지 않는 SQL은 코딩 담당이 본다
+        return bool(re.search(_WORD, said, re.I) or re.search(r"그려|그림|관계도|다이어그램|시각화|봐\s*줘|봐\s*줄래|검토|리뷰|문제|괜찮|어때|설계|맞아|맞나", said)) or not said.strip(" ;`\n")
     return len(q) <= 300 and bool(re.search(_WORD, q, re.I)) and bool(re.search(_MAKE, q)) and not _NOT_RE.search(q)
 
 
@@ -38,6 +40,7 @@ _CREATE_RE = re.compile(rf"CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+
 _FK_RE = re.compile(rf"FOREIGN\s+KEY\s*(?:{_NAME}\s*)?\(([^)]+)\)\s*REFERENCES\s+{_QNAME}\s*(?:\(([^)]+)\))?", re.I)
 _REF_RE = re.compile(rf"\bREFERENCES\s+{_QNAME}\s*(?:\(([^)]+)\))?", re.I)
 _ALTER_RE = re.compile(rf"ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?{_QNAME}\s+([^;]*)", re.I)
+_UNIQUE_INDEX_RE = re.compile(rf"CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:{_NAME}\s+)?ON\s+{_QNAME}\s*(?:USING\s+\w+\s*)?\(([^()]+)\)", re.I)
 _CONSTRAINT_RE = re.compile(rf"^(?:CONSTRAINT\s+{_NAME}\s+)?(PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|KEY|INDEX|FULLTEXT|SPATIAL|EXCLUDE|LIKE)\b", re.I)
 
 
@@ -86,18 +89,23 @@ def _split(body: str) -> list[str]:
 
 
 def parse_ddl(sql: str) -> dict:
-    """{tables: [{name, label, columns: [{name, type, pk, fk}]}], relations: [{from, column, to, guess}]}"""
+    """{tables: [{name, label, columns: [{name, type, pk, fk, unique, check}], uniques: [[칸…]]}], relations: [{from, column, to, guess}]}"""
     sql = _strip_comments(sql or "")
     tables, rels = [], []
     for m in list(_CREATE_RE.finditer(sql))[:MAX_TABLES]:
         name = _bare(m.group(1))
-        cols, pk = [], set()
+        cols, pk, uniques, checks = [], set(), [], ""
+        names = lambda s: [_bare(re.sub(r"\s+(ASC|DESC)$|\(\d+\)$", "", x.strip(), flags=re.I)) for x in s.split(",")]
         for part in _split(_body(sql, m.end())[0]):
             part = re.sub(r"\s+", " ", part)
             if c := _CONSTRAINT_RE.match(part):
                 kind = re.sub(r"\s+", " ", c.group(1).upper())
                 if kind == "PRIMARY KEY" and (k := re.search(r"\(([^)]*)\)", part)):
                     pk |= {_bare(re.sub(r"\s+(ASC|DESC)$", "", x.strip(), flags=re.I)) for x in k.group(1).split(",")}
+                elif re.search(r"\bUNIQUE\b", part, re.I) and (k := re.search(r"\(((?:[^()]|\(\d+\))*)\)", part)):
+                    uniques.append(names(k.group(1)))
+                elif kind == "CHECK":
+                    checks += " " + part
                 elif kind == "FOREIGN KEY" and (f := _FK_RE.search(part)):
                     rels += [{"from": name, "column": _bare(x), "to": _bare(f.group(2)), "guess": False} for x in f.group(1).split(",")[:1]]
                 continue
@@ -110,14 +118,31 @@ def parse_ddl(sql: str) -> dict:
                 pk.add(col)
             if r := _REF_RE.search(rest):
                 rels.append({"from": name, "column": col, "to": _bare(r.group(1)), "guess": False})
-            cols.append({"name": col, "type": re.sub(r"\s+", "", cm.group(2) or "").upper()})
+            ty = re.sub(r"\s+", "", cm.group(2) or "").upper()
+            cols.append({"name": col, "type": ty, "unique": bool(re.search(r"\bUNIQUE\b", rest, re.I)),
+                         "check": bool(re.search(r"\bCHECK\b", rest, re.I)) or ty.startswith("ENUM")})
         for c in cols:
             c["pk"] = c["name"] in pk
+            c["check"] = c["check"] or bool(re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", checks, re.I))
         if cols:
-            tables.append({"name": name, "label": "", "columns": cols})
+            tables.append({"name": name, "label": "", "columns": cols, "uniques": uniques})
     for m in _ALTER_RE.finditer(sql):
         for f in _FK_RE.finditer(m.group(2)):
             rels.append({"from": _bare(m.group(1)), "column": _bare(f.group(1).split(",")[0]), "to": _bare(f.group(2)), "guess": False})
+        if k := re.search(r"PRIMARY\s+KEY\s*\(([^()]+)\)", m.group(2), re.I):      # pg_dump는 기본 키를 표 밖에 따로 적는다
+            keys = {_bare(x).lower() for x in k.group(1).split(",")}
+            for t in tables:
+                if t["name"].lower() == _bare(m.group(1)).lower():
+                    for c in t["columns"]:
+                        c["pk"] = c["pk"] or c["name"].lower() in keys
+        if m2 := re.search(r"UNIQUE\s*(?:KEY|INDEX)?\s*(?:" + _NAME + r"\s*)?\(([^()]+)\)", m.group(2), re.I):
+            for t in tables:
+                if t["name"].lower() == _bare(m.group(1)).lower():
+                    t["uniques"].append([_bare(x) for x in m2.group(1).split(",")])
+    for m in _UNIQUE_INDEX_RE.finditer(sql):
+        for t in tables:
+            if t["name"].lower() == _bare(m.group(1)).lower():
+                t["uniques"].append([_bare(x) for x in m.group(2).split(",")])
     return _finish(tables, rels)
 
 
@@ -264,8 +289,11 @@ def to_sql(erd: dict) -> str:
         for c in t["columns"]:
             to = fk.get((t["name"], c["name"]))
             lines.append(f"  {c['name']} {c['type']}" + (" PRIMARY KEY" if c.get("pk") else "")
+                         + (" NOT NULL UNIQUE" if c.get("unique") else "")
                          + (f" NOT NULL REFERENCES {to}(id)" if to else "")
-                         + (" DEFAULT CURRENT_TIMESTAMP" if c["name"] == "created_at" else ""))
+                         + (" DEFAULT CURRENT_TIMESTAMP" if c["name"] in ("created_at", "updated_at") else "")
+                         + (f" CHECK ({c['name']} >= 0)" if c.get("check") else ""))
+        lines += [f"  UNIQUE ({', '.join(u)})" for u in t.get("uniques", [])]
         out.append(f"CREATE TABLE {t['name']} (" + (f"  -- {t['label']}" if t["label"] else "") + "\n" + ",\n".join(lines) + "\n);")
     return "\n\n".join(out)
 
@@ -278,17 +306,17 @@ def _title(query: str) -> str:
     return f"{t[:24]} ERD" if t else "ERD"
 
 
-def dashboard(erd: dict, query: str) -> dict:
+def dashboard(erd: dict, query: str, issues: list[dict] = ()) -> dict:
     title = _title(query)
     return {"title": title, "description": "", "charts": [{"id": "erd", "chartType": "erd", "title": title, "data": [],
-                                                           "tables": erd["tables"], "relations": erd["relations"]}]}
+                                                           "tables": erd["tables"], "relations": erd["relations"], "issues": list(issues)}]}
 
 
 def _say(name: str, label: str) -> str:
     return f"{name}({label})" if label else name
 
 
-def answer(erd: dict, from_sql: bool) -> str:
+def answer(erd: dict, from_sql: bool, review: str = "", improved: list[str] = ()) -> str:
     tables, rels = erd["tables"], erd["relations"]
     label = {t["name"]: t["label"] for t in tables}
     lines = [f"테이블 {len(tables)}개, 관계 {len(rels)}개로 ERD를 그렸어요. 오른쪽 캔버스에서 볼 수 있어요.", ""]
@@ -297,6 +325,10 @@ def answer(erd: dict, from_sql: bool) -> str:
         lines.append(f"- **{_say(t['name'], t['label'])}**" + (f" → {', '.join(_say(u, label[u]) for u in dict.fromkeys(up))}" if up else ""))
     if any(r["guess"] for r in rels):
         lines += ["", "점선은 외래 키가 SQL에 없어서 칼럼 이름으로 짐작한 관계예요."]
+    if improved:
+        lines += ["", "**미리 넣어 둔 것**", "", *[f"- {x}" for x in improved]]
+    if review:
+        lines += ["", review]
     if not from_sql:
         lines += ["", "```sql", to_sql(erd), "```", "",
                   "초안이에요. 이 SQL을 고쳐서 “ERD로 그려줘”와 함께 붙여 넣으면 다시 그려 드려요."]

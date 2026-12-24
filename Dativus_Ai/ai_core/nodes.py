@@ -2,6 +2,7 @@ import os
 import re
 import requests
 import asyncio
+import copy
 import json
 import time
 import threading
@@ -17,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, erd, guide, helper, own_helpers, plan_table
+from ai_core import active_model, answer_format, erd, erd_review, guide, helper, own_helpers, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -1862,14 +1863,18 @@ def erd_agent_node(state: AgentState):
     query = state["query"]
     from_sql = erd.has_ddl(query)
     try:
-        data = erd.parse_ddl(query) if from_sql else _make_erd(query)
+        data = erd.parse_ddl(query) if from_sql else copy.deepcopy(_make_erd(query))     # 기억해 둔 초안을 고치지 않게
     except Exception as e:  # noqa: BLE001
         print(f"🧩 [ERD] 실패: {type(e).__name__}")
         data = {"tables": [], "relations": []}
     print(f"🧩 [ERD] {'SQL' if from_sql else '말'} → 테이블 {len(data['tables'])}개, 관계 {len(data['relations'])}개")
     ok = bool(data["tables"])
-    text = erd.answer(data, from_sql) if ok else (erd.NO_TABLE if from_sql else erd.FAILED)
-    return {"draft_answer": text, "final_answer": text, "dashboard_data": erd.dashboard(data, query) if ok else {},
+    improved = erd_review.improve(data) if ok and not from_sql else []       # 내가 만든 초안은 지적하기 전에 고쳐서 낸다
+    found = erd_review.review(data) if ok else []
+    if ok:
+        print(f"🧩 [ERD 봐주기] 위험 {sum(f.level == '위험' for f in found)} · 모두 {len(found)}개")
+    text = erd.answer(data, from_sql, erd_review.text(found) if found or from_sql else "", improved) if ok else (erd.NO_TABLE if from_sql else erd.FAILED)
+    return {"draft_answer": text, "final_answer": text, "dashboard_data": erd.dashboard(data, query, erd_review.for_canvas(found)) if ok else {},
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 

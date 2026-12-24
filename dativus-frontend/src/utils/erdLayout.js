@@ -73,3 +73,17 @@ export function layoutErd(tables, relations) {
   });
   return { boxes, edges, width: Math.max(0, x - GAP_X + PAD) + (edges.some(e => e.out === e.inn) ? 30 : 0), height };
 }
+
+const RANK = { 위험: 0, 주의: 1, 제안: 2 };
+/** 문제 표시: { '테이블': {level, text}, '테이블.칸': … }. 테이블에는 그 안에서 가장 무거운 것과 개수를 */
+export function issueMarks(issues) {
+  const out = {}, count = {};
+  const put = (key, f, text) => { if (!out[key] || RANK[f.level] < RANK[out[key].level]) out[key] = { level: f.level, text }; };
+  for (const f of issues || []) {
+    count[f.table] = (count[f.table] || 0) + 1;
+    if (f.column) put(`${f.table}.${f.column}`, f, f.what);
+    put(f.table, f, f.what);
+  }
+  for (const [t, n] of Object.entries(count)) if (n > 1) out[t].text += ` 외 ${n - 1}개`;
+  return out;
+}

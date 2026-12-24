@@ -217,3 +217,12 @@ pre code {
 .tr-row span { color: #666; }
 .sb-training { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid #e0e0e0; background: #fff; cursor: pointer; font-size: 12px; font-weight: 600; color: #333; font-family: inherit; }
 .sb-training:hover, .sb-training:focus-visible { border-color: #6366f1; }
+
+/* ERD 봐주기 목록 */
+.erd-issues { margin-top: 14px; font-size: 13px; color: #222; line-height: 1.55; }
+.erd-issues > strong { display: block; margin-bottom: 6px; }
+.erd-issues details { border-top: 1px solid #eee; padding: 7px 0; }
+.erd-issues summary { cursor: pointer; overflow-wrap: anywhere; }
+.erd-issues p { margin: 6px 0; }
+.erd-issues pre { margin: 6px 0; padding: 9px 11px; background: #f5f5fa; border-radius: 7px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.erd-issues .erd-why { color: #5b5b6b; }
