@@ -18,7 +18,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import active_model, answer_format, erd, erd_review, guide, helper, own_helpers, plan_table
+from ai_core import active_model, answer_format, erd, erd_review, guide, helper, own_helpers, plan_table, sql_review
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -810,7 +810,7 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
-    if agent in ("helper_agent", "erd_agent"):     # 할 일·ERD 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+    if agent in ("helper_agent", "erd_agent", "sql_agent"):     # 할 일·ERD·SQL 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
         return "general_agent"
     return agent
 
@@ -880,7 +880,7 @@ def encode_texts(texts: list[str]) -> np.ndarray:
 
 def has_own_path(query: str) -> bool:
     """전용 길이 있는 질문인지 (안내·ERD·기록·날짜·링크·비교·계획·추천). 도우미가 끼어들지 않는다."""
-    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or records.is_records_query(query)
+    return bool(review.asks_rules(query) or guide.is_help(query) or erd.is_erd(query) or sql_review.is_sql(query) or records.is_records_query(query)
                 or github_activity.is_direct(query) or quick.answer(query) is not None or read_link.link_to_read(query)
                 or local_only.kind_of("expert", query) in ("compare", "plan", "diff") or name_list.category(query))
 
@@ -955,6 +955,11 @@ def _supervisor(state):
     if guide.is_help(query):
         print("[Supervisor] 기능 안내 → 코드가 바로 답함")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: SQL 봐 달라는 말 → SQL 담당 (모델 없음). 테이블 정의가 함께 있어도 조회문이 있으면 이쪽 ---
+    if sql_review.is_sql(query):
+        print("[Supervisor] SQL 봐주기 → sql_agent 직행")
+        return {"target_agent_name": "sql_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: ERD → 관계도 담당. 붙여 넣은 SQL이 길어도 다른 규칙이 가로채지 않게 먼저 본다 ---
     if erd.is_erd(query):
@@ -1876,6 +1881,13 @@ def erd_agent_node(state: AgentState):
     text = erd.answer(data, from_sql, erd_review.text(found) if found or from_sql else "", improved) if ok else (erd.NO_TABLE if from_sql else erd.FAILED)
     return {"draft_answer": text, "final_answer": text, "dashboard_data": erd.dashboard(data, query, erd_review.for_canvas(found)) if ok else {},
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
+def sql_agent_node(state: AgentState):
+    """SQL 담당 — 붙여 넣은 SQL에서 틀린 답·느림·사고를 짚는다 (sql_review.py, 모델 없음). 여기서 끝낸다."""
+    earlier = [str(m.get("content") or "") for m in state.get("history") or [] if m.get("role") == "user"]     # 앞에서 준 테이블 정의도 쓴다
+    text = sql_review.answer(state["query"], *earlier)
+    return {"draft_answer": text, "final_answer": text, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
 def helper_agent_node(state: AgentState):

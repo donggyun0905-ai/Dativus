@@ -411,6 +411,7 @@ async def chat_with_ai_stream(
             "records_agent":        "내 기록 담당",
             "helper_agent":         "비서",
             "erd_agent":            "ERD 담당",
+            "sql_agent":            "SQL 담당",
             # Phase 1 검색 인텔리전스 노드
             "query_rewriter":       "쿼리 재작성",
             "selective_search":     "선택적 검색",
@@ -642,7 +643,7 @@ async def chat_with_ai_stream(
                                         yield chunk
                                     yield f"data: [AGENT_END]\n\n"
                                     await asyncio.sleep(0.05)
-                            elif node_name in ("greeting", "records_agent", "helper_agent", "erd_agent") and is_dict and "final_answer" in output:
+                            elif node_name in ("greeting", "records_agent", "helper_agent", "erd_agent", "sql_agent") and is_dict and "final_answer" in output:
                                 # 검수를 거치지 않고 끝나는 길 (인사, 내 기록): 여기서 바로 보낸다
                                 answer_to_stream = _clean_final_answer(current_final_answer)
                                 async for chunk in _stream_answer(answer_to_stream):
@@ -671,7 +672,7 @@ async def chat_with_ai_stream(
         # 문장마다 출처: 답의 사실 문장을 이번에 본 자료와 코드로 맞춰 보고 화면에 알린다
         # (할 일·기능 안내처럼 코드가 쓴 목록에는 붙이지 않는다)
         if (current_final_answer and not clarify_text and not current_multi_agent_responses
-                and routed_agent not in ("helper_agent", "erd_agent") and not _guide.is_help(body.query)):
+                and routed_agent not in ("helper_agent", "erd_agent", "sql_agent") and not _guide.is_help(body.query)):
             try:
                 cites = await asyncio.to_thread(_cite_answer, _clean_final_answer(current_final_answer),
                                                 cite_sources, body.query)
