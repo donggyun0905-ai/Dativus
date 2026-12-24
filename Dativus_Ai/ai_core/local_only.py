@@ -113,8 +113,8 @@ _REFERS_RE = _re.compile(r"이거|그거|저거|그것|아까|방금|위에|앞�
 
 
 def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", history: str = "",
-           context: str = "") -> tuple[str, str]:
-    """(지시문, 사용자 글). 지시문은 몇 줄로만."""
+           context: str = "", helper: str = "") -> tuple[str, str]:
+    """(지시문, 사용자 글). 지시문은 몇 줄로만. helper: 켜 둔 도우미의 방식 (own_helpers.rule_text)"""
     # 바뀌지 않는 줄을 앞에 둔다: 앞부분이 같으면 Ollama가 지난번 계산(KV 캐시)을 다시 쓴다.
     # 시간·기억·이전 대화처럼 매번 바뀌는 줄은 뒤로 (12-18: 지금은 시각 줄이 둘째 줄이라 매번 처음부터 읽었다)
     lines = [_BASE]
@@ -134,7 +134,10 @@ def prompt(kind: str, query: str, *, now_line: str = "", facts: str = "", histor
         lines.append(_KIND_RULE["diff"].format(a=opts[0], b=opts[1]))
         user = f"질문: {query}"
     else:
-        lines.append(_KIND_RULE.get(kind, _KIND_RULE["general"]))
+        if helper and kind != "coding":      # 도우미의 길이·모양이 담당의 기본 방식과 부딪치지 않게 바꿔 넣는다
+            lines.append(helper)
+        else:
+            lines += [_KIND_RULE.get(kind, _KIND_RULE["general"]), *([helper] if helper else [])]
         user = f"질문: {query}"
     if now_line:
         lines.append(now_line)

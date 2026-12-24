@@ -1,7 +1,7 @@
 """비서 담당: 할 일·알림·브리핑을 말과 저장소에 잇는다 (모델 없음). 말 알아듣기는 todos.py, 저장은 database/todo_store.py."""
 from __future__ import annotations
 
-from ai_core import briefing, quick, todos
+from ai_core import briefing, local_only, own_helpers, quick, todos
 from database import todo_store as store
 
 DOWN = "지금은 할 일 목록을 열지 못했어요. 잠시 뒤 다시 말해 주세요."
@@ -9,7 +9,7 @@ DOWN = "지금은 할 일 목록을 열지 못했어요. 잠시 뒤 다시 말�
 
 def wants(query: str, user_id: str) -> bool:
     """비서가 맡을 말인지. '1번 끝', '보고서 끝냈어'는 맞는 할 일이 있을 때만 (다른 이야기일 수 있다)."""
-    if briefing.is_briefing(query):
+    if briefing.is_briefing(query) or own_helpers.asked_job(query) is not None:
         return True
     p = todos.parse(query, quick.now())
     if not p:
@@ -33,6 +33,8 @@ def answer(query: str, user_id: str, is_private: bool, workspace_id: str = "") -
     if not is_private:                  # 팀 채널의 답은 팀원 모두에게 간다
         return todos.TEAM_NOTICE
     now = quick.now()
+    if (job := own_helpers.asked_job(query)) is not None:
+        return ask_helper(user_id, job)
     if briefing.is_briefing(query):
         return briefing.text(brief(workspace_id, user_id))
     p = todos.parse(query, now) or {"action": "list", "range": ""}
@@ -66,6 +68,44 @@ def answer(query: str, user_id: str, is_private: bool, workspace_id: str = "") -
 
 def brief(workspace_id: str, user_id: str) -> dict:
     return briefing.make(workspace_id, user_id, quick.now(), store.open_items)
+
+
+# ── 도우미 (own_helpers.py, helper_lab.py) ───────────────────
+
+def ask_helper(user_id: str, job: str) -> str:
+    from ai_core import helper_lab
+    from database import draft_store
+    if not job:
+        return own_helpers.ASK_JOB
+    if not local_only.on():
+        return "도우미 만들기는 로컬 모델만 쓰는 개인 모드에서 할 수 있어요."
+    if not user_id:
+        return "로그인한 뒤에 쓸 수 있어요."
+    try:
+        if not draft_store.queue(user_id, asked=True, job=job):
+            return "만들고 있는 도우미가 이미 여러 개예요. 끝나면 다시 말해 주세요."
+    except Exception as e:
+        print(f"🧑‍🔬 [도우미] 줄 세우기 실패: {type(e).__name__}")
+        return "지금은 도우미를 만들 수 없어요. 잠시 뒤 다시 말해 주세요."
+    helper_lab.wake()
+    return (f"**{job}** 도우미를 만들어 볼게요. 예시 질문으로 시험해서 통과하면 왼쪽 ‘커스텀 에이전트’ 칸에 보여 드려요. "
+            "보통 1~3분 걸리고, 켜기를 눌러야 쓰기 시작해요.")
+
+
+def helper_drafts(user_id: str) -> list[dict]:
+    from database import draft_store
+    out = []
+    for d in draft_store.visible(user_id):
+        r = d["result"] or {}
+        out.append({"id": d["id"], "status": d["status"], "asked": d["asked"], "job": r.get("job") or d["job"],
+                    **{k: r.get(k) for k in ("name", "style", "description", "threshold", "numbers", "sample", "why")},
+                    "examples": (r.get("examples") or [])[:3]})
+    return out
+
+
+def decide_helper(user_id: str, draft_id: int, on: bool) -> bool:
+    from database import draft_store
+    return draft_store.decide(user_id, draft_id, on)
 
 
 # ── 화면(할 일 칸)용 ──────────────────────────────────────────

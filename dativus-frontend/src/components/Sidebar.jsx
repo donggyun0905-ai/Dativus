@@ -4,6 +4,7 @@ import { apiClient } from '../api/axiosInstance';
 import dativusLogo from '../assets/Dativus_logo.png';
 import DatiLaunchButton from './DatiLaunchButton';
 import TodoList from './TodoList';
+import HelperDrafts from './HelperDrafts';
 
 function Section({ title, hint, badge, defaultOpen = false, storageKey, children }) {
   const [open, setOpen] = useState(() => {
@@ -73,7 +74,7 @@ export default function Sidebar({
   inviteCode, setInviteCode, handleJoinTeam, workspaces, workspaceId,
   currentUserId, teamSessionId, privateSessionId,
   onSelectTeamSession, onSelectPrivateSession,
-  todos,
+  todos, helpers,
 }) {
   const navigate = useNavigate();
 
@@ -556,7 +557,8 @@ export default function Sidebar({
       </Section>
 
       {/* 2. 커스텀 에이전트 */}
-      <Section title="커스텀 에이전트" hint="말투와 역할을 정해 둔 나만의 도우미예요." badge={agentList.length > 0 ? agentList.length : null} defaultOpen={true} storageKey="agents">
+      <Section title="커스텀 에이전트" hint="정해 둔 방식으로 답하는 나만의 도우미예요. “회의록 정리 도우미 만들어줘”라고 말해도 돼요." badge={agentList.length > 0 ? agentList.length : null} defaultOpen={true} storageKey="agents">
+        <HelperDrafts helpers={helpers} />
         <button onClick={() => setIsAgentCreateOpen(true)} style={{
           padding: '9px', background: '#000', color: '#fff',
           border: 'none', borderRadius: '6px', cursor: 'pointer',

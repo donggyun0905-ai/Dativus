@@ -23,6 +23,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("⚖️", "둘 중 골라 주기", "React랑 Vue 중 뭐가 나아?"),
     Feature("🗓️", "계획 짜기", "3개월 영어 공부 계획 짜줘"),
     Feature("🧩", "ERD 그리기", "회원, 상품, 주문이 있는 쇼핑몰 ERD 그려줘"),
+    Feature("🪶", "나만의 도우미", "영어 메일 고쳐 주는 도우미 만들어줘", True),
     Feature("🔗", "링크 요약", "https://ko.wikipedia.org/wiki/파이썬 요약해줘"),
     Feature("📄", "내 문서에 물어보기", "올린 문서 기준으로 핵심만 알려줘"),
     Feature("🎬", "영화·책·노래 추천", "친구랑 볼 영화 추천해줘"),

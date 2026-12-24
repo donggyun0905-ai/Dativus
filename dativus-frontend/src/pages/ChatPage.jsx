@@ -15,6 +15,7 @@ import { useWorkspace } from '../hooks/useWorkspace';
 import { useDocuments } from '../hooks/useDocuments';
 import { useAgents } from '../hooks/useAgents';
 import { useTodos } from '../hooks/useTodos';
+import { useHelperDrafts } from '../hooks/useHelperDrafts';
 import BriefingCard from '../components/BriefingCard';
 import TodoToasts from '../components/TodoToasts';
 
@@ -255,6 +256,7 @@ export default function ChatPage() {
   } = useAgents(currentUserId);
 
   const todos = useTodos();
+  const helpers = useHelperDrafts(currentUserId, fetchAgents);
 
   // =========================================================================
   // 가드: 구형 계정 or 비로그인 접근 차단
@@ -394,7 +396,7 @@ export default function ChatPage() {
       <div className="layout-grid" style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <Sidebar
           width={sidebarWidth}
-          todos={todos}
+          todos={todos} helpers={helpers}
           isOpen={isSidebarOpen}
           setIsOpen={setIsSidebarOpen}
           setIsUploadOpen={setIsUploadOpen}
