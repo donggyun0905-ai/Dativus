@@ -1885,8 +1885,7 @@ def erd_agent_node(state: AgentState):
 
 def sql_agent_node(state: AgentState):
     """SQL 담당 — 붙여 넣은 SQL에서 틀린 답·느림·사고를 짚는다 (sql_review.py, 모델 없음). 여기서 끝낸다."""
-    earlier = [str(m.get("content") or "") for m in state.get("history") or [] if m.get("role") == "user"]     # 앞에서 준 테이블 정의도 쓴다
-    text = sql_review.answer(state["query"], *earlier)
+    text = sql_review.answer(state["query"], state.get("table_sql") or "")     # 앞에서 준 테이블 정의 (기록은 잘려 와서 따로 받는다)
     return {"draft_answer": text, "final_answer": text, "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 

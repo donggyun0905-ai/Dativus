@@ -11,6 +11,7 @@ class AgentState(TypedDict):
     workspace_id: str  # 보안 격리용 팀 ID
     user_id: str  # 작성자 ID
     history: list  # 이전 대화 맥락 (선택 사항)
+    table_sql: str  # 앞 대화의 CREATE TABLE. 모델에게는 주지 않고 SQL 봐주기만 쓴다
 
     # ==========================================
     # 🧠 2. 핵심 라우팅 및 3분할 제어

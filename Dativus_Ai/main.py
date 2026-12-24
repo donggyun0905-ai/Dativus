@@ -76,6 +76,7 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     workspace_id: Optional[str] = None
     history: Optional[list] = []
+    table_sql: Optional[str] = ""   # 앞 대화에서 붙여 넣은 CREATE TABLE (SQL 봐주기만 읽는다)
     force_agent: Optional[str] = None          # 빌트인 강제 라우팅 (general_agent / expert_agent / coding_math_agent)
     target_agent_name: Optional[str] = None    # 커스텀 에이전트 이름 (수동 선택)
     target_agent_prompt: Optional[str] = None  # 커스텀 에이전트 성격/역할 (수동 선택)
@@ -388,6 +389,7 @@ async def chat_with_ai_stream(
             "user_id": user_id,
             "is_private": body.is_private,
             "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
+            "table_sql": body.table_sql if len(body.table_sql or "") <= 40000 else "",
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",
             "custom_agent_prompt": body.target_agent_prompt or "",

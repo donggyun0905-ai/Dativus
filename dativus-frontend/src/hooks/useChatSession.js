@@ -3,6 +3,7 @@ import { apiClient, authFetch } from '../api/axiosInstance';
 import { useTeamSync } from './useTeamSync';
 import { wantsAi } from '../api/teamAi';
 import { withQueryTitle } from '../utils/canvasTitle';
+import { tableSql } from '../utils/tableSql';
 
 const AI_BASE_URL = import.meta.env.VITE_AI_BASE_URL || '';
 
@@ -302,6 +303,7 @@ export function useChatSession(workspaceId, currentUserId, teamSessionId, privat
             role: m.sender === 'user' ? 'user' : 'ai',
             content: (m.text || m.content || '').slice(0, 400),
           })),
+          table_sql: tableSql(currentMessageArray, userQuery),
           force_agent: selectedAgent?._builtin ? selectedAgent.id : null,
           target_agent_name: (!selectedAgent?._builtin && selectedAgent?.name) ? selectedAgent.name : null,
           target_agent_prompt: (!selectedAgent?._builtin && selectedAgent?.description) ? selectedAgent.description : null,
