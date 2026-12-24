@@ -411,6 +411,15 @@ def compare(a: str, b: str) -> None:
     print(f"  좋아진 문항 {len(diff['fixed'])}: {', '.join(diff['fixed']) or '-'}")
 
 
+def model_check(a: str, b: str) -> bool:
+    """학습한 모델(b)을 원래 모델(a) 대신 써도 되는지. lora/server.sh가 부른다."""
+    A, B = (json.loads(Path(p).read_text(encoding="utf-8")) for p in (a, b))
+    compare(a, b)
+    ok, why = scoring.model_verdict(A, B)
+    print("판정: 붙여도 됨" if ok else "판정: 붙이지 않는 게 좋음 — " + " / ".join(why))
+    return ok
+
+
 def rescore(paths: list[str], cases_path: str | None = None) -> None:
     """저장된 답을 지금 문항 기준(규칙·judge 켜고 끔)으로 다시 채점한다. LLM을 부르지 않는다.
     판정이 꺼진 문항은 저장된 판정 결과를 버린다. 문항 규칙을 고친 뒤 옛 결과와 비교할 때 쓴다."""
@@ -455,6 +464,9 @@ def main(argv: list[str] | None = None) -> None:
     cp = sub.add_parser("compare")
     cp.add_argument("a")
     cp.add_argument("b")
+    mc = sub.add_parser("model", help="학습한 모델을 붙여도 되는지 (원래 결과, 새 결과)")
+    mc.add_argument("a")
+    mc.add_argument("b")
     sub.add_parser("check", help="평가 세트 형식만 검사")
     rs = sub.add_parser("rescore", help="저장된 결과를 지금 문항 기준으로 다시 채점 — LLM 없음")
     rs.add_argument("paths", nargs="+")
@@ -467,6 +479,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "compare":
         compare(args.a, args.b)
+    elif args.cmd == "model":
+        sys.exit(0 if model_check(args.a, args.b) else 1)
     elif args.cmd == "rescore":
         rescore(args.paths, args.cases)
     elif args.cmd == "router":

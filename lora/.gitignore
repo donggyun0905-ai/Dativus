@@ -1,0 +1,7 @@
+# 공개 저장소다. 학습 자료와 학습한 파일에는 개인 이야기가 들어 있다
+.venv/
+out/
+*.jsonl
+*.zip
+*.safetensors
+*.gguf

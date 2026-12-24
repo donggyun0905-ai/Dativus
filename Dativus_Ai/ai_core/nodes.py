@@ -17,7 +17,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import answer_format, erd, guide, helper, own_helpers, plan_table
+from ai_core import active_model, answer_format, erd, guide, helper, own_helpers, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -85,7 +85,7 @@ class DashboardResponse(BaseModel):
 # ==========================================
 model = SentenceTransformer('BAAI/bge-m3')
 _ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-_local_model = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b")  # GPU 없는 서버는 qwen2.5:7b 등으로
+_local_model = active_model.name()  # LOCAL_LLM_MODEL 또는 켜 둔 학습 모델 (active_model.py). GPU 없는 서버는 qwen2.5:7b 등으로
 # 개인 모드면 모델을 메모리에 계속 올려 둔다 (Ollama는 마지막 요청의 keep_alive를 따르므로 모두 같은 값)
 _keep = local_only.KEEP_ALIVE if local_only.on() else None
 local_llm = ChatOllama(model=_local_model, temperature=0, num_predict=1500, base_url=_ollama_url, keep_alive=_keep)

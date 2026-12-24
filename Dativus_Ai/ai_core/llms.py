@@ -2,6 +2,7 @@ from langchain_groq import ChatGroq
 from langchain_community.chat_models import ChatOllama
 import os
 
+from ai_core import active_model as _active_model
 from ai_core import local_only as _local_only
 
 # 🌐 1. 메인 엔진 (외부 API - 고성능/빠른 속도)
@@ -16,7 +17,7 @@ external_llm = ChatGroq(
 # 🏠 2. 보조 엔진 (로컬 LLM - 무비용/검수 및 비상용)
 # O/X 검수(Critic)와 Groq 한도 초과 시 비상용으로 사용됩니다.
 local_llm = ChatOllama(
-    model=os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b"),  # 서버 사양에 맞춰 .env로 바꾼다 (예: qwen2.5:7b)
+    model=_active_model.name(),  # LOCAL_LLM_MODEL 또는 켜 둔 학습 모델. 서버 사양에 맞춰 .env로 바꾼다 (예: qwen2.5:7b)
     temperature=0.1,
     base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
     keep_alive=_local_only.KEEP_ALIVE if _local_only.on() else None,   # nodes.py와 같은 값 (마지막 요청 값을 따름)
