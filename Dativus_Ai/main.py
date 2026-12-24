@@ -76,6 +76,7 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     workspace_id: Optional[str] = None
     history: Optional[list] = []
+    table_sql: Optional[str] = ""   # 앞 대화에서 붙여 넣은 CREATE TABLE (SQL 봐주기만 읽는다)
     force_agent: Optional[str] = None          # 빌트인 강제 라우팅 (general_agent / expert_agent / coding_math_agent)
     target_agent_name: Optional[str] = None    # 커스텀 에이전트 이름 (수동 선택)
     target_agent_prompt: Optional[str] = None  # 커스텀 에이전트 성격/역할 (수동 선택)
@@ -388,6 +389,7 @@ async def chat_with_ai_stream(
             "user_id": user_id,
             "is_private": body.is_private,
             "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
+            "table_sql": body.table_sql if len(body.table_sql or "") <= 40000 else "",
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",
             "custom_agent_prompt": body.target_agent_prompt or "",
@@ -411,6 +413,7 @@ async def chat_with_ai_stream(
             "records_agent":        "내 기록 담당",
             "helper_agent":         "비서",
             "erd_agent":            "ERD 담당",
+            "sql_agent":            "SQL 담당",
             # Phase 1 검색 인텔리전스 노드
             "query_rewriter":       "쿼리 재작성",
             "selective_search":     "선택적 검색",
@@ -642,7 +645,7 @@ async def chat_with_ai_stream(
                                         yield chunk
                                     yield f"data: [AGENT_END]\n\n"
                                     await asyncio.sleep(0.05)
-                            elif node_name in ("greeting", "records_agent", "helper_agent", "erd_agent") and is_dict and "final_answer" in output:
+                            elif node_name in ("greeting", "records_agent", "helper_agent", "erd_agent", "sql_agent") and is_dict and "final_answer" in output:
                                 # 검수를 거치지 않고 끝나는 길 (인사, 내 기록): 여기서 바로 보낸다
                                 answer_to_stream = _clean_final_answer(current_final_answer)
                                 async for chunk in _stream_answer(answer_to_stream):
@@ -671,7 +674,7 @@ async def chat_with_ai_stream(
         # 문장마다 출처: 답의 사실 문장을 이번에 본 자료와 코드로 맞춰 보고 화면에 알린다
         # (할 일·기능 안내처럼 코드가 쓴 목록에는 붙이지 않는다)
         if (current_final_answer and not clarify_text and not current_multi_agent_responses
-                and routed_agent not in ("helper_agent", "erd_agent") and not _guide.is_help(body.query)):
+                and routed_agent not in ("helper_agent", "erd_agent", "sql_agent") and not _guide.is_help(body.query)):
             try:
                 cites = await asyncio.to_thread(_cite_answer, _clean_final_answer(current_final_answer),
                                                 cite_sources, body.query)
