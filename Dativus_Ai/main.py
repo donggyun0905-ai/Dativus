@@ -19,7 +19,7 @@ from database.chroma_manager import collection
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 import uuid
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from ai_core import cards as _cards
 from ai_core.router import langgraph_app, RECURSION_LIMIT
@@ -1300,6 +1300,35 @@ async def training_export(token_payload: dict = Depends(verify_token)):
     from fastapi.responses import Response
     text = await asyncio.to_thread(_helper.export_training, _helper_user(token_payload))
     return Response(text, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
+
+# 데스크톱 Dati와 할 일 맞추기 (dativus-desktop/src/engine/todosync.js)
+class TodoSyncAdd(BaseModel):
+    key: str = Field(max_length=80)
+    text: str = Field(max_length=1000)
+    at: Optional[float] = Field(None, ge=0, le=4102444800000)   # 2100년까지
+
+
+class TodoRang(BaseModel):
+    at: float = Field(ge=0, le=4102444800000)
+
+
+@app.get("/api/v1/assistant/sync/todos")
+async def todo_sync_list(token_payload: dict = Depends(verify_token)):
+    return await asyncio.to_thread(_helper.sync_list, _helper_user(token_payload))
+
+
+@app.post("/api/v1/assistant/sync/todos")
+async def todo_sync_add(body: TodoSyncAdd, token_payload: dict = Depends(verify_token)):
+    try:
+        return await asyncio.to_thread(_helper.sync_add, _helper_user(token_payload), body.key, body.text, body.at)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/v1/assistant/sync/todos/{todo_id}/rang")
+async def todo_sync_rang(todo_id: int, body: TodoRang, token_payload: dict = Depends(verify_token)):
+    return {"ok": await asyncio.to_thread(_helper.sync_rang, _helper_user(token_payload), todo_id, body.at)}
 
 
 @app.post("/api/v1/assistant/todos/due")

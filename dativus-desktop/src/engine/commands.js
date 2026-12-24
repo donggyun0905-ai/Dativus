@@ -32,6 +32,8 @@ const LATER = /나중에|이따가?|다음에/
 /** "30분 뒤에 빨래 알려줘", "내일 오전 9시에 회의 알려줘" → { type, at, text } 또는 null */
 export function parseReminder(q, t = Date.now()) {
   if (!ALERT.test(q)) return null
+  // 요일·날짜·반복은 서버의 할 일 담당이 읽는다 (여기서는 '금요일 3시'를 오늘 3시로 잘못 읽었다). 적힌 것은 곧 이 목록으로 내려온다
+  if (/[월화수목금토일]요일|매일|날마다|평일|매주|모레|글피|다음\s*주|\d\s*월|\d+\s*일(?:\s|에|까지|날|$)/.test(q)) return null
   let at
   let m = q.match(/(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(시간|분)\s*(반)?\s*(?:뒤|후|있다가|이따가)(?:에)?/)
   if (m) {
@@ -45,6 +47,7 @@ export function parseReminder(q, t = Date.now()) {
     const part = m[2] || ''
     if (/오후|저녁|밤/.test(part) && h < 12) h += 12
     if (/오전|아침/.test(part) && h === 12) h = 0
+    if (!part && m[1] === '내일' && h >= 1 && h <= 6) h += 12   // '내일 3시'는 낮 (웹과 같은 규칙)
     const d = new Date(t)
     d.setHours(h, m[4] ? Number(m[4]) : m[5] ? 30 : 0, 0, 0)
     if (m[1] === '내일') d.setDate(d.getDate() + 1)

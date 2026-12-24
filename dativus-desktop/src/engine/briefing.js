@@ -33,7 +33,7 @@ export function briefing(segments, memos, t = Date.now(), researched = []) {
 
   // 오늘 울릴 알림(이른 것 먼저) 다음에 시각 없는 메모(최근 것 먼저)
   const timed = memos.filter((m) => m.at && m.at < today + DAY).sort((a, b) => a.at - b.at)
-  const plain = memos.filter((m) => !m.at).reverse()
+  const plain = memos.filter((m) => !m.at && !(m.due >= today + DAY)).reverse()     // 웹에서 날짜만 적은 것은 그날부터
   const todos = [...timed, ...plain].slice(0, 5)
   const later = timed.length + plain.length - todos.length
 

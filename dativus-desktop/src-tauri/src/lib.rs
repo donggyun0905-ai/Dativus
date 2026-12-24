@@ -325,6 +325,7 @@ pub fn run() {
             helper::dativus_observe,
             helper::dativus_screen,
             helper::dati_assist,
+            helper::dati_todos,
             helper::server_status,
             helper::voice_status,
             helper::voice_speak,

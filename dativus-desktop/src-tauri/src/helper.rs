@@ -199,6 +199,32 @@ async fn assist_at(base: &str, token: &str, task: &str, text: &str, style: &str)
     res.json().await.map_err(|e| e.to_string())
 }
 
+/// 할 일을 웹 Dativus와 맞춘다 (src/engine/todosync.js). 글과 시각만 오가고, 창 제목·주소는 보내지 않는다.
+/// 오류 글에 상태 번호가 들어간다: 화면 쪽이 404(이미 끝난 것)와 끊김을 구분한다.
+#[tauri::command]
+pub async fn dati_todos(op: String, id: Option<i64>, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let (base, token) = auth().await?;
+    let http = reqwest::Client::new();
+    let one = |tail: &str| match id {
+        Some(n) => Ok(format!("{base}/api/v1/assistant/{}/{n}{tail}", if tail == "/rang" { "sync/todos" } else { "todos" })),
+        None => Err("번호가 없어요".to_string()),
+    };
+    let sync = format!("{base}/api/v1/assistant/sync/todos");
+    let req = match op.as_str() {
+        "list" => http.get(sync),
+        "add" => http.post(sync).json(&body),
+        "done" => http.post(one("/done")?),
+        "del" => http.delete(one("")?),
+        "rang" => http.post(one("/rang")?).json(&body),
+        _ => return Err("알 수 없는 요청".into()),
+    };
+    let res = req.bearer_auth(token).timeout(std::time::Duration::from_secs(8)).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Dativus {}", res.status()));
+    }
+    res.json().await.map_err(|e| e.to_string())
+}
+
 /// 손으로만: PR 25 서버를 이 PC에 띄우고 DATI_TEST_AI_URL을 준 뒤 cargo test assist_round_trip -- --ignored --nocapture
 #[cfg(test)]
 mod assist_tests {
