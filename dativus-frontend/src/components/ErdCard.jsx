@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
-import { layoutErd, BOX_W, HEAD_H, ROW_H } from '../utils/erdLayout';
+import { layoutErd, issueMarks, BOX_W, HEAD_H, ROW_H } from '../utils/erdLayout';
 
 const LINE = '#64748b';
+const COLOR = { 위험: '#dc2626', 주의: '#ca8a04', 제안: '#2563eb' };
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-function ErdSvg({ chart, svgRef, zoom }) {
+function ErdSvg({ chart, svgRef, zoom, picked }) {
   const { boxes, edges, width, height } = useMemo(() => layoutErd(chart.tables, chart.relations), [chart]);
+  const marks = useMemo(() => issueMarks(chart.issues), [chart]);
   return (
     <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" width={width * zoom} height={height * zoom} viewBox={`0 0 ${width} ${height}`}
       role="img" aria-label={`${chart.title}: 테이블 ${chart.tables.length}개, 관계 ${edges.length}개`}
@@ -23,14 +25,19 @@ function ErdSvg({ chart, svgRef, zoom }) {
         const b = boxes[t.name];
         return (
           <g key={t.name} transform={`translate(${b.x} ${b.y})`}>
-            <rect width={b.w} height={b.h} rx="8" fill="#fff" stroke="#cbd5e1" />
+            <rect width={b.w} height={b.h} rx="8" fill="#fff" stroke={picked === t.name ? '#6366f1' : '#cbd5e1'} strokeWidth={picked === t.name ? 3 : 1} />
             <path d={`M0 ${HEAD_H} V8 a8 8 0 0 1 8 -8 H${b.w - 8} a8 8 0 0 1 8 8 V${HEAD_H} Z`} fill="#312e81" />
             <text x="10" y="22" fontSize="13" fontWeight="700" fill="#fff">
               {cut(t.name, t.label ? 17 : 24)}{t.label && <tspan dx="6" fontSize="11" fontWeight="400" fill="#c7d2fe">{cut(t.label, 7)}</tspan>}
             </text>
+            {marks[t.name] && (
+              <g><title>{marks[t.name].text}</title><circle cx={b.w - 14} cy="17" r="8" fill={COLOR[marks[t.name].level]} stroke="#fff" />
+                <text x={b.w - 14} y="21" fontSize="11" fontWeight="700" fill="#fff" textAnchor="middle">!</text></g>
+            )}
             {t.columns.map((c, i) => (
               <g key={c.name} transform={`translate(0 ${HEAD_H + 3 + i * ROW_H})`}>
-                <title>{`${c.name} ${c.type}${c.pk ? ' · 기본 키' : ''}${c.fk ? ` · ${c.fk} 참조` : ''}`}</title>
+                {marks[`${t.name}.${c.name}`] && <rect x="2" y="1" width={b.w - 4} height={ROW_H - 2} rx="4" fill={COLOR[marks[`${t.name}.${c.name}`].level]} fillOpacity="0.14" />}
+                <title>{`${marks[`${t.name}.${c.name}`] ? `${marks[`${t.name}.${c.name}`].text}\n` : ''}${c.name} ${c.type}${c.pk ? ' · 기본 키' : ''}${c.fk ? ` · ${c.fk} 참조` : ''}`}</title>
                 <text x="10" y="15" fontSize="9" fontWeight="700" fill={c.pk ? '#b45309' : '#4338ca'}>{c.pk ? 'PK' : c.fk ? 'FK' : ''}</text>
                 <text x="30" y="15" fontSize="12" fontWeight={c.pk ? 700 : 400} fill="#1e293b">{cut(c.name, 17)}</text>
                 <text x={BOX_W - 8} y="15" fontSize="9.5" textAnchor="end" fill="#64748b">{cut(c.type || '', 13)}</text>
@@ -50,6 +57,7 @@ export default function ErdCard({ chart }) {
   const svgRef = useRef(null);
   const [big, setBig] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [picked, setPicked] = useState('');
   if (!Array.isArray(chart.tables) || !Array.isArray(chart.relations)) return null;
 
   const save = () => {
@@ -71,8 +79,21 @@ export default function ErdCard({ chart }) {
         <button style={btn} onClick={() => setBig(true)}>크게 보기</button>
         <button style={btn} onClick={save}>그림 저장</button>
       </div>
-      {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} /></div>}
+      {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} picked={picked} /></div>}
       {legend}
+      {chart.issues?.length > 0 && (
+        <div className="erd-issues">
+          <strong>이렇게 하면 문제가 생길 수 있어요 {chart.issues.length}개</strong>
+          {chart.issues.map((f, i) => (
+            <details key={i} onToggle={e => setPicked(e.currentTarget.open ? f.table : '')}>
+              <summary><span style={{ color: COLOR[f.level] }}>● {f.level}</span> <code>{f.column ? `${f.table}.${f.column}` : f.table}</code> {f.what}</summary>
+              <p>{f.when}</p>
+              <pre>{f.fix}</pre>
+              <p className="erd-why">{f.why}</p>
+            </details>
+          ))}
+        </div>
+      )}
       {big && (
         <div role="dialog" aria-modal="true" aria-label={chart.title} onKeyDown={e => { if (e.key === 'Escape') setBig(false); }}
           style={{ position: 'fixed', inset: 0, zIndex: 3000, background: '#fff', display: 'flex', flexDirection: 'column' }}>
@@ -84,7 +105,7 @@ export default function ErdCard({ chart }) {
             <button style={btn} onClick={save}>그림 저장</button>
             <button style={btn} autoFocus onClick={() => setBig(false)}>닫기</button>
           </div>
-          <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={zoom} /></div>
+          <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={zoom} picked={picked} /></div>
           <div style={{ padding: '0 16px 12px' }}>{legend}</div>
         </div>
       )}

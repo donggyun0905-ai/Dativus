@@ -113,3 +113,15 @@ def test_many_mixed_sentences_are_translated_whole():
     assert not ff.mostly_foreign(text)
     out, n = ff.fix(text, rewrite=lambda s: "x", translate=lambda t: "파티션은 데이터를 나눠 저장합니다.")
     assert out == "파티션은 데이터를 나눠 저장합니다." and n == 1
+
+
+def test_echoed_instruction_is_never_shown():
+    """12/24 m-neg-02: 답에 '고친 문장: 고친 문장 하나만 출력하세요.'가 나갔다."""
+    src = "저는 实时 정보를 볼 수 없습니다. 파일을 다시 올려 주세요."
+    for echo in ("고친 문장: 고친 문장 하나만 출력하세요.", "고친 문장 하나만 출력하세요.", "섞인 낱말만 같은 뜻의 한국어 낱말로 바꾸고 나머지는 그대로 두세요.", "네." * 80):
+        out, _ = ff.fix(src, lambda s, e=echo: e)
+        assert out.strip() == "파일을 다시 올려 주세요.", out
+    out, _ = ff.fix(src, lambda s: "고친 문장: 저는 실시간 정보를 볼 수 없습니다.")
+    assert out.startswith("저는 실시간 정보를 볼 수 없습니다.")
+    long = "这是一个很长的中文回答没有韩文内容所以需要整个翻译成韩文才可以"
+    assert ff.fix(long, None, translate=lambda t: "설명 없이 옮긴 글만 출력하세요.")[0] == ff.FAILED

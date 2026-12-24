@@ -66,6 +66,19 @@ def _good(sentence: str) -> bool:
     return bool(sentence.strip()) and not FOREIGN_RE.search(sentence) and bool(re.search(r"[가-힣]", sentence))
 
 
+# 모델이 고친 문장 대신 지시문을 따라 말한 것 (12/24 m-neg-02: "고친 문장: 고친 문장 하나만 출력하세요.")
+_ECHO_RE = re.compile(r"출력하세요|섞인 낱말|섞였습니다|같은 뜻의 한국어|나머지는 그대로|설명 없이|옮긴 글|뜻은 그대로 두고")
+
+
+def _reply(raw: str, source: str) -> str:
+    """모델 답에서 고친 문장만. 지시문을 따라 말했거나 길이가 원래와 동떨어지면 ''."""
+    cand = (raw or "").strip().split("\n")[0].split(" →")[0]
+    cand = re.sub(r"^\s*(?:고친\s*문장|답|결과)\s*[:：]\s*", "", cand).strip()
+    if _ECHO_RE.search(cand) or not 0.4 * len(source) <= len(cand) <= 2.5 * len(source) + 10:
+        return ""
+    return cand
+
+
 def _counts(text: str) -> tuple[int, int]:
     """(외국 글자 수, 한글 글자 수) — 코드 밖만."""
     plain = _CODE_RE.sub("", text or "")
@@ -103,7 +116,8 @@ def fix(text: str, rewrite: Callable[[str], str] | None = None, max_rewrites: in
                 cand = (translate(text) or "").strip()
             except Exception:
                 cand = ""
-        if not cand or mostly_foreign(cand) or not re.search(r"[가-힣]", cand):
+        cand = re.sub(r"^\s*옮긴\s*글\s*[:：]\s*", "", cand)
+        if not cand or _ECHO_RE.search(cand) or mostly_foreign(cand) or not re.search(r"[가-힣]", cand):
             return FAILED, used
         text = cand
         if not has_foreign(text):
@@ -124,7 +138,7 @@ def fix(text: str, rewrite: Callable[[str], str] | None = None, max_rewrites: in
                 if rewrite and used < max_rewrites:
                     used += 1
                     try:
-                        cand = (rewrite(sent.strip()) or "").strip().split("\n")[0].split(" →")[0].strip()
+                        cand = _reply(rewrite(sent.strip()), sent.strip())
                         squash = lambda x: re.sub(r"\W", "", x)
                         # 섞인 낱말을 지우기만 한 답("속도上有利합니다" → "속도합니다")은 고친 게 아니다
                         if _good(cand) and squash(cand) != squash(strip_foreign(sent)):

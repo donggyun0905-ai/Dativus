@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutErd } from './erdLayout.js';
+import { layoutErd, issueMarks } from './erdLayout.js';
 
 const T = (name, n = 3) => ({ name, columns: Array.from({ length: n }, (_, i) => ({ name: i ? `c${i}` : 'id', pk: !i })) });
 const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -32,4 +32,11 @@ test('단계를 건너뛰는 선은 상자 위로 돌아간다', () => {
   const y = +edges[2].path.match(/V([\d.]+)/)[1];
   assert.ok(Object.values(boxes).every(b => y < b.y));
   assert.ok(!/V/.test(edges[0].path));
+});
+test('문제 표시는 가장 무거운 것으로', () => {
+  const m = issueMarks([{ level: '제안', table: 'a', column: 'x', what: '가' }, { level: '위험', table: 'a', column: '', what: '나' }, { level: '주의', table: 'b', column: 'y', what: '다' }]);
+  assert.deepEqual(m.a, { level: '위험', text: '나 외 1개' });
+  assert.equal(m['a.x'].level, '제안');
+  assert.equal(m.b.text, '다');
+  assert.deepEqual(issueMarks(undefined), {});
 });
