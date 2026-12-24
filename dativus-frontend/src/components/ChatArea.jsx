@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, Fragment } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, Fragment } from 'react';
 import AgentDashboard from './AgentDashboard';
 import MessageBubble from './MessageBubble';
 import FloatingPanel from './FloatingPanel';
@@ -511,6 +511,13 @@ export default function ChatArea({
     const t = setInterval(() => setHintIdx(i => i + 1), 6000);
     return () => clearInterval(t);
   }, []);
+  // 여러 줄(SQL·코드 붙여넣기)이면 입력창이 7줄까지 커진다. 줄바꿈은 Shift+Enter
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.value) el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
   // 카드·이어서 버튼: 입력창에 채우기만 한다. 보내는 것은 사용자가
   const pickExample = (text) => { setInput(text); inputRef.current?.focus(); };
 
@@ -670,10 +677,9 @@ export default function ChatArea({
         {!(currentTab === 'TEAM' && teamChannelMode === 'CHAT') && (
           <AgentDropdown selectedAgentId={selectedAgentId} setSelectedAgentId={setSelectedAgentId} agentList={agentList} />
         )}
-        <input
-          ref={inputRef}
-          type="text" className="chat-input"
-          style={{ flex: 1, border: 'none', background: 'transparent', outline: 'none', fontSize: '16px' }}
+        <textarea
+          ref={inputRef} rows={1} className="chat-input" aria-label="메시지"
+          style={{ flex: 1, minWidth: 0, border: 'none', background: 'transparent', outline: 'none', fontSize: '16px', fontFamily: 'inherit', lineHeight: 1.45, resize: 'none', padding: 0, maxHeight: '160px' }}
           placeholder={
             clarifyData ? '위에서 고르거나, 그냥 새로 물어보세요' :
             isStreaming ? '응답을 기다리는 중...' :
@@ -683,7 +689,7 @@ export default function ChatArea({
           }
           value={input} disabled={isStreaming}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { bumpAgentKey(); handleSendMessage(); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); bumpAgentKey(); handleSendMessage(); } }}
         />
         <button
           className="btn-send"

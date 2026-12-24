@@ -1,0 +1,93 @@
+import { useMemo, useRef, useState } from 'react';
+import { layoutErd, BOX_W, HEAD_H, ROW_H } from '../utils/erdLayout';
+
+const LINE = '#64748b';
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function ErdSvg({ chart, svgRef, zoom }) {
+  const { boxes, edges, width, height } = useMemo(() => layoutErd(chart.tables, chart.relations), [chart]);
+  return (
+    <svg ref={svgRef} xmlns="http://www.w3.org/2000/svg" width={width * zoom} height={height * zoom} viewBox={`0 0 ${width} ${height}`}
+      role="img" aria-label={`${chart.title}: 테이블 ${chart.tables.length}개, 관계 ${edges.length}개`}
+      fontFamily="'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" style={{ display: 'block' }}>
+      <rect width={width} height={height} fill="#ffffff" />
+      {edges.map((e, i) => (
+        <g key={i} fill="none" stroke={LINE} strokeWidth="1.4">
+          <path d={e.path} strokeLinejoin="round" strokeDasharray={e.guess ? '5 4' : undefined} />
+          {/* 까마귀 발: 여럿(자식) 쪽 / 막대: 하나(부모) 쪽 */}
+          <path d={`M${e.x1} ${e.y1 - 5} L${e.x1 + e.out * 9} ${e.y1} L${e.x1} ${e.y1 + 5}`} />
+          <path d={`M${e.x2 + e.inn * 7} ${e.y2 - 5} v10`} />
+        </g>
+      ))}
+      {chart.tables.map(t => {
+        const b = boxes[t.name];
+        return (
+          <g key={t.name} transform={`translate(${b.x} ${b.y})`}>
+            <rect width={b.w} height={b.h} rx="8" fill="#fff" stroke="#cbd5e1" />
+            <path d={`M0 ${HEAD_H} V8 a8 8 0 0 1 8 -8 H${b.w - 8} a8 8 0 0 1 8 8 V${HEAD_H} Z`} fill="#312e81" />
+            <text x="10" y="22" fontSize="13" fontWeight="700" fill="#fff">
+              {cut(t.name, t.label ? 17 : 24)}{t.label && <tspan dx="6" fontSize="11" fontWeight="400" fill="#c7d2fe">{cut(t.label, 7)}</tspan>}
+            </text>
+            {t.columns.map((c, i) => (
+              <g key={c.name} transform={`translate(0 ${HEAD_H + 3 + i * ROW_H})`}>
+                <title>{`${c.name} ${c.type}${c.pk ? ' · 기본 키' : ''}${c.fk ? ` · ${c.fk} 참조` : ''}`}</title>
+                <text x="10" y="15" fontSize="9" fontWeight="700" fill={c.pk ? '#b45309' : '#4338ca'}>{c.pk ? 'PK' : c.fk ? 'FK' : ''}</text>
+                <text x="30" y="15" fontSize="12" fontWeight={c.pk ? 700 : 400} fill="#1e293b">{cut(c.name, 17)}</text>
+                <text x={BOX_W - 8} y="15" fontSize="9.5" textAnchor="end" fill="#64748b">{cut(c.type || '', 13)}</text>
+              </g>
+            ))}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+const btn = { border: '1px solid #d5d5ea', background: '#fff', color: '#4338ca', borderRadius: '6px', padding: '4px 10px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' };
+
+/** 캔버스의 ERD. 좁은 칸에서는 줄여 보이고, '크게 보기'로 화면 전체에서 본다 */
+export default function ErdCard({ chart }) {
+  const svgRef = useRef(null);
+  const [big, setBig] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  if (!Array.isArray(chart.tables) || !Array.isArray(chart.relations)) return null;
+
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svgRef.current)], { type: 'image/svg+xml' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `${chart.title || 'ERD'}.svg`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const guess = chart.relations.some(r => r.guess);
+  const legend = (
+    <p style={{ margin: '8px 0 0', fontSize: '11.5px', color: '#666' }}>
+      갈라진 쪽이 여럿, 막대 쪽이 하나{guess ? ' · 점선은 이름으로 짐작한 관계' : ''}
+    </p>
+  );
+  return (
+    <div style={{ background: '#fff', border: '1px solid #ececf4', borderRadius: '14px', padding: '14px', marginBottom: '14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px', flexWrap: 'wrap' }}>
+        <strong style={{ flex: 1, minWidth: 0, fontSize: '13px', color: '#111' }}>{chart.title}</strong>
+        <button style={btn} onClick={() => setBig(true)}>크게 보기</button>
+        <button style={btn} onClick={save}>그림 저장</button>
+      </div>
+      {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} /></div>}
+      {legend}
+      {big && (
+        <div role="dialog" aria-modal="true" aria-label={chart.title} onKeyDown={e => { if (e.key === 'Escape') setBig(false); }}
+          style={{ position: 'fixed', inset: 0, zIndex: 3000, background: '#fff', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderBottom: '1px solid #e5e7eb' }}>
+            <strong style={{ flex: 1, fontSize: '15px', color: '#111' }}>{chart.title}</strong>
+            <button style={btn} aria-label="작게" onClick={() => setZoom(z => Math.max(0.4, +(z - 0.2).toFixed(1)))}>−</button>
+            <span style={{ fontSize: '12px', color: '#555', minWidth: '38px', textAlign: 'center' }}>{Math.round(zoom * 100)}%</span>
+            <button style={btn} aria-label="크게" onClick={() => setZoom(z => Math.min(2, +(z + 0.2).toFixed(1)))}>+</button>
+            <button style={btn} onClick={save}>그림 저장</button>
+            <button style={btn} autoFocus onClick={() => setBig(false)}>닫기</button>
+          </div>
+          <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={zoom} /></div>
+          <div style={{ padding: '0 16px 12px' }}>{legend}</div>
+        </div>
+      )}
+    </div>
+  );
+}

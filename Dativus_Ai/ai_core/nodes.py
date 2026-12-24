@@ -17,7 +17,7 @@ from ai_core import sources, search_plan
 from ai_core import foreign_fix
 from ai_core import tracer as _tracer
 from ai_core import clarify as _clarify_rules
-from ai_core import answer_format, guide, helper, plan_table
+from ai_core import answer_format, erd, guide, helper, plan_table
 from ai_core import after_answer, cards, code_check, live_stream, compare_evidence, name_list, github_activity, groq_limit, link_digest, local_only, route_clf, model_tiers, quick, read_link, records, review, route_fast, web_search
 from ai_core.route_fast import DEFINITION_RE as _DEFINITION_RE
 from ai_core.clarify import clean_clarification
@@ -802,7 +802,7 @@ def _parse_agent(text: str, query: str) -> str:
     agent = cards.parse_choice(text)
     if agent == "records_agent" and not records.could_be_records(query):
         return "general_agent"
-    if agent == "helper_agent":     # 할 일 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
+    if agent in ("helper_agent", "erd_agent"):     # 할 일·ERD 말은 규칙이 먼저 알아본다. 모델이 고른 것은 믿지 않는다
         return "general_agent"
     return agent
 
@@ -909,6 +909,11 @@ def _supervisor(state):
     if guide.is_help(query):
         print("[Supervisor] 기능 안내 → 코드가 바로 답함")
         return {"target_agent_name": "general_agent", "fallback_mode": False, "route_stage": "rule"}
+
+    # --- 1단계: ERD → 관계도 담당. 붙여 넣은 SQL이 길어도 다른 규칙이 가로채지 않게 먼저 본다 ---
+    if erd.is_erd(query):
+        print("[Supervisor] ERD → erd_agent 직행")
+        return {"target_agent_name": "erd_agent", "fallback_mode": False, "route_stage": "rule"}
 
     # --- 1단계: 할 일·알림 → 비서 담당 (모델 없음) ---
     if helper.wants(query, state.get("user_id", "")):
@@ -1781,6 +1786,44 @@ def records_agent_node(state: AgentState):
     answer = "\n\n".join(parts)
     return {"draft_answer": answer, "final_answer": answer,
             "evidence": [{"kind": "memory", "label": "내 기록 (코드가 씀)", "text": answer}],
+            "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
+
+
+# ERD: 테이블 7개까지 이름만 적으므로 700토큰이면 넉넉하다
+_erd_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=700, base_url=_ollama_url, keep_alive=_keep)
+
+
+def _make_erd(query: str) -> dict:
+    """말로 부탁한 ERD. 같은 말이면 한 시간 동안 같은 그림."""
+    def make() -> dict:
+        system, user = erd.prompt(query)
+        raw = _erd_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)],
+                              format=erd.schema(), config={"tags": ["nostream"]}).content
+        _metrics.record_llm_call()
+        return erd.from_model(json.loads(raw))
+    key = f"erd:{query.strip()}"
+    hit = link_digest._cache.get(key)
+    if hit and time.time() - hit[0] < link_digest.CACHE_TTL:
+        return hit[1]
+    data = make()
+    if data["tables"]:
+        link_digest.cached(key, lambda: data)
+    return data
+
+
+def erd_agent_node(state: AgentState):
+    """ERD 담당 — SQL이 있으면 코드가 읽고, 없으면 로컬 모델이 테이블 이름만 채운다 (erd.py). 여기서 끝낸다."""
+    query = state["query"]
+    from_sql = erd.has_ddl(query)
+    try:
+        data = erd.parse_ddl(query) if from_sql else _make_erd(query)
+    except Exception as e:  # noqa: BLE001
+        print(f"🧩 [ERD] 실패: {type(e).__name__}")
+        data = {"tables": [], "relations": []}
+    print(f"🧩 [ERD] {'SQL' if from_sql else '말'} → 테이블 {len(data['tables'])}개, 관계 {len(data['relations'])}개")
+    ok = bool(data["tables"])
+    text = erd.answer(data, from_sql) if ok else (erd.NO_TABLE if from_sql else erd.FAILED)
+    return {"draft_answer": text, "final_answer": text, "dashboard_data": erd.dashboard(data, query) if ok else {},
             "critic_feedback": json.dumps({"pass": True}, ensure_ascii=False)}
 
 
