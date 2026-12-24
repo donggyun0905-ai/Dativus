@@ -1,61 +1,38 @@
 """코딩 답 속 파이썬 코드를 실제로 돌려 확인한다 (계획서 1번).
 
 12/19 "파이썬 리스트 뒤집는 법"에 3b가 틀린 출력을 주석으로 달았다. 모델이 말한 출력 대신 실제 출력을 보인다.
-- 돌리는 코드: ```python 블록 중 아래 '허용 목록'을 통과한 것만. 파일·네트워크·OS·eval/exec·__밑줄__ 접근은 막는다.
-- 돌리는 곳: 따로 띄운 파이썬 프로세스(-I -S), 환경 변수 없음(키가 보이지 않게), 빈 임시 폴더, CPU 2초·메모리 256MB·
-  파일 쓰기 0바이트 제한. 허용 목록이 1차 방어, 프로세스 제한이 2차 방어.
+- 돌리는 곳: 네트워크·비밀·쓸 곳이 없는 별도 컨테이너 (sandbox/). 여기서는 절대 돌리지 않는다.
+  12/20에는 이 서버의 자식 프로세스에서 돌렸는데 `re.enum.sys.modules['os']`로 빠져나갈 수 있었다. 지키는 것은 아래 검사가 아니라 그 컨테이너다.
+- 아래 safe()는 보안이 아니라 '돌려 볼 뜻이 있는 코드인가'만 본다: 파일·입력·외부 패키지를 쓰는 코드는 거기서 돌려도 결과가 다르다.
 - 주석에 적은 출력(`# 출력: [3, 2, 1]`, `# → 6`)이 실제와 다르면 실제 출력으로 고친다.
 - 코드 블록 아래에 실제 출력을 붙인다(짧을 때). 오류가 나면 그 오류를 돌려준다(고쳐 쓰기·알림은 부르는 쪽).
-순수 함수 + subprocess 실행만 둔다. 모델 호출은 밖에서.
 """
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
-import subprocess
-import sys
-import tempfile
+import socket
 
-# 글자로 속성 이름을 받아 꺼내는 길이 있는 모듈은 뺀다: operator.attrgetter("__…"), string.Formatter().get_field,
-# typing.get_type_hints(글자를 코드로 평가) — 이 길로 __globals__·__import__에 닿을 수 있다 (12/20 점검)
 ALLOWED_MODULES = frozenset({
-    "math", "cmath", "random", "statistics", "itertools", "functools", "collections", "heapq", "bisect",
-    "re", "json", "datetime", "time", "decimal", "fractions", "copy", "textwrap", "array",
+    "math", "cmath", "random", "statistics", "itertools", "functools", "collections", "heapq", "bisect", "re", "json",
+    "datetime", "time", "decimal", "fractions", "copy", "textwrap", "array", "operator", "string", "typing", "dataclasses",
+    "enum", "abc", "contextlib", "base64", "hashlib", "calendar", "pprint", "uuid", "numbers", "types",
 })
-BANNED_NAMES = frozenset({
-    "open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "globals", "locals", "vars", "getattr",
-    "setattr", "delattr", "help", "exit", "quit", "memoryview",
-})
-# 허용 모듈의 속성 중 '다른 모듈'을 가리키는 이름 (re.enum → enum.sys → sys.modules['os']처럼 os에 닿았다, 12-20 점검).
-# 허용 목록만으로는 막을 수 없어 기본은 꺼 둔다 (enabled). 켜려면 네트워크·비밀이 없는 따로 된 컨테이너에서 돌릴 것.
-def _module_attrs() -> frozenset:
-    import importlib
-    import types
-    names = {"sys", "os", "modules", "builtins", "subprocess", "importlib", "system", "popen"}
-    for m in ALLOWED_MODULES:
-        try:
-            mod = importlib.import_module(m)
-        except ImportError:
-            continue
-        names |= {a for a in dir(mod) if isinstance(getattr(mod, a, None), types.ModuleType)}
-    return frozenset(names)
+BANNED_NAMES = frozenset({"open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "help", "exit", "quit"})
 
-
-MODULE_ATTRS = _module_attrs()
+SOCK = os.getenv("SANDBOX_SOCKET", "/run/sandbox/s.sock")
+WAIT_SEC = 8.0           # 샌드박스는 한 번에 하나씩, 최대 3초씩 돌린다
+MAX_CODE = 30_000        # 바이트
+MAX_OUT = 2000
+SHOW_LINES = 8           # 실행 결과를 답에 붙일 때 최대 줄 수
 
 
 def enabled() -> bool:
-    """CODE_CHECK=on일 때만 돌린다 (기본 off). 같은 컨테이너에서 돌리면 서버 파일과 비밀에 닿을 수 있다."""
-    return os.getenv("CODE_CHECK", "off").strip().lower() in ("on", "1", "true", "yes")
+    """CODE_CHECK=on이고 샌드박스가 떠 있을 때만."""
+    return os.getenv("CODE_CHECK", "off").strip().lower() in ("on", "1", "true", "yes") and os.path.exists(SOCK)
 
-
-TIMEOUT = 3.0
-NOFILE = 32
-CPU_SEC = 2
-MEM_BYTES = 256 * 1024 * 1024
-MAX_OUT = 2000
-SHOW_LINES = 8           # 실행 결과를 답에 붙일 때 최대 줄 수
 
 _BLOCK = re.compile(r"```(?:python|py|python3)[ \t]*\n(.*?)```", re.S | re.I)
 # 줄 끝 주석에 적힌 기대 출력: "# 출력: x", "# 결과: x", "# Output: x", "# → x", "# -> x", "# x" (print 줄만)
@@ -69,59 +46,30 @@ def blocks(answer: str) -> list[tuple[int, int, str]]:
 
 
 def safe(code: str) -> tuple[bool, str]:
-    """(돌려도 되는가, 이유). 허용 목록 밖이면 돌리지 않는다."""
+    """(돌려 볼 만한가, 이유). 보안 검사가 아니다 (맨 위 설명)."""
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
         return False, f"문법 오류: {e.msg} (줄 {e.lineno})"
+    except (ValueError, RecursionError, MemoryError):
+        return False, "읽을 수 없는 코드"
+    if len(code.encode("utf-8", "replace")) > MAX_CODE:
+        return False, "코드가 너무 김"
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             bad = [a.name for a in node.names if a.name.split(".")[0] not in ALLOWED_MODULES]
             if bad:
-                return False, f"허용 안 된 모듈 {bad[0]}"
+                return False, f"여기 없는 모듈 {bad[0]}"
         elif isinstance(node, ast.ImportFrom):
             if (node.module or "").split(".")[0] not in ALLOWED_MODULES or node.level:
-                return False, f"허용 안 된 모듈 {node.module}"
+                return False, f"여기 없는 모듈 {node.module}"
         elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
-            return False, f"허용 안 된 이름 {node.id}"
-        elif isinstance(node, ast.Attribute) and node.attr in MODULE_ATTRS:
-            return False, f"모듈을 거쳐 가는 속성 {node.attr}"
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("_"):
-            return False, "밑줄로 시작하는 속성"
-        elif isinstance(node, ast.Name) and node.id.startswith("__"):
-            return False, "밑줄 이름"
-        elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and (
-                "__" in str(node.value) or "{0." in str(node.value) or ".__" in str(node.value)):
-            return False, "밑줄 두 개가 든 글자"   # "{0.__class__}".format(...) 같은 글자 속 속성 접근
-        elif isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Await)):
-            return False, "허용 안 된 문법"
+            return False, f"여기서 뜻이 없는 {node.id}"
     return True, ""
 
 
-# 자식 프로세스에서 돌리는 감싸개: print가 어느 줄에서 무엇을 냈는지 적는다 (사용자 코드는 줄 번호를 그대로 쓴다)
-_HARNESS = r'''
-import builtins, io, json, sys, traceback
-_rec = []
-_orig = builtins.print
-def _p(*a, sep=" ", end="\n", file=None, flush=False):
-    buf = io.StringIO(); _orig(*a, sep=sep, end=end, file=buf)
-    f = sys._getframe(1)
-    _rec.append([f.f_lineno if f.f_code.co_filename == "<answer>" else 0, buf.getvalue()])
-builtins.print = _p
-src = sys.stdin.read()
-err = ""
-try:
-    exec(compile(src, "<answer>", "exec"), {"__name__": "__main__"})
-except BaseException as e:
-    tb = [t for t in traceback.extract_tb(e.__traceback__) if t.filename == "<answer>"]
-    err = f"{type(e).__name__}: {e}" + (f" (줄 {tb[-1].lineno})" if tb else "")
-sys.stdout.write(json.dumps({"prints": _rec, "error": err}, ensure_ascii=False))
-'''
-
-
 def _show_last(code: str) -> str:
-    """마지막 줄이 값만 있는 식(`sum_of_primes(100)`)이면 파이썬 대화창처럼 그 값을 찍는다. 줄 번호는 그대로.
-    (허용 목록 검사가 끝난 뒤에 붙이는 감싸개라 밑줄 이름을 써도 된다)"""
+    """마지막 줄이 값만 있는 식(`sum_of_primes(100)`)이면 파이썬 대화창처럼 그 값을 찍는다. 줄 번호는 그대로."""
     tree = ast.parse(code)
     last = tree.body[-1] if tree.body else None
     if not isinstance(last, ast.Expr) or (isinstance(last.value, ast.Call) and getattr(last.value.func, "id", "") == "print"):
@@ -132,39 +80,39 @@ def _show_last(code: str) -> str:
     return "\n".join(lines)
 
 
-def _limits() -> None:   # 자식 프로세스 안에서 (리눅스)
-    import resource
-    resource.setrlimit(resource.RLIMIT_CPU, (CPU_SEC, CPU_SEC))
-    resource.setrlimit(resource.RLIMIT_AS, (MEM_BYTES, MEM_BYTES))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (NOFILE, NOFILE))
-    os.setsid()
+def _ask(code: str) -> dict:
+    """샌드박스에 보내고 답을 받는다: {"prints": [[줄, 글]], "error", "stopped"}. 못 닿으면 OSError."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(WAIT_SEC)
+        s.connect(SOCK)
+        s.sendall(json.dumps({"code": code}).encode() + b"\n")
+        buf = b""
+        while not buf.endswith(b"\n") and len(buf) < 2_000_000:
+            part = s.recv(65536)
+            if not part:
+                break
+            buf += part
+    return json.loads(buf)
 
 
 def run(code: str) -> dict:
-    """{"ok", "prints": [(줄, 글)], "output", "error", "skipped"}. 허용 목록 밖이면 skipped에 이유."""
+    """{"ok", "prints": [(줄, 글)], "output", "error", "skipped"}. 돌려 볼 수 없으면 skipped에 이유."""
+    none = {"ok": False, "prints": [], "output": "", "error": "", "skipped": ""}
     ok, why = safe(code)
     if not ok:
-        return {"ok": False, "prints": [], "output": "", "error": why if why.startswith("문법") else "", "skipped": why}
-    import json
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            p = subprocess.run([sys.executable, "-I", "-S", "-c", _HARNESS], input=_show_last(code), capture_output=True,
-                               text=True, timeout=TIMEOUT, cwd=tmp, env={}, preexec_fn=_limits)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "prints": [], "output": "", "error": "", "skipped": "시간 초과"}
+        return {**none, "error": why if why.startswith("문법") else "", "skipped": why}
     try:
-        data = json.loads(p.stdout[-200000:] or "{}")
-    except ValueError:
-        return {"ok": False, "prints": [], "output": "", "error": "", "skipped": "출력을 읽지 못함"}
-    prints = [(int(l), t) for l, t in data.get("prints", [])]
+        data = _ask(_show_last(code))
+        prints = [(int(n), str(t)) for n, t in data["prints"]]
+        err, stopped = str(data["error"]), str(data["stopped"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return {**none, "skipped": f"샌드박스에 못 닿음 ({type(e).__name__})"}
+    if stopped or "MemoryError" in err:
+        return {**none, "skipped": stopped or "자원 제한"}
     output = "".join(t for _, t in prints)[:MAX_OUT]
-    err = data.get("error", "")
-    if "MemoryError" in err or (p.returncode and not err):
-        return {"ok": False, "prints": prints, "output": output, "error": "", "skipped": "자원 제한"}
-    if err.startswith(("NameError", "UnboundLocalError")):   # 정의 안 한 이름(my_object 등)을 쓰는 예시 조각: 판단하지 않는다
-        return {"ok": False, "prints": prints, "output": "", "error": "", "skipped": "예시 조각"}
+    # 정의 안 한 이름(my_object 등)을 쓰는 예시 조각: 판단하지 않는다
+    if err.startswith(("NameError", "UnboundLocalError", "ModuleNotFoundError", "ImportError")):
+        return {**none, "prints": prints, "skipped": "예시 조각"}
     return {"ok": not err, "prints": prints, "output": output, "error": err, "skipped": ""}
 
 
