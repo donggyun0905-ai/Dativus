@@ -24,6 +24,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("🗓️", "계획 짜기", "3개월 영어 공부 계획 짜줘"),
     Feature("🧩", "ERD 그리고 봐주기", "회원, 상품, 주문이 있는 쇼핑몰 ERD 그려줘"),
     Feature("🔎", "SQL 봐주기", "이 SQL 봐줘: SELECT * FROM orders WHERE DATE(created_at) = '2026-12-01'"),
+    Feature("🚰", "데이터 흐름 봐주기", "주문을 Kafka로 받아서 ClickHouse에 넣을 거야. 문제 없을까?"),
     Feature("🪶", "나만의 도우미", "영어 메일 고쳐 주는 도우미 만들어줘", True),
     Feature("🔗", "링크 요약", "https://ko.wikipedia.org/wiki/파이썬 요약해줘"),
     Feature("📄", "내 문서에 물어보기", "올린 문서 기준으로 핵심만 알려줘"),

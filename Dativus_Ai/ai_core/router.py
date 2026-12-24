@@ -20,6 +20,7 @@ workflow.add_node("records_agent", records_agent_node)
 workflow.add_node("helper_agent", helper_agent_node)       # 할 일·알림 (모델 없음)
 workflow.add_node("erd_agent", erd_agent_node)             # 테이블 관계도 (모델은 이름만)
 workflow.add_node("sql_agent", sql_agent_node)             # SQL 봐주기 (모델 없음)
+workflow.add_node("flow_agent", flow_agent_node)           # 데이터 흐름 봐주기 (모델 없음)
 
 # 코딩 경로
 workflow.add_node("code_search", code_search_node)
@@ -65,6 +66,7 @@ workflow.add_edge("records_agent", END)
 workflow.add_edge("helper_agent", END)
 workflow.add_edge("erd_agent", END)
 workflow.add_edge("sql_agent", END)
+workflow.add_edge("flow_agent", END)
 
 # ==========================================
 # 일반 대화 경로

@@ -226,3 +226,13 @@ pre code {
 .erd-issues p { margin: 6px 0; }
 .erd-issues pre { margin: 6px 0; padding: 9px 11px; background: #f5f5fa; border-radius: 7px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .erd-issues .erd-why { color: #5b5b6b; }
+.flow-card { background: #fff; border: 1px solid #ececf4; border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+.flow-title { display: block; font-size: 13px; color: #111; margin-bottom: 12px; }
+.flow-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 8px; }
+.flow-stage { position: relative; border: 1.5px solid #cbd5e1; border-radius: 9px; padding: 8px 12px; background: #f8fafc; }
+.flow-stage.picked { border-color: #6366f1; box-shadow: 0 0 0 2px #c7d2fe; }
+.flow-stage b { display: block; font-size: 13px; color: #1e293b; }
+.flow-stage small { font-size: 11px; color: #5b6474; }
+.flow-stage i { position: absolute; top: -8px; right: -8px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; color: #fff; font: 700 11px/18px sans-serif; text-align: center; }
+.flow-arrow { color: #64748b; }
+.flow-done { margin: 12px 0 0; font-size: 12.5px; color: #15803d; }

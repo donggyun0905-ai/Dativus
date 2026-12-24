@@ -8,6 +8,7 @@ export const FEATURES = [
   { icon: '🗓️', title: '계획 짜기', say: '3개월 영어 공부 계획 짜줘' },
   { icon: '🧩', title: 'ERD 그리고 봐주기', say: '회원, 상품, 주문이 있는 쇼핑몰 ERD 그려줘' },
   { icon: '🔎', title: 'SQL 봐주기', say: "이 SQL 봐줘: SELECT * FROM orders WHERE DATE(created_at) = '2026-12-01'" },
+  { icon: '🚰', title: '데이터 흐름 봐주기', say: '주문을 Kafka로 받아서 ClickHouse에 넣을 거야. 문제 없을까?' },
   { icon: '🪶', title: '나만의 도우미', say: '영어 메일 고쳐 주는 도우미 만들어줘', privateOnly: true },
   { icon: '🔗', title: '링크 요약', say: 'https://ko.wikipedia.org/wiki/파이썬 요약해줘' },
   { icon: '📄', title: '내 문서에 물어보기', say: '올린 문서 기준으로 핵심만 알려줘' },

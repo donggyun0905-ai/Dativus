@@ -5,6 +5,7 @@ import {
 } from 'recharts';
 
 import ErdCard from './ErdCard';
+import FlowCard from './FlowCard';
 
 const PALETTE = ['#6366f1', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#3b82f6', '#a78bfa'];
 
@@ -238,6 +239,7 @@ function renderChart(chart) {
     case 'progress':  return <ProgressCard key={chart.id} chart={chart} />;
     case 'scorecard': return <ScorecardCard key={chart.id} chart={chart} />;
     case 'erd':       return <ErdCard key={chart.id} chart={chart} />;
+    case 'flow':      return <FlowCard key={`${chart.id}-${(chart.issues || []).map(f => f.what).join()}`} chart={chart} />;
     case 'table':     return <TableCard key={chart.id} chart={chart} />;
     default:          return null;
   }
