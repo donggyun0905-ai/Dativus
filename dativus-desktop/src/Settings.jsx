@@ -136,7 +136,7 @@ export default function Settings() {
         {tab === '기억과 개인정보' && <>
           <Toggle {...p} k="record" title="본 창과 탭 기억하기" hint="끄면 이어하기, 브리핑, 주간 회고, 지난 글 찾기에 새 기록이 안 쌓여요" />
           <Toggle {...p} k="send" title="활동을 내 Dativus 서버로 보내기" disabled={!s.record} hint="앱, 제목, 사이트 이름, 시간만 보내요. 끄면 작업 대시보드에 새 기록이 안 쌓여요" />
-          <Toggle {...p} k="localOnly" title="글 정리는 이 PC의 모델만 쓰기" hint="요약과 오류 설명을 서버로 보내지 않아요. 자료 조사도 마찬가지예요" />
+          <Toggle {...p} k="localOnly" title="글 정리는 이 PC의 모델만 쓰기" hint="요약과 오류 설명을 서버로 보내지 않아요. 자료 조사도 마찬가지예요. 할 일도 웹과 맞추지 않아요" />
           <h3>이 PC에서 지우기</h3>
           <Danger title={`본 창과 탭 기록 ${st.counts.timeline}개`} hint="7일이 지나면 저절로 지워져요" ask="정말 지울까요? 되돌릴 수 없어요. 서버에 이미 보낸 것은 남아요" label="지우기" disabled={!st.counts.timeline} onYes={() => act('clear_timeline')} />
           <Danger title={`할 일과 알림 ${st.counts.memos}개`} ask="정말 지울까요? 되돌릴 수 없어요" label="지우기" disabled={!st.counts.memos} onYes={() => act('clear_memos')} />

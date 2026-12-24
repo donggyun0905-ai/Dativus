@@ -453,6 +453,7 @@ export default function App() {
           showText('길어서 옆에 적어 뒀어!', 5_000)
         } else showText(answer)
         features.feel('chat')
+        features.afterChat(r.agent)
         if (r.answer) speak(r.answer, look.moods ? TRIGGERS[rid]?.tone ?? 'default' : 'default')
       }
     } catch (e) {

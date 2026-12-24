@@ -82,3 +82,13 @@ def test_box(db):
 def test_todo_answers_are_masked_from_llm_history():
     h = [{"role": "user", "content": "할 일 보여줘"}, {"role": "ai", "content": "할 일 1개예요. 병원"}]
     assert "병원" not in private.mask_history(h)[1]["content"]
+
+
+def test_sync_list_hides_user_number_and_uses_ms(db):
+    helper.answer("내일 3시에 회의 알려줘", "a", True)
+    got = helper.sync_list("a")
+    assert got["owner"] != "a" and len(got["owner"]) == 16 and got["owner"] != helper.sync_list("b")["owner"]
+    i = got["items"][0]
+    assert i["timed"] and isinstance(i["at"], int) and i["text"] == "회의" and helper.sync_list("b")["items"] == []
+    with pytest.raises(ValueError):
+        helper.sync_add("a", "k", "  ", None)

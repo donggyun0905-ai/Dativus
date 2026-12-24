@@ -174,6 +174,39 @@ def add_from_box(user_id: str, text: str) -> dict:
         raise ValueError(f"할 일이 {store.MAX_OPEN}개로 가득 찼어요.")
 
 
+def _from_ms(ms: float, now):
+    import datetime as dt
+    return dt.datetime.fromtimestamp(ms / 1000, tz=now.tzinfo)
+
+
+def sync_list(user_id: str) -> dict:
+    """데스크톱용 목록. at은 1970년부터의 밀리초. owner로 계정이 바뀐 것을 알아본다 (번호 자체는 안 준다)."""
+    import hashlib
+    return {"owner": hashlib.sha256(user_id.encode()).hexdigest()[:16],
+            "items": [{"id": t["id"], "text": t["text"], "at": int(t["at"].timestamp() * 1000) if t["at"] else None,
+                       "timed": t["timed"], "repeat": t["repeat"], "rang": bool(t.get("rang"))} for t in store.open_items(user_id)]}
+
+
+def sync_add(user_id: str, key: str, text: str, at_ms: float | None) -> dict:
+    """데스크톱이 이미 알아들은 할 일. 글을 다시 풀이하지 않는다."""
+    now = quick.now()
+    text = " ".join((text or "").split())[:todos.MAX_TEXT]
+    if not text or not key:
+        raise ValueError("할 일을 적어 주세요.")
+    try:
+        t = store.add(user_id, text, _from_ms(at_ms, now) if at_ms else None, bool(at_ms), "", key=key[:80])
+    except store.Full:
+        raise ValueError(f"할 일이 {store.MAX_OPEN}개로 가득 찼어요.")
+    except (OverflowError, OSError):
+        raise ValueError("없는 시각이에요.")
+    return {"id": t["id"]}
+
+
+def sync_rang(user_id: str, todo_id: int, at_ms: float) -> bool:
+    now = quick.now()
+    return store.rang(user_id, todo_id, _from_ms(at_ms, now), now)
+
+
 def due(user_id: str) -> list[dict]:
     now = quick.now()
     return [_view(t, now) for t in store.claim_due(user_id, now)]

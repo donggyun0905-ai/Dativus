@@ -4,6 +4,7 @@ import { createFocus } from './engine/focus.js'
 import { TOOLS } from './engine/commands.js'
 import { BROWSERS, appKey } from './engine/activity.js'
 import { createMemos, memoLabel, timeLabel } from './engine/memo.js'
+import { createTodoSync } from './engine/todosync.js'
 import { canReopen, resumeItems } from './engine/resume.js'
 import { weeklyDue, weeklyText } from './engine/weekly.js'
 import { createGrowth, createMood } from './engine/mood.js'
@@ -37,6 +38,8 @@ const MOOD_TEXT = { happy: '기분 최고야', normal: '그냥 그래', sad: '�
 export function createFeatures({ store, timeline, call, showText, setCard, panel, busy, point, onMood, dayKey, opts = () => DEFAULTS, now = Date.now }) {
   const focus = createFocus({ store, now, breakMin: () => opts().breakMin })
   const memos = createMemos({ store, now })
+  const sync = createTodoSync({ store, memos, now, on: () => !opts().localOnly, api: (op, id, body) => call('dati_todos', { op, id, body }) })
+  const finish = (m) => { memos.remove(m.id); sync.done(m); feel('memo_done') }
   const mood = createMood({ store, now })
   const growth = createGrowth({ store, now })
   const resource = createResourceWatch({ now })
@@ -85,7 +88,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
     open({
       title: b.title, where: 'bubble',
       note: [b.last, b.todos.length ? '' : '적어 둔 할 일은 없어.', b.suggestion].filter(Boolean).join('\n'),
-      items: b.todos.map((m) => ({ id: m.id, label: todoLabel(m), actions: [{ label: '끝', run: () => { memos.remove(m.id); feel('memo_done'); if (!briefingCard()) close() } }] })),
+      items: b.todos.map((m) => ({ id: m.id, label: todoLabel(m), actions: [{ label: '끝', run: () => { finish(m); if (!briefingCard()) close() } }] })),
       actions: [
         ...(b.next ? [{ label: '이어서 열기', main: true, run: act(async () => { close(); await reopen(b.next) }) }, { label: '다른 것 고르기', run: () => resumeCard() }] : []),
         ...(b.later > 0 ? [{ label: `할 일 ${b.later}개 더`, run: memoCard }] : []),
@@ -119,6 +122,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
     if (!text && !w) { showText('어떤 창인지 모르겠어. 그 창을 한번 눌렀다가 다시 말해 줘.'); return }
     const win = w && { app: w.app, title: w.title, url: w.url || '', path: w.path || '', host: w.host, tab: w.tab }
     memos.add(text, win)
+    sync.poke()
     showText(`적어 뒀어: ${(text || w.title).slice(0, 40)}${win ? '\n그 창을 다시 열면 알려 줄게.' : ''}`)
   }
   function memoCard() {
@@ -130,7 +134,7 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
         id: m.id, label: memoLabel(m), sub: m.text && m.win ? m.win.title : '',
         actions: [
           ...(m.win && canReopen(m.win) ? [{ label: '열기', run: act(() => reopen(m.win)) }] : []),
-          { label: '끝', run: () => { memos.remove(m.id); feel('memo_done'); memoCard() } },
+          { label: '끝', run: () => { finish(m); memoCard() } },
         ],
       })),
     })
@@ -301,8 +305,8 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
     focus_start: (c) => startFocus(c.min),
     focus_stop: stopFocus,
     memo_add: (c) => addMemo(c.text),
-    memo_list: memoCard,
-    remind: (c) => { const m = memos.remind(c.text, c.at); showText(`${timeLabel(c.at)}에 알려 줄게: ${c.text}${m.early ? '\n10분 전에도 말할게.' : ''}`) },
+    memo_list: async () => { await Promise.race([sync.sync(), wait(2_500)]); memoCard() },   // 웹에서 적은 것까지 (서버가 늦으면 이 PC 것만)
+    remind: (c) => { const m = memos.remind(c.text, c.at); sync.poke(); showText(`${timeLabel(c.at)}에 알려 줄게: ${c.text}${m.early ? '\n10분 전에도 말할게.' : ''}`) },
     briefing: () => { if (!briefingCard()) showText('아직 쌓인 기록이나 메모가 없어. 내일부터 정리해 줄게.') },
     research: (c) => research(c.topic),
     research_list: (c) => studiesCard(c.q || ''),
@@ -336,12 +340,14 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
     const gap = lastTick ? (t - lastTick) / 1000 : 0
     lastTick = t
 
+    sync.tick()
     const d = memos.due()
     if (d) {
+      if (!d.early) sync.rang(d.memo, d.memo.at)      // 웹이 같은 것을 또 울리지 않게
       // 자리에 없어도 놓치지 않게 닫을 때까지 떠 있다
       open({
         where: 'bubble', title: d.early ? '10분 뒤야!' : d.late ? '늦게 알려 줘서 미안...' : '시간 됐어!',
-        note: `${timeLabel(d.memo.at)} ${d.memo.text}`, actions: [{ label: '알았어', main: true, run: close }],
+        note: `${timeLabel(d.memo.at)} ${d.memo.text}`, actions: [...(d.memo.sid && !d.early ? [{ label: '끝냈어', run: () => { finish(d.memo); close() } }] : []), { label: '알았어', main: true, run: close }],
       })
     }
 
@@ -387,7 +393,10 @@ export function createFeatures({ store, timeline, call, showText, setCard, panel
 
   /** 설정창: 몇 개 있는지, 모두 지우기 */
   const counts = () => ({ memos: memos.all().length, research: studies.all().length })
-  const clear = (what) => { close(); panel.drop(what === 'memos' ? 'memos' : 'studies'); store.set(what, []) }
+  const clear = (what) => { close(); if (what === 'memos') sync.del(memos.all()); panel.drop(what === 'memos' ? 'memos' : 'studies'); store.set(what, []) }
 
-  return { run, start, tick, counts, clear, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
+  /** 서버와 이야기한 뒤: '매일 9시에 약 알려줘'처럼 서버가 적은 할 일을 바로 가져온다 */
+  const afterChat = (agent) => { if (agent === 'helper_agent') sync.sync() }
+
+  return { run, start, tick, afterChat, counts, clear, feel, close, toolsCard, textCard, reopen, chatter, open, act, moodLevel: mood.level }
 }
