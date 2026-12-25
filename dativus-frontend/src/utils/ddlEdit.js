@@ -1,0 +1,350 @@
+// 그림에서 고친 것을 SQL 글에 반영한다. 글을 새로 만들지 않고 바뀐 자리만 고친다 (주석·인덱스·모르는 문장은 그대로).
+// 모든 함수: (sql, …) → {sql, note?}. 할 수 없으면 까닭을 담은 EditError를 던진다.
+import { bare, closing, dialectOf, findColumn, findTable, namesIn, readDdl, same } from './ddlRead.js';
+
+export class EditError extends Error {}
+const fail = (msg) => { throw new EditError(msg); };
+
+const RESERVED = new Set('ALL AND ANY AS ASC BY CASE CHECK COLUMN CONSTRAINT CREATE CROSS CURRENT DEFAULT DELETE DESC DISTINCT DROP ELSE END EXISTS FALSE FETCH FOR FOREIGN FROM FULL GRANT GROUP HAVING IN INDEX INNER INSERT INTO IS JOIN KEY LEFT LIKE LIMIT NATURAL NOT NULL OFFSET ON OR ORDER OUTER PRIMARY RANK READ REFERENCES RIGHT ROW ROWS SELECT SET TABLE THEN TO TRUE UNION UNIQUE UPDATE USER USING VALUES WHEN WHERE WINDOW WITH WRITE'.split(' '));
+
+/** 겹치지 않는 고침 [{s, e, text}]을 뒤에서부터 적용 */
+function splice(sql, edits) {
+  let out = sql;
+  for (const { s, e, text } of [...edits].sort((a, b) => b.s - a.s)) out = out.slice(0, s) + text + out.slice(e);
+  return out;
+}
+
+export function cleanName(name) {
+  const n = String(name ?? '').trim();
+  if (!n) fail('이름을 적어 주세요');
+  if (n.length > 60) fail('이름이 너무 길어요 (60자까지)');
+  if (/["'`[\];,.()\n\r\t\\]|--|\/\*/.test(n)) fail('이름에는 따옴표·괄호·쉼표·점을 쓸 수 없어요');
+  return n;
+}
+
+/** 이름을 SQL에 적을 모양으로. 예약어나 띄어쓰기가 있으면 따옴표. like: 원래 적혀 있던 모양 */
+function quote(sql, name, like = '') {
+  if (/^["`[]/.test(like)) return like[0] + name + { '"': '"', '`': '`', '[': ']' }[like[0]];
+  if (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !RESERVED.has(name.toUpperCase())) return name;
+  return dialectOf(sql) === 'mysql' ? `\`${name}\`` : `"${name}"`;
+}
+
+function cleanType(type) {
+  const t = String(type ?? '').trim().replace(/\s+/g, ' ');
+  if (!t) fail('타입을 골라 주세요');
+  let depth = 0;
+  for (const c of t.replace(/'(?:[^']|'')*'/g, '')) { depth += (c === '(') - (c === ')'); if (depth < 0 || (c === ',' && !depth) || c === ';') fail('타입을 읽을 수 없어요'); }
+  if (depth || !/^[\p{L}_"`]/u.test(t) || /--|\/\*/.test(t.replace(/'(?:[^']|'')*'/g, '')) || (t.match(/'/g) || []).length % 2) fail('타입을 읽을 수 없어요');
+  return t;
+}
+
+const need = (doc, table) => findTable(doc, table) || fail(`${table} 표를 찾지 못했어요`);
+const needColumn = (t, column) => findColumn(t, column) || fail(`${t.name} 표에 ${column} 칸이 없어요`);
+const keysOf = (t) => t.columns.filter(i => i.col.pk).map(i => i.col);
+const singular = (n) => n.replace(/ies$/i, 'y').replace(/(ss|x|ch|sh)es$/i, '$1').replace(/([^su])s$/i, '$1');
+
+// ── 표 안의 줄 넣기·빼기 ─────────────────────────────────────
+
+/** items[at] 뒤에 한 줄 넣기 (at = -1이면 맨 앞) */
+function insertItem(sql, t, at, text) {
+  const multi = !t.items.length || /\n/.test(sql.slice(t.open.e, t.items[0].s));
+  if (!t.items.length) return splice(sql, [{ s: t.open.e, e: t.close.s, text: `\n  ${text}\n` }]);
+  const near = t.items[Math.max(at, 0)];
+  const pad = multi ? '\n' + (sql.slice(0, near.s).match(/[ \t]*$/)?.[0] ?? '  ') : ' ';
+  if (at < 0) return splice(sql, [{ s: near.s, e: near.s, text: `${text},${multi ? pad : ' '}` }]);
+  if (near.comma) return splice(sql, [{ s: near.edge, e: near.edge, text: `${pad}${text},` }]);
+  return near.tail
+    ? splice(sql, [{ s: near.e, e: near.e, text: ',' }, { s: near.edge, e: near.edge, text: `${pad}${text}` }])
+    : splice(sql, [{ s: near.e, e: near.e, text: `,${pad}${text}` }]);
+}
+
+function removeItem(sql, t, item) {
+  const i = t.items.indexOf(item), before = t.items[i - 1];
+  const start = before ? before.edge : t.open.e;
+  const edits = [{ s: start, e: item.edge, text: '' }];
+  if (!item.comma && before?.comma) edits.push({ s: before.comma.s, e: before.comma.e, text: '' });
+  return splice(sql, edits);
+}
+
+/** 괄호 안 목록에서 이름 하나를 뺀다. 비게 되면 null */
+function removeFromList(sql, toks, open, column) {
+  const names = namesIn(toks, open), i = names.findIndex(n => same(n.name, column));
+  if (names.length < 2 || i < 0) return null;
+  const at = (n) => toks.indexOf(n.tok), end = closing(toks, open);
+  const from = i ? toks[at(names[i]) - 1].s : names[0].tok.s;                         // 앞의 쉼표부터, 맨 앞이면 다음 이름 앞까지
+  const to = i ? (names[i + 1] ? toks[at(names[i + 1]) - 1].s : toks[end].s) : names[1].tok.s;
+  return splice(sql, [{ s: from, e: to, text: '' }]);
+}
+
+/** 문장 하나를, 바로 위에 붙은 주석 줄과 함께 지운다 */
+function removeStatement(sql, st) {
+  let s = st.s, e = st.e;
+  for (;;) {
+    const lineStart = sql.lastIndexOf('\n', s - 1) + 1;
+    if (/\S/.test(sql.slice(lineStart, s))) break;
+    s = lineStart;
+    const prev = sql.lastIndexOf('\n', s - 2) + 1;
+    if (s > 0 && /^\s*--/.test(sql.slice(prev, s))) s = prev; else break;
+  }
+  const rest = sql.slice(e).match(/^[ \t]*(?:--[^\n]*)?\n?(?:[ \t]*\n)?/);
+  e += rest ? rest[0].length : 0;
+  return sql.slice(0, s) + sql.slice(e);
+}
+
+const appendStatement = (sql, text) => `${sql.replace(/\s+$/, '')}${/\S/.test(sql) ? '\n\n' : ''}${text}\n`;
+/** 마지막 문장에 세미콜론이 없으면 붙인다 (뒤에 문장을 더하기 전에) */
+function closeLast(sql) {
+  const doc = readDdl(sql), last = [...doc.tables, ...doc.alters, ...doc.indexes, ...doc.others].sort((a, b) => b.e - a.e)[0];
+  return last && sql[last.e - 1] !== ';' ? splice(sql, [{ s: last.e, e: last.e, text: ';' }]) : sql;
+}
+
+// ── 표 ───────────────────────────────────────────────────────
+
+const idLine = (sql) => (dialectOf(sql) === 'mysql' ? 'id BIGINT AUTO_INCREMENT PRIMARY KEY' : 'id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY');
+
+export function addTable(sql, name, columns = []) {
+  const n = cleanName(name);
+  if (findTable(readDdl(sql), n)) fail(`${n} 표가 이미 있어요`);
+  const lines = [idLine(sql), ...columns.map(c => `${quote(sql, cleanName(c.name))} ${cleanType(c.type)}${c.notnull ? ' NOT NULL' : ''}`)];
+  return { sql: appendStatement(closeLast(sql), `CREATE TABLE ${quote(sql, n)} (\n  ${lines.join(',\n  ')}\n);`) };
+}
+
+const leftover = (doc, name) => (doc.others.some(o => o.toks[0].up !== 'COMMENT' && o.toks.some(t => (t.kind === 'word' || t.kind === 'name') && same(bare(t.text), name))) ? `INSERT나 VIEW 같은 다른 문장에도 ${name}이(가) 있어요. 그 문장은 직접 확인해 주세요.` : undefined);
+
+export function renameTable(sql, table, name) {
+  const doc = readDdl(sql), t = need(doc, table), n = cleanName(name);
+  if (n === t.name) return { sql };
+  if (!same(n, t.name) && findTable(doc, n)) fail(`${n} 표가 이미 있어요`);
+  const toks = [t.tok, ...doc.alters.filter(a => same(a.table, t.name)).map(a => a.tok), ...doc.indexes.filter(x => same(x.table, t.name)).map(x => x.tok)];
+  for (const r of refs(doc)) if (same(r.table, t.name)) toks.push(r.tok);
+  for (const c of comments(doc)) if (same(bare(c.table.text), t.name)) toks.push(c.table);
+  return { sql: splice(sql, toks.map(k => ({ s: k.s, e: k.e, text: quote(sql, n, k.text) }))), note: leftover(doc, t.name) };
+}
+
+const refs = (doc) => [
+  ...doc.tables.flatMap(t => [...t.columns.map(i => i.col.ref), ...t.constraints.map(i => i.con.ref)]),
+  ...doc.alters.flatMap(a => a.adds.map(p => p.con?.ref)),
+].filter(Boolean);
+
+/** COMMENT ON TABLE t / COMMENT ON COLUMN t.c */
+function comments(doc) {
+  return doc.others.filter(o => o.toks[0].up === 'COMMENT' && o.toks[1]?.up === 'ON').flatMap(o => {
+    const is = o.toks.findIndex(t => t.up === 'IS'), names = o.toks.slice(3, is).filter(t => t.text !== '.');
+    if (o.toks[2]?.up === 'TABLE' && names.length) return [{ st: o, table: names.at(-1), column: null }];
+    if (o.toks[2]?.up === 'COLUMN' && names.length > 1) return [{ st: o, table: names.at(-2), column: names.at(-1) }];
+    return [];
+  });
+}
+
+export function dropTable(sql, table) {
+  const first = readDdl(sql), t = need(first, table), note = leftover(first, t.name);
+  let out = sql;
+  for (;;) {                                                    // 이 표를 가리키던 관계부터 (칸은 남긴다)
+    const r = readDdl(out).relations.find(x => same(x.to, t.name) && !same(x.from, t.name));
+    if (!r) break;
+    out = dropRelation(out, r.id).sql;
+  }
+  for (;;) {
+    const doc = readDdl(out);
+    const st = doc.alters.find(a => same(a.table, t.name)) || doc.indexes.find(x => same(x.table, t.name)) || comments(doc).find(c => same(bare(c.table.text), t.name))?.st;
+    if (!st) break;
+    out = removeStatement(out, st);
+  }
+  return { sql: removeStatement(out, need(readDdl(out), t.name)), note };
+}
+
+// ── 칸 ───────────────────────────────────────────────────────
+
+export function addColumn(sql, table, name, type, { notnull = false, after } = {}) {
+  const t = need(readDdl(sql), table), n = cleanName(name);
+  if (findColumn(t, n)) fail(`${t.name} 표에 ${n} 칸이 이미 있어요`);
+  const last = after ? findColumn(t, after) : t.columns.at(-1);
+  return { sql: insertItem(sql, t, last ? t.items.indexOf(last) : -1, `${quote(sql, n)} ${cleanType(type)}${notnull ? ' NOT NULL' : ''}`) };
+}
+
+export function renameColumn(sql, table, column, name) {
+  const doc = readDdl(sql), t = need(doc, table), item = needColumn(t, column), n = cleanName(name), old = item.col.name;
+  if (n === old) return { sql };
+  if (!same(n, old) && findColumn(t, n)) fail(`${t.name} 표에 ${n} 칸이 이미 있어요`);
+  const hits = new Set([item.col.tok]);
+  const match = (k) => (k.kind === 'word' || k.kind === 'name') && same(bare(k.text), old);
+  const within = (toks, ref) => toks.forEach((k, i) => {        // 제약 안의 칸 이름. 제약 이름과 REFERENCES 뒤는 남의 것
+    if (match(k) && toks[i - 1]?.up !== 'CONSTRAINT' && !(ref && i >= ref.at)) hits.add(k);
+  });
+  for (const i of t.constraints) within(i.toks, i.con.ref);
+  for (const i of t.columns) {
+    const c = i.toks.findIndex(k => k.up === 'CHECK' || k.up === 'AS');
+    if (c > 0 && i.toks[c + 1]?.text === '(') i.toks.slice(c + 1, closing(i.toks, c + 1)).filter(match).forEach(k => hits.add(k));
+  }
+  for (const x of doc.indexes) if (same(x.table, t.name)) x.toks.slice(x.open).filter(match).forEach(k => hits.add(k));
+  for (const a of doc.alters) if (same(a.table, t.name)) a.adds.forEach(p => within(p.toks, p.con?.ref));
+  for (const r of refs(doc)) if (same(r.table, t.name)) r.cols.filter(c => same(c.name, old)).forEach(c => hits.add(c.tok));
+  for (const c of comments(doc)) if (c.column && same(bare(c.table.text), t.name) && match(c.column)) hits.add(c.column);
+  return { sql: splice(sql, [...hits].map(k => ({ s: k.s, e: k.e, text: quote(sql, n, k.text) }))), note: leftover(doc, t.name) };
+}
+
+export function setType(sql, table, column, type) {
+  const c = needColumn(need(readDdl(sql), table), column).col, ty = cleanType(type);
+  return { sql: splice(sql, [{ s: c.typeS, e: c.typeE, text: c.typeS === c.typeE ? ` ${ty}` : ty }]) };
+}
+
+export function dropColumn(sql, table, column) {
+  const t0 = need(readDdl(sql), table), name = needColumn(t0, column).col.name;
+  if (t0.columns.length < 2) fail('칸이 하나는 있어야 해요. 표를 통째로 지우려면 “표 지우기”를 누르세요.');
+  let out = sql, note = leftover(readDdl(sql), t0.name);
+  const uses = (con) => con?.cols.some(c => same(c.name, name));
+  for (let guard = 0; guard < 500; guard++) {                   // 이 칸에 기대던 것들을 하나씩 정리하고 다시 읽는다
+    const doc = readDdl(out), t = need(doc, table);
+    const inbound = doc.relations.find(r => same(r.to, t.name) && !(same(r.from, t.name) && same(r.column, name)) && pointsAt(doc, r, name));
+    if (inbound) { out = dropRelation(out, inbound.id).sql; continue; }
+    const item = t.constraints.find(i => uses(i.con) || (i.con.type === 'check' && i.toks.some(k => same(bare(k.text), name))));
+    if (item) {
+      const shorter = item.con.type === 'fk' || item.con.type === 'check' ? null : removeFromList(out, item.toks, item.con.open, name);
+      out = shorter ?? removeItem(out, t, item);
+      continue;
+    }
+    const index = doc.indexes.find(x => same(x.table, t.name) && x.toks.slice(x.open).some(k => (k.kind === 'word' || k.kind === 'name') && same(bare(k.text), name)));
+    if (index) { out = removeStatement(out, index); continue; }
+    const said = comments(doc).find(c => c.column && same(bare(c.table.text), t.name) && same(bare(c.column.text), name));
+    if (said) { out = removeStatement(out, said.st); continue; }
+    const alter = doc.alters.find(a => same(a.table, t.name) && a.adds.some(p => uses(p.con)));
+    if (alter && alter.only) { out = removeStatement(out, alter); continue; }
+    if (alter) note = `ALTER TABLE ${t.name} 문장에 ${name}이(가) 남아 있어요. 직접 지워 주세요.`;
+    out = removeItem(out, t, findColumn(t, name));
+    break;
+  }
+  return { sql: out, note };
+}
+
+/** 관계 r이 부모의 이 칸을 가리키나 (칸을 안 적었으면 기본 키) */
+function pointsAt(doc, r, column) {
+  const a = findTable(doc, r.from), h = r.how;
+  const ref = h.kind === 'inline' ? findColumn(a, r.column).col.ref : h.kind === 'constraint' ? a.items[h.item].con.ref : doc.alters[h.alter].adds.find(p => p.con?.ref && same(p.con.ref.table, r.to))?.con.ref;
+  return ref?.cols.length ? ref.cols.some(c => same(c.name, column)) : keysOf(findTable(doc, r.to)).some(c => same(c.name, column));
+}
+
+const cut = (sql, [s, e]) => { let a = s; while (/[ \t]/.test(sql[a - 1])) a--; return { s: a, e, text: '' }; };
+
+export function setNotNull(sql, table, column, on) {
+  const c = needColumn(need(readDdl(sql), table), column).col;
+  if (on === c.notnull) return { sql };
+  if (!on) return { sql: splice(sql, [cut(sql, c.marks.notnull)]) };
+  const out = c.marks.nullable ? splice(sql, [cut(sql, c.marks.nullable)]) : sql;
+  const now = needColumn(need(readDdl(out), table), column).col;
+  return { sql: splice(out, [{ s: now.typeE, e: now.typeE, text: ' NOT NULL' }]) };
+}
+
+export function setUnique(sql, table, column, on) {
+  const doc = readDdl(sql), t = need(doc, table), c = needColumn(t, column).col;
+  if (on) return c.unique || c.uniqueElsewhere ? { sql } : { sql: splice(sql, [{ s: c.marks.notnull?.[1] ?? c.typeE, e: c.marks.notnull?.[1] ?? c.typeE, text: ' UNIQUE' }]) };
+  if (c.unique) return setUnique(splice(sql, [cut(sql, c.marks.unique)]), table, column, false);
+  const item = t.constraints.find(i => i.con.type === 'unique' && i.con.cols.length === 1 && same(i.con.cols[0].name, c.name));
+  if (item) return { sql: removeItem(sql, t, item) };
+  const index = doc.indexes.find(x => x.unique && same(x.table, t.name) && x.cols.length === 1 && same(x.cols[0].name, c.name));
+  return { sql: index ? removeStatement(sql, index) : sql };
+}
+
+export function setPrimary(sql, table, column, on) {
+  const doc = readDdl(sql), t = need(doc, table), c = needColumn(t, column).col;
+  if (on === c.pk) return { sql };
+  const alter = doc.alters.find(a => same(a.table, t.name) && a.adds.some(p => p.con?.type === 'pk'));
+  const item = t.constraints.find(i => i.con.type === 'pk');
+  const holder = item ? { toks: item.toks, open: item.con.open } : alter ? (() => { const p = alter.adds.find(x => x.con?.type === 'pk'); return { toks: p.toks, open: p.con.open }; })() : null;
+  if (holder) {
+    if (on) { const end = holder.toks[closing(holder.toks, holder.open)]; return { sql: splice(sql, [{ s: end.s, e: end.s, text: `, ${quote(sql, c.name, c.tok.text)}` }]) }; }
+    return { sql: removeFromList(sql, holder.toks, holder.open, c.name) ?? (item ? removeItem(sql, t, item) : removeStatement(sql, alter)) };
+  }
+  if (!on) return { sql: splice(sql, [cut(sql, c.marks.pk)]) };
+  const others = keysOf(t);
+  if (!others.length) { const at = c.marks.notnull?.[1] ?? c.typeE; return { sql: splice(sql, [{ s: at, e: at, text: ' PRIMARY KEY' }]) }; }
+  const out = splice(sql, others.filter(o => o.marks.pk).map(o => cut(sql, o.marks.pk)));       // 둘 이상이면 표 아래에 한 줄로 묶는다
+  const now = need(readDdl(out), table);
+  return { sql: insertItem(out, now, now.items.length - 1, `PRIMARY KEY (${[...others, c].map(o => quote(sql, o.name, o.tok.text)).join(', ')})`) };
+}
+
+export function setDefault(sql, table, column, value) {
+  const c = needColumn(need(readDdl(sql), table), column).col, v = String(value ?? '').trim();
+  if (/;|--|\/\*/.test(v.replace(/'(?:[^']|'')*'/g, '')) || (v.match(/'/g) || []).length % 2) fail('기본값을 읽을 수 없어요. 글자는 작은따옴표로 감싸 주세요.');
+  if (!v) return { sql: c.def ? splice(sql, [cut(sql, [c.def.s, c.def.e])]) : sql };
+  if (c.def) return { sql: splice(sql, [{ s: c.def.valueS, e: c.def.e, text: v }]) };
+  const at = c.marks.notnull?.[1] ?? c.typeE;
+  return { sql: splice(sql, [{ s: at, e: at, text: ` DEFAULT ${v}` }]) };
+}
+
+export function setNote(sql, table, column, text) {
+  const item = needColumn(need(readDdl(sql), table), column), v = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (item.col.said) return { sql: v ? splice(sql, [{ s: item.col.said.tok.s, e: item.col.said.tok.e, text: `'${v.replaceAll("'", "''")}'` }]) : removeStatement(sql, item.col.said.st) };
+  const m = item.col.marks.comment;
+  if (m) return { sql: splice(sql, [{ s: m[0], e: m[1], text: `'${v.replaceAll("'", "''")}'` }]) };
+  if (item.tail) return { sql: splice(sql, [v ? { s: item.tail.s, e: item.tail.e, text: `-- ${v}${/\n/.test(sql.slice(item.tail.e, item.tail.e + 2)) ? '' : '\n'}` } : cut(sql, [item.tail.s, item.tail.e])]) };
+  if (!v) return { sql };
+  const at = item.comma ? item.comma.e : item.e, more = sql.slice(at).match(/^[ \t]*\n/);
+  return { sql: splice(sql, [{ s: at, e: at, text: `  -- ${v}${more ? '' : '\n'}` }]) };
+}
+
+/** 칸의 자리를 옮긴다. to: 이 칸 앞으로 (없으면 맨 뒤) */
+export function moveColumn(sql, table, column, step) {
+  const t = need(readDdl(sql), table), i = t.columns.indexOf(needColumn(t, column)), j = i + step;
+  if (j < 0 || j >= t.columns.length) return { sql };
+  const [a, b] = i < j ? [t.columns[i], t.columns[j]] : [t.columns[j], t.columns[i]];
+  const body = (x) => ({ code: sql.slice(x.s, x.e), tail: x.tail ? sql.slice(x.tail.s, x.tail.e) : '' });
+  const A = body(a), B = body(b);                              // 쉼표는 제자리에 두고 내용과 설명만 바꾼다
+  const put = (x, to) => [{ s: x.s, e: x.e, text: to.code }, ...(x.tail ? [to.tail ? { s: x.tail.s, e: x.tail.e, text: to.tail } : cut(sql, [x.tail.s, x.tail.e])]
+    : to.tail ? [{ s: x.comma ? x.comma.e : x.e, e: x.comma ? x.comma.e : x.e, text: `  ${to.tail}${/^[ \t]*\n/.test(sql.slice(x.comma ? x.comma.e : x.e)) ? '' : '\n'}` }] : [])];
+  const edits = [...put(a, B), ...put(b, A)];
+  const last = edits.find(e => e.s === e.e && e.s === b.e);     // 마지막 칸(쉼표 없음)은 내용과 설명이 같은 자리에 붙는다
+  if (last) { edits.splice(edits.indexOf(last), 1); edits.find(e => e.s === b.s).text += last.text; }
+  return { sql: splice(sql, edits) };
+}
+
+// ── 관계 ─────────────────────────────────────────────────────
+
+const KEY_TYPE = (type) => type.replace(/\bBIGSERIAL\b/i, 'BIGINT').replace(/\bSMALLSERIAL\b/i, 'SMALLINT').replace(/\bSERIAL\b/i, 'INT');
+
+/** child의 column이 parent를 가리키게 한다. column이 없으면 `부모_id` 칸을 새로 만든다 */
+export function addRelation(sql, child, column, parent) {
+  const doc = readDdl(sql), a = need(doc, child), b = need(doc, parent), keys = keysOf(b);
+  if (keys.length !== 1) fail(keys.length ? `${b.name}의 기본 키가 여러 칸이라 그림에서는 이을 수 없어요. SQL에 직접 적어 주세요.` : `${b.name}에 기본 키가 없어요. 먼저 기본 키를 정해 주세요.`);
+  let out = sql, name = column, note;
+  if (name) {
+    const c = needColumn(a, name).col;
+    if (doc.relations.some(r => same(r.from, a.name) && same(r.column, c.name))) fail(`${c.name} 칸은 이미 ${c.fk}와(과) 이어져 있어요`);
+    const want = KEY_TYPE(sliceType(sql, keys[0])), flat = (x) => KEY_TYPE(x).toUpperCase().replace(/\s/g, '').replace(/^INTEGER/, 'INT').replace(/^INT\(\d+\)/, 'INT');
+    if (flat(sliceType(sql, c)) !== flat(want)) { out = setType(out, a.name, c.name, want).sql; note = `이어지는 두 칸은 타입이 같아야 해서 ${c.name}를 ${want}로 바꿨어요.`; }
+  } else {
+    const camel = a.columns.some(i => /[a-z][A-Z]/.test(i.col.name)), stem = singular(b.name);
+    const base = same(a.name, b.name) ? (camel ? 'parentId' : 'parent_id') : /id$/i.test(keys[0].name) && !same(keys[0].name, 'id') ? keys[0].name : camel ? `${stem[0].toLowerCase()}${stem.slice(1)}Id` : `${stem}_id`;
+    name = base;
+    for (let k = 2; findColumn(a, name); k++) name = `${base}${k}`;
+    out = addColumn(out, a.name, name, KEY_TYPE(sliceType(sql, keys[0])), { notnull: !same(a.name, b.name) }).sql;
+  }
+  const now = readDdl(out), t = need(now, a.name), q = (n, like) => quote(sql, n, like);
+  const ref = `REFERENCES ${q(b.name, b.tok.text)}(${q(keys[0].name, keys[0].tok.text)})`, col = needColumn(t, name).col;
+  if (b.s > a.s && !same(a.name, b.name)) return { sql: appendStatement(closeLast(out), `ALTER TABLE ${q(a.name, a.tok.text)} ADD FOREIGN KEY (${q(name, col.tok.text)}) ${ref};`), column: name, note };     // 아래에 있는 표는 그 표를 만든 뒤에야 가리킬 수 있다
+  if (dialectOf(sql) === 'mysql') return { sql: insertItem(out, t, t.items.length - 1, `FOREIGN KEY (${q(name, col.tok.text)}) ${ref}`), column: name, note };              // MySQL은 칸 옆의 REFERENCES를 무시한다
+  const item = findColumn(t, name);
+  return { sql: splice(out, [{ s: item.e, e: item.e, text: ` ${ref}` }]), column: name, note };
+}
+
+const sliceType = (sql, c) => sql.slice(c.typeS, c.typeE) || 'BIGINT';
+
+/** 관계만 끊는다. 칸은 남는다 */
+export function dropRelation(sql, id) {
+  const doc = readDdl(sql), r = doc.relations.find(x => x.id === id) || fail('관계를 찾지 못했어요');
+  const a = findTable(doc, r.from);
+  if (r.how.kind === 'inline') return { sql: splice(sql, [cut(sql, findColumn(a, r.column).col.marks.ref)]) };
+  if (r.how.kind === 'constraint') return { sql: removeItem(sql, a, a.items[r.how.item]) };
+  const alter = doc.alters[r.how.alter];
+  if (!alter.only) fail('여러 가지를 한꺼번에 더하는 ALTER TABLE 문장이라 그림에서는 끊을 수 없어요. SQL에서 지워 주세요.');
+  return { sql: removeStatement(sql, alter) };
+}
+
+/** 그림이 쓰는 모양 (ErdCard와 같은 칸 이름) */
+export function toModel(doc) {
+  const type = (c) => doc.sql.slice(c.typeS, c.typeE).replace(/\s+/g, ' ');
+  return {
+    tables: doc.tables.map(t => ({ name: t.name, s: t.s, e: t.e, columns: t.columns.map(({ col: c }) => ({ name: c.name, type: type(c), pk: c.pk, notnull: c.notnull, unique: c.unique || !!c.uniqueElsewhere, fk: c.fk || '', note: c.note, def: c.def ? doc.sql.slice(c.def.valueS, c.def.e) : '' })) })),
+    relations: doc.relations.map(({ id, from, column, to }) => ({ id, from, column, to, guess: false })),
+    errors: doc.errors,
+  };
+}

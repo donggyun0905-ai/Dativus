@@ -90,3 +90,13 @@ def test_title_and_types():
     assert erd.dashboard({"tables": [], "relations": []}, "쇼핑몰 ERD 만들어줘")["title"] == "쇼핑몰 ERD"
     assert erd.dashboard({"tables": [], "relations": []}, DDL)["title"] == "ERD"
     assert erd.type_of("created_at") == "TIMESTAMP" and erd.type_of("phone_number") == "VARCHAR(50)" and erd.type_of("is_paid") == "BOOLEAN"
+
+
+def test_editor_opens_the_original_sql():
+    """편집 화면은 붙여 넣은 글 그대로(주석·인덱스까지) 연다. 말은 빼고."""
+    q = "이 설계 봐줘\n-- 회원\nCREATE TABLE users (id INT PRIMARY KEY); -- 끝\nCREATE INDEX i ON users (id);\n문제 없을까?"
+    sql = erd.dashboard(erd.parse_ddl(q), q)["charts"][0]["sql"]
+    assert sql.startswith("CREATE TABLE users") and sql.endswith("ON users (id);") and "문제" not in sql
+    assert erd.source({"tables": [], "relations": []}, "```sql\nCREATE TABLE a (id INT);\n```\n봐줘") == "CREATE TABLE a (id INT);"
+    draft = erd.from_model({"tables": [{"name": "users", "korean": "회원", "columns": ["name"], "belongs_to": []}, {"name": "posts", "korean": "글", "columns": ["title"], "belongs_to": ["users"]}]})
+    assert "CREATE TABLE users" in erd.dashboard(draft, "회원 ERD 그려줘")["charts"][0]["sql"]

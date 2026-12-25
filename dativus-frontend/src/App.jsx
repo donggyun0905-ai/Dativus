@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
@@ -7,6 +8,10 @@ import MyPage from './pages/MyPage';
 import TrainingPage from './pages/TrainingPage';
 import ProtectedRoute from './components/ProtectedRoute'; // 💡 인가 검문소(방어막) 요원 호출!
 import './App.css';
+
+// 그림·SQL 편집기는 무거워서 열 때만 받는다
+const ErdEditorPage = lazy(() => import('./pages/ErdEditorPage'));
+const ErdListPage = lazy(() => import('./pages/ErdListPage'));
 
 function App() {
   return (
@@ -36,6 +41,9 @@ function App() {
         />
         
         <Route path="/training" element={<ProtectedRoute><TrainingPage /></ProtectedRoute>} />
+
+        <Route path="/erd" element={<ProtectedRoute><Suspense fallback={null}><ErdListPage /></Suspense></ProtectedRoute>} />
+        <Route path="/erd/:id" element={<ProtectedRoute><Suspense fallback={null}><ErdEditorPage /></Suspense></ProtectedRoute>} />
 
         {/* 🚨 그 외 존재하지 않는 모든 구역은 즉시 로그인 화면으로 이송 */}
         <Route path="*" element={<Navigate to="/" replace />} />

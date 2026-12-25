@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { createErd } from '../api/erdDocs';
 import { layoutErd, issueMarks, BOX_W, HEAD_H, ROW_H } from '../utils/erdLayout';
 import IssueList from './IssueList';
 import { ISSUE_COLOR as COLOR } from '../utils/issueColor';
@@ -63,6 +65,7 @@ export default function ErdCard({ chart }) {
   const [big, setBig] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [picked, setPicked] = useState('');
+  const [opening, setOpening] = useState(''), navigate = useNavigate();
   if (!Array.isArray(chart.tables) || !Array.isArray(chart.relations)) return null;
 
   const save = () => {
@@ -70,6 +73,10 @@ export default function ErdCard({ chart }) {
     const a = document.createElement('a');
     a.href = url; a.download = `${chart.title || 'ERD'}.svg`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const editHere = async () => {
+    setOpening('여는 중…');
+    try { navigate(`/erd/${(await createErd({ title: chart.title || 'ERD', sql: chart.sql, layout: {} })).id}`); } catch (e) { setOpening(e.message); }
   };
   const guess = chart.relations.some(r => r.guess);
   const legend = (
@@ -82,8 +89,10 @@ export default function ErdCard({ chart }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px', flexWrap: 'wrap' }}>
         <strong style={{ flex: 1, minWidth: 0, fontSize: '13px', color: '#111' }}>{chart.title}</strong>
         <button style={btn} onClick={() => setBig(true)}>크게 보기</button>
+        {chart.sql && <button style={{ ...btn, background: '#4338ca', color: '#fff' }} disabled={opening === '여는 중…'} onClick={editHere}>편집하기</button>}
         <button style={btn} onClick={save}>그림 저장</button>
       </div>
+      {opening && <p role="status" style={{ margin: '0 0 8px', fontSize: '12px', color: '#7c2d12' }}>{opening}</p>}
       {!big && <div style={{ overflow: 'auto', maxHeight: '70vh' }}><ErdSvg chart={chart} svgRef={svgRef} zoom={0.75} picked={picked} onPick={setPicked} /></div>}
       {legend}
       <IssueList issues={chart.issues} title="이렇게 하면 문제가 생길 수 있어요" onPick={f => setPicked(f?.table || '')}
