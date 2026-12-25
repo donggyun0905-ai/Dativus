@@ -51,6 +51,12 @@
 .ed-about label { display: grid; grid-template-columns: 40px 1fr; align-items: center; color: #55607a; }
 .ed-page select { font: inherit; color: #1e293b; background: #fff; border: 1px solid #cdd2dc; border-radius: 6px; padding: 6px 8px; min-width: 0; }
 .ed-page select:focus-visible { outline: 2px solid #a5b4fc; }
+.ed-export { position: relative; }
+.ed-kinds { position: absolute; z-index: 30; left: 0; top: calc(100% + 5px); width: 270px; max-width: 90vw; padding: 5px; background: #fff; border: 1px solid #cdd2dc; border-radius: 9px; box-shadow: 0 8px 24px #1e293b26; }
+.ed-page .ed-kinds button { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; padding: 9px; border-color: transparent; }
+.ed-page .ed-kinds button:hover, .ed-page .ed-kinds button:focus-visible { background: #e0e7ff; border-color: transparent; }
+.ed-kinds b { font-weight: 600; }
+.ed-kinds small { color: #55607a; }
 .ed-find { position: relative; margin-left: auto; width: 190px; }
 .ed-find input { width: 100%; }
 .ed-find + .ed-status { margin-left: 4px; }
