@@ -7,7 +7,7 @@ import { NODE_W } from '../../utils/erdPlace';
 const nodeTypes = { table: TableNode };
 const handleColumn = (h) => (h ? h.slice(2) : '');
 
-export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove, onLink, fitKey, look }) {
+export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove, onLink, fitKey, look, marks }) {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const flow = useReactFlow();
   const dragging = useRef(false), spotsNow = useRef(spots);
@@ -24,9 +24,9 @@ export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove,
     if (dragging.current) return;
     setNodes(old => model.tables.map(t => ({
       ...(old.find(n => n.id === t.name) || {}), id: t.name, type: 'table', position: spots[t.name] || { x: 0, y: 0 }, width: NODE_W,
-      data: { table: t, picked: picked.table === t.name, pickedColumn: picked.table === t.name ? picked.column : '', dim: !!near && !near.has(t.name), onPick, onAdd },
+      data: { table: t, picked: picked.table === t.name, pickedColumn: picked.table === t.name ? picked.column : '', dim: !!near && !near.has(t.name), mark: marks[t.name], onPick, onAdd },
     })));
-  }, [model, spots, picked, near, onPick, onAdd, setNodes]);
+  }, [model, spots, picked, near, marks, onPick, onAdd, setNodes]);
 
   useEffect(() => { const t = setTimeout(() => flow.fitView({ padding: 0.15, maxZoom: 1, duration: 200 }), 60); return () => clearTimeout(t); }, [fitKey, flow]);
 

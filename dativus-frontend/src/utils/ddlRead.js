@@ -1,7 +1,8 @@
 // SQL(CREATE TABLE …)을 읽는다. 어느 글자에서 어느 글자까지가 무엇인지 함께 기억해서, 그림에서 고친 것을 그 자리에만 반영할 수 있게 한다.
 // 모르는 문장(트리거, INSERT …)은 건드리지 않고 그대로 둔다. 고치는 쪽은 ddlEdit.js.
 
-const TOKEN = /(--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?|\$(\w*)\$[\s\S]*?(?:\$\3\$|$))|("(?:[^"]|"")*"?|`[^`]*`?|\[[A-Za-z_][^\]\n]*\])|([\p{L}_][\p{L}\p{N}_$]*)|(\d[\w.]*)|([^\s])/gu;
+// 줄 맨 앞의 REM(오라클 도구)과 \로 시작하는 줄(psql 명령)도 설명으로 본다
+const TOKEN = /(--[^\n]*|(?<=^|\n)[ \t]*(?:REM(?:ARK)?(?=\s)|\\)[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?|\$(\w*)\$[\s\S]*?(?:\$\3\$|$))|("(?:[^"]|"")*"?|`[^`]*`?|\[[A-Za-z_][^\]\n]*\])|([\p{L}_][\p{L}\p{N}_$]*)|(\d[\w.]*)|([^\s])/gu;
 
 /** 글 → 낱말들. kind: comment | string | name(따옴표 친 이름) | word | num | punct */
 export function tokenize(sql) {
@@ -166,7 +167,7 @@ function readTable(sql, all, toks) {
   if (n < 0 || toks[n + 1]?.text !== '(') return null;
   const open = n + 1, close = closing(toks, open);
   if (close < 0) return { broken: bare(toks[n].text) };
-  const table = { name: bare(toks[n].text), tok: toks[n], s: toks[0].s, e: toks.at(-1).e, open: toks[open], close: toks[close], items: [], columns: [], constraints: [] };
+  const table = { name: bare(toks[n].text), tok: toks[n], full: toks[i].s, s: toks[0].s, e: toks.at(-1).e, open: toks[open], close: toks[close], items: [], columns: [], constraints: [] };
   let part = [], depth = 0;
   const push = (comma) => {
     if (!part.length) return;

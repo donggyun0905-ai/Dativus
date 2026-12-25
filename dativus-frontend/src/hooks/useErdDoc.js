@@ -11,14 +11,16 @@ const SAVE_AFTER = 1200;
 export function useErdDoc(id) {
   const [hist, setHist] = useState(null);
   const [title, setTitle] = useState('');
+  const [ignored, setIgnored] = useState([]);              // 점검에서 "넘어가기"를 누른 것
   const [status, setStatus] = useState('loading');       // loading | saved | dirty | saving | offline | conflict | missing
   const [notice, setNotice] = useState(null);            // {text, bad}
   const version = useRef(0), latest = useRef(null), sent = useRef(''), theirs = useRef(null), busy = useRef(false);
 
   const load = useCallback((doc) => {
     version.current = doc.version;
-    sent.current = JSON.stringify([doc.title, doc.sql, doc.layout]);
+    sent.current = JSON.stringify([doc.title, doc.sql, doc.layout, doc.ignored || []]);
     setTitle(doc.title);
+    setIgnored(doc.ignored || []);
     setHist(H.start({ sql: doc.sql, spots: doc.layout || {} }));
     setStatus('saved');
   }, []);
@@ -43,7 +45,7 @@ export function useErdDoc(id) {
   const push = useCallback(async (force) => {
     const cur = latest.current;
     if (!cur || busy.current) return;
-    const key = JSON.stringify([cur.title, cur.sql, cur.layout]);
+    const flat = (d) => JSON.stringify([d.title, d.sql, d.layout, d.ignored]), key = flat(cur);
     if (key === sent.current && !force) return;
     busy.current = true;
     setStatus('saving');
@@ -51,7 +53,7 @@ export function useErdDoc(id) {
       const saved = await saveErd(id, { ...cur, version: version.current });
       version.current = saved.version;
       sent.current = key;
-      setStatus(JSON.stringify([latest.current.title, latest.current.sql, latest.current.layout]) === key ? 'saved' : 'dirty');
+      setStatus(flat(latest.current) === key ? 'saved' : 'dirty');
     } catch (e) {
       if (e.status === 409 && e.now) { theirs.current = e.now; setStatus('conflict'); } else setStatus(e.status === 404 ? 'missing' : 'offline');
     } finally { busy.current = false; }
@@ -59,12 +61,12 @@ export function useErdDoc(id) {
 
   useEffect(() => {
     if (!now) return undefined;
-    latest.current = { title, sql: now.sql, layout: now.spots };
-    if (JSON.stringify([title, now.sql, now.spots]) === sent.current) { setStatus(s => (s === 'dirty' ? 'saved' : s)); return undefined; }
+    latest.current = { title, sql: now.sql, layout: now.spots, ignored };
+    if (JSON.stringify([title, now.sql, now.spots, ignored]) === sent.current) { setStatus(s => (s === 'dirty' ? 'saved' : s)); return undefined; }
     setStatus(s => (s === 'conflict' || s === 'missing' ? s : 'dirty'));
     const timer = setTimeout(() => { if (status !== 'conflict') push(); }, status === 'offline' ? 6000 : SAVE_AFTER);
     return () => clearTimeout(timer);
-  }, [now, title, status, push]);
+  }, [now, title, ignored, status, push]);
 
   useEffect(() => {                                       // 저장 안 된 채 닫으려 하면 묻는다
     const ask = (e) => { if (['dirty', 'saving', 'offline', 'conflict'].includes(status)) { push(); e.preventDefault(); } };
@@ -99,7 +101,7 @@ export function useErdDoc(id) {
   const moveTo = useCallback((change) => setHist(h => H.commit(h, { ...h.now, spots: { ...Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p])), ...change } })), [spots]);
 
   return {
-    ready: !!now && !!model, sql: now?.sql ?? '', model, spots, errors: read?.errors || [], title, setTitle, status, settle, retry: () => push(true), notice, say,
+    ready: !!now && !!model, sql: now?.sql ?? '', model, spots, errors: read?.errors || [], title, setTitle, ignored, setIgnored, status, settle, retry: () => push(true), notice, say,
     setSql, edit, moveTo, undo: () => setHist(H.undo), redo: () => setHist(H.redo), canUndo: !!hist?.past.length, canRedo: !!hist?.next.length,
   };
 }

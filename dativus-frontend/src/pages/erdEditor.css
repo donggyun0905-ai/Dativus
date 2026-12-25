@@ -51,6 +51,27 @@
 .ed-blank { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; pointer-events: none; color: #475569; font-size: 14px; }
 .ed-blank button { pointer-events: auto; }
 
+.ed-node-head em { position: absolute; right: 9px; top: 9px; min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 5px; border-radius: 10px; font: 700 11px/20px sans-serif; text-align: center; color: #fff; }
+.ed-tabs { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; background: #fff; border-bottom: 1px solid #dfe3ea; }
+.ed-page .ed-tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 11px; color: #55607a; }
+.ed-page .ed-tabs button[aria-selected="true"] { border-bottom-color: #4338ca; color: #1e293b; font-weight: 700; }
+.ed-tabs b { background: #fee2e2; color: #991b1b; border-radius: 9px; padding: 1px 7px; font-size: 12px; }
+.ed-wait { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: #6366f1; vertical-align: middle; animation: ed-wait 0.9s ease-in-out infinite alternate; }
+@keyframes ed-wait { from { opacity: 0.2; } }
+@media (prefers-reduced-motion: reduce) { .ed-wait { animation: none; } }
+.ed-issues { list-style: none; margin: 0; padding: 0; }
+.ed-issues li { padding: 13px 0; border-top: 1px solid #edf0f4; }
+.ed-issues li:first-child { border-top: none; padding-top: 0; }
+.ed-issues .ed-what { margin: 0 0 3px; }
+.ed-issues .ed-say { margin: 0 0 5px; font-weight: 600; }
+.ed-issues .ed-hint { margin: 0 0 4px; }
+.ed-page .ed-issues .ed-go { border: none; background: transparent; padding: 0 2px; color: #4338ca; white-space: normal; text-align: left; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 2px; }
+.ed-issues details { margin-top: 8px; color: #334155; }
+.ed-issues summary, .ed-skipped summary { cursor: pointer; color: #55607a; }
+.ed-issues details p { margin: 7px 0; }
+.ed-issues pre { margin: 7px 0; padding: 9px 10px; background: #f3f5f9; border-radius: 7px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-skipped { margin-top: 18px; }
+.ed-skipped ul { margin-top: 12px; }
 .ed-side { padding: 16px 14px 28px; line-height: 1.55; }
 .ed-side h2 { font-size: 15px; margin: 0 0 8px; }
 .ed-side h3 { font-size: 13px; margin: 20px 0 6px; }
