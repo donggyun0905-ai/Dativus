@@ -1316,6 +1316,24 @@ class ErdSpot(BaseModel):
     y: float = Field(ge=-1e6, le=1e6)
 
 
+class ErdMemo(ErdSpot):
+    id: str = Field(max_length=20)
+    text: str = Field("", max_length=2000)
+    color: int = Field(0, ge=0, le=20)
+
+
+class ErdGroup(BaseModel):
+    id: str = Field(max_length=20)
+    name: str = Field(max_length=40)
+    color: int = Field(0, ge=0, le=20)
+
+
+class ErdExtra(BaseModel):
+    memos: list[ErdMemo] = Field(default_factory=list, max_length=100)
+    groups: list[ErdGroup] = Field(default_factory=list, max_length=20)
+    member: dict[str, str] = Field(default_factory=dict, max_length=400)
+
+
 class ErdDoc(BaseModel):
     title: str = Field("새 ERD", max_length=80)
     sql: str = Field("", max_length=200_000)
@@ -1324,8 +1342,11 @@ class ErdDoc(BaseModel):
     def spots(self) -> dict:
         return {k[:80]: v.model_dump() for k, v in self.layout.items()}
 
-
+    extra: ErdExtra | None = None          # 메모지와 묶음. 이 칸을 모르는 옛 화면이 저장하면 있던 것을 그대로 둔다
     ignored: list[str] = Field(default_factory=list, max_length=300)      # "넘어가기"를 누른 지적
+
+    def tidy(self) -> dict | None:
+        return self.extra.model_dump() if self.extra else None
 
     def skip(self) -> list[str]:
         return [str(x)[:200] for x in self.ignored]
@@ -1353,7 +1374,7 @@ async def erd_list(token_payload: dict = Depends(verify_token)):
 @limiter.limit("30/minute")
 async def erd_create(request: Request, body: ErdDoc, token_payload: dict = Depends(verify_token)):
     try:
-        return await asyncio.to_thread(_erd_store.create, _helper_user(token_payload), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip())
+        return await asyncio.to_thread(_erd_store.create, _helper_user(token_payload), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip(), body.tidy())
     except _erd_store.Full:
         raise HTTPException(status_code=409, detail=f"ERD는 {_erd_store.MAX_DOCS}개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
 
@@ -1392,7 +1413,7 @@ async def erd_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)
 @app.put("/api/v1/assistant/erds/{doc_id}")
 async def erd_save(doc_id: uuid.UUID, body: ErdSave, token_payload: dict = Depends(verify_token)):
     from fastapi.responses import JSONResponse
-    doc = await asyncio.to_thread(_erd_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip(), body.version)
+    doc = await asyncio.to_thread(_erd_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip(), body.version, body.tidy())
     if not doc:
         raise HTTPException(status_code=404, detail="없는 ERD예요.")
     if "conflict" in doc:

@@ -159,6 +159,23 @@ function statements(all) {
 
 const skip = (toks, i, ...words) => { while (words.includes(toks[i]?.up)) i++; return i; };
 
+const noteText = (text) => text.replace(/^--\s?|^\/\*\s?|\s?\*\/$/g, '').trim();
+
+/** 표의 설명: 여는 괄호 뒤의 주석, MySQL의 COMMENT='…', 없으면 바로 위 한 줄. said는 고칠 자리 */
+function tableNote(sql, all, toks, close, table, own) {
+  table.note = '';
+  table.said = null;
+  const c = toks.findIndex((t, k) => k > close && t.up === 'COMMENT'), text = c > 0 ? toks[toks[c + 1]?.text === '=' ? c + 2 : c + 1] : null;
+  if (text?.kind === 'string') { table.note = text.text.slice(1, -1).replaceAll("''", "'"); table.said = { kind: 'string', tok: text }; return; }
+  if (own) { table.note = noteText(own.text); table.said = { kind: 'comment', tok: own }; return; }
+  const start = sql.lastIndexOf('\n', table.s - 1) + 1;
+  if (!start || /\S/.test(sql.slice(start, table.s))) return;
+  const prev = sql.lastIndexOf('\n', start - 2) + 1, line = sql.slice(prev, start - 1), above = prev ? sql.slice(sql.lastIndexOf('\n', prev - 2) + 1, prev - 1) : '';
+  if (!/^\s*--/.test(line) || /^\s*--/.test(above) || /[-=*#]{3}/.test(line) || !/\p{L}/u.test(line)) return;       // 여러 줄 설명이나 장식 줄은 표의 이름표가 아니다
+  const tok = all.find(t => t.kind === 'comment' && t.s >= prev && t.s < start);
+  if (tok) { table.note = noteText(tok.text); table.said = { kind: 'comment', tok, line: [prev, start] }; }
+}
+
 function readTable(sql, all, toks) {
   let i = skip(toks, 1, 'GLOBAL', 'LOCAL', 'TEMP', 'TEMPORARY', 'UNLOGGED');
   if (toks[i]?.up !== 'TABLE') return null;
@@ -168,6 +185,10 @@ function readTable(sql, all, toks) {
   const open = n + 1, close = closing(toks, open);
   if (close < 0) return { broken: bare(toks[n].text) };
   const table = { name: bare(toks[n].text), tok: toks[n], full: toks[i].s, s: toks[0].s, e: toks.at(-1).e, open: toks[open], close: toks[close], items: [], columns: [], constraints: [] };
+  const inner = toks[open + 1], head = all.find(t => t.kind === 'comment' && t.s >= table.open.e && t.s < (inner?.s ?? table.close.s));
+  const own = head && !/\n/.test(sql.slice(table.open.e, head.s)) && /^[ \t]*\n/.test(sql.slice(head.e)) ? head : null;       // `CREATE TABLE a (  -- 설명`
+  table.edge = own ? own.e : table.open.e;
+  tableNote(sql, all, toks, close, table, own);
   let part = [], depth = 0;
   const push = (comma) => {
     if (!part.length) return;
@@ -244,8 +265,13 @@ export function readDdl(sql) {
   if (last && ((last.kind === 'string' && last.text[0] === "'" && (last.text.length < 2 || !last.text.endsWith("'"))) || (last.kind === 'comment' && last.text.startsWith('/*') && !last.text.endsWith('*/')))) doc.errors.push('따옴표나 주석이 닫히지 않았어요');
   relate(doc);
   for (const o of doc.others) {                             // COMMENT ON COLUMN 표.칸 IS '설명'
-    if (o.toks[0].up !== 'COMMENT' || o.toks[2]?.up !== 'COLUMN') continue;
+    if (o.toks[0].up !== 'COMMENT' || !['COLUMN', 'TABLE'].includes(o.toks[2]?.up)) continue;
     const is = o.toks.findIndex(t => t.up === 'IS'), names = o.toks.slice(3, is).filter(isName), text = o.toks[is + 1];
+    if (o.toks[2].up === 'TABLE') {
+      const t = names.length && text?.kind === 'string' && findTable(doc, bare(names.at(-1).text));
+      if (t) { t.note = text.text.slice(1, -1).replaceAll("''", "'"); t.said = { kind: 'statement', st: o, tok: text }; }
+      continue;
+    }
     const c = names.length > 1 && text?.kind === 'string' && findColumn(findTable(doc, bare(names.at(-2).text)), bare(names.at(-1).text));
     if (c) { c.col.note = text.text.slice(1, -1).replaceAll("''", "'"); c.col.said = { st: o, tok: text }; }
   }

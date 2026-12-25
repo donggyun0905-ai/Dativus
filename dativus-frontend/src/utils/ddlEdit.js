@@ -48,7 +48,7 @@ const singular = (n) => n.replace(/ies$/i, 'y').replace(/(ss|x|ch|sh)es$/i, '$1'
 /** items[at] 뒤에 한 줄 넣기 (at = -1이면 맨 앞) */
 function insertItem(sql, t, at, text) {
   const multi = !t.items.length || /\n/.test(sql.slice(t.open.e, t.items[0].s));
-  if (!t.items.length) return splice(sql, [{ s: t.open.e, e: t.close.s, text: `\n  ${text}\n` }]);
+  if (!t.items.length) return splice(sql, [{ s: t.edge, e: t.close.s, text: `\n  ${text}\n` }]);
   const near = t.items[Math.max(at, 0)];
   const pad = multi ? '\n' + (sql.slice(0, near.s).match(/[ \t]*$/)?.[0] ?? '  ') : ' ';
   if (at < 0) return splice(sql, [{ s: near.s, e: near.s, text: `${text},${multi ? pad : ' '}` }]);
@@ -60,7 +60,7 @@ function insertItem(sql, t, at, text) {
 
 function removeItem(sql, t, item) {
   const i = t.items.indexOf(item), before = t.items[i - 1];
-  const start = before ? before.edge : t.open.e;
+  const start = before ? before.edge : t.edge;
   const edits = [{ s: start, e: item.edge, text: '' }];
   if (!item.comma && before?.comma) edits.push({ s: before.comma.s, e: before.comma.e, text: '' });
   return splice(sql, edits);
@@ -286,6 +286,21 @@ export function setNote(sql, table, column, text) {
   return { sql: splice(sql, [{ s: at, e: at, text: `  -- ${v}${more ? '' : '\n'}` }]) };
 }
 
+/** 표의 설명. 이미 적힌 자리가 있으면 거기를, 없으면 여는 괄호 뒤에 `-- 설명` */
+export function setTableNote(sql, table, text) {
+  const t = need(readDdl(sql), table), v = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), at = t.said;
+  if (v === t.note) return { sql };
+  if (at?.kind === 'string' || at?.kind === 'statement') {
+    if (!v && at.kind === 'statement') return { sql: removeStatement(sql, at.st) };
+    const safe = dialectOf(sql) === 'mysql' ? v.replaceAll('\\', '/') : v;
+    return { sql: splice(sql, [{ s: at.tok.s, e: at.tok.e, text: `'${safe.replaceAll("'", "''")}'` }]) };
+  }
+  if (at && v) return { sql: splice(sql, [{ s: at.tok.s, e: at.tok.e, text: `-- ${v}` }]) };
+  if (at) return { sql: splice(sql, [at.line ? { s: at.line[0], e: at.line[1], text: '' } : cut(sql, [at.tok.s, at.tok.e])]) };
+  const rest = sql.slice(t.open.e).match(/^[ \t]*\n/);
+  return { sql: splice(sql, [{ s: t.open.e, e: rest ? t.open.e : t.open.e + sql.slice(t.open.e).match(/^[ \t]*/)[0].length, text: `  -- ${v}${rest ? '' : '\n  '}` }]) };
+}
+
 /** 칸의 자리를 옮긴다. to: 이 칸 앞으로 (없으면 맨 뒤) */
 export function moveColumn(sql, table, column, step) {
   const t = need(readDdl(sql), table), i = t.columns.indexOf(needColumn(t, column)), j = i + step;
@@ -425,7 +440,7 @@ export function changedParts(before, after) {
 export function toModel(doc) {
   const type = (c) => doc.sql.slice(c.typeS, c.typeE).replace(/\s+/g, ' ');
   return {
-    tables: doc.tables.map(t => ({ name: t.name, s: t.s, e: t.e, columns: t.columns.map(({ col: c }) => ({ name: c.name, type: type(c), pk: c.pk, notnull: c.notnull, unique: c.unique || !!c.uniqueElsewhere, fk: c.fk || '', note: c.note, def: c.def ? doc.sql.slice(c.def.valueS, c.def.e) : '' })) })),
+    tables: doc.tables.map(t => ({ name: t.name, note: t.note, s: t.s, e: t.e, columns: t.columns.map(({ col: c }) => ({ name: c.name, type: type(c), pk: c.pk, notnull: c.notnull, unique: c.unique || !!c.uniqueElsewhere, fk: c.fk || '', note: c.note, def: c.def ? doc.sql.slice(c.def.valueS, c.def.e) : '' })) })),
     relations: doc.relations.map(({ id, from, column, to }) => ({ id, from, column, to, guess: false })),
     errors: doc.errors,
   };

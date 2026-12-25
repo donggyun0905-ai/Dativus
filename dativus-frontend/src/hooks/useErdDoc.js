@@ -3,12 +3,13 @@ import { getErd, saveErd } from '../api/erdDocs';
 import { readDdl } from '../utils/ddlRead';
 import { EditError, toModel } from '../utils/ddlEdit';
 import { placeTables, spotKey } from '../utils/erdPlace';
+import { renamed, tidy } from '../utils/erdTidy';
 import * as H from '../utils/erdHistory';
 
 const SAVE_AFTER = 1200;
 
 /** 편집 화면의 ERD 하나: 원본 SQL, 읽은 모양, 되돌리기, 자동 저장 */
-export function useErdDoc(id) {
+export function useErdDoc(id, notes) {
   const [hist, setHist] = useState(null);
   const [title, setTitle] = useState('');
   const [ignored, setIgnored] = useState([]);              // 점검에서 "넘어가기"를 누른 것
@@ -18,10 +19,11 @@ export function useErdDoc(id) {
 
   const load = useCallback((doc) => {
     version.current = doc.version;
-    sent.current = JSON.stringify([doc.title, doc.sql, doc.layout, doc.ignored || []]);
+    const extra = tidy(doc.extra);
+    sent.current = JSON.stringify([doc.title, doc.sql, doc.layout, doc.ignored || [], extra]);
     setTitle(doc.title);
     setIgnored(doc.ignored || []);
-    setHist(H.start({ sql: doc.sql, spots: doc.layout || {} }));
+    setHist(H.start({ sql: doc.sql, spots: doc.layout || {}, extra }));
     setStatus('saved');
   }, []);
 
@@ -39,13 +41,13 @@ export function useErdDoc(id) {
   const [good, setGood] = useState(null);
   if (read && !read.errors.length && good !== read) setGood(read);
   const model = read && !read.errors.length ? read : good || read;
-  const spots = useMemo(() => (model && now ? placeTables(model, now.spots) : {}), [model, now]);
+  const spots = useMemo(() => (model && now ? placeTables(model, now.spots, notes) : {}), [model, now, notes]);
 
   // ── 저장 ──
   const push = useCallback(async (force) => {
     const cur = latest.current;
     if (!cur || busy.current) return;
-    const flat = (d) => JSON.stringify([d.title, d.sql, d.layout, d.ignored]), key = flat(cur);
+    const flat = (d) => JSON.stringify([d.title, d.sql, d.layout, d.ignored, d.extra]), key = flat(cur);
     if (key === sent.current && !force) return;
     busy.current = true;
     setStatus('saving');
@@ -61,8 +63,8 @@ export function useErdDoc(id) {
 
   useEffect(() => {
     if (!now) return undefined;
-    latest.current = { title, sql: now.sql, layout: now.spots, ignored };
-    if (JSON.stringify([title, now.sql, now.spots, ignored]) === sent.current) { setStatus(s => (s === 'dirty' ? 'saved' : s)); return undefined; }
+    latest.current = { title, sql: now.sql, layout: now.spots, ignored, extra: now.extra };
+    if (JSON.stringify([title, now.sql, now.spots, ignored, now.extra]) === sent.current) { setStatus(s => (s === 'dirty' ? 'saved' : s)); return undefined; }
     setStatus(s => (s === 'conflict' || s === 'missing' ? s : 'dirty'));
     const timer = setTimeout(() => { if (status !== 'conflict') push(); }, status === 'offline' ? 6000 : SAVE_AFTER);
     return () => clearTimeout(timer);
@@ -83,13 +85,13 @@ export function useErdDoc(id) {
   const setSql = useCallback((sql) => setHist(h => H.commit(h, { ...h.now, sql }, 'type')), []);
   useEffect(() => { const t = setTimeout(() => setHist(h => (h ? H.seal(h) : h)), 900); return () => clearTimeout(t); }, [now]);
 
-  /** 그림에서 한 고침: fn(sql) → {sql, note}. 자리도 함께 바꾸려면 move(spots) → spots. 성공하면 결과를 돌려준다 */
-  const edit = useCallback((fn, move) => {
+  /** 그림에서 한 고침: fn(sql) → {sql, note}. 자리도 함께 바꾸려면 move(spots) → spots. 이름이 바뀐 표는 names: [[옛, 새]]. 성공하면 결과를 돌려준다 */
+  const edit = useCallback((fn, move, names = []) => {
     if (readDdl(now.sql).errors.length) { say('SQL이 덜 쓰여 있어서 그림에서는 고칠 수 없어요. 왼쪽 SQL을 먼저 마저 고쳐 주세요.', true); return null; }
     try {
       const out = fn(now.sql);
       const base = Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p]));      // 지금 보이는 자리를 굳혀서, 고친 뒤에 다른 표가 움직이지 않게
-      setHist(h => H.commit(h, { sql: out.sql, spots: move ? move(base) : base }));
+      setHist(h => H.commit(h, { sql: out.sql, spots: move ? move(base) : base, extra: names.reduce((x, [a, b]) => renamed(x, a, b), h.now.extra) }));
       say(out.note || '');
       return out;
     } catch (e) {
@@ -98,10 +100,12 @@ export function useErdDoc(id) {
       return null;
     }
   }, [now, spots, say]);
-  const moveTo = useCallback((change) => setHist(h => H.commit(h, { ...h.now, spots: { ...Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p])), ...change } })), [spots]);
+  /** 메모·묶음을 고친다. tag가 같으면 한 번에 되돌려진다 */
+  const setExtra = useCallback((fn, tag) => setHist(h => H.commit(h, { ...h.now, extra: fn(h.now.extra) }, tag)), []);
+  const moveTo = useCallback((change, memos) => setHist(h => H.commit(h, { ...h.now, extra: memos ? { ...h.now.extra, memos: h.now.extra.memos.map(m => (memos[m.id] ? { ...m, ...memos[m.id] } : m)) } : h.now.extra, spots: { ...Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p])), ...change } })), [spots]);
 
   return {
     ready: !!now && !!model, sql: now?.sql ?? '', model, spots, errors: read?.errors || [], title, setTitle, ignored, setIgnored, status, settle, retry: () => push(true), notice, say,
-    setSql, edit, moveTo, undo: () => setHist(H.undo), redo: () => setHist(H.redo), canUndo: !!hist?.past.length, canRedo: !!hist?.next.length,
+    extra: now?.extra, setExtra, setSql, edit, moveTo, undo: () => setHist(H.undo), redo: () => setHist(H.redo), canUndo: !!hist?.past.length, canRedo: !!hist?.next.length,
   };
 }
