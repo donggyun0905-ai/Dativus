@@ -14,4 +14,5 @@ export const createErd = (doc) => call('', 'POST', doc);
 export const getErd = (id) => call(`/${id}`);
 export const saveErd = (id, doc) => call(`/${id}`, 'PUT', doc);
 export const reviewErd = (sql) => call('/review', 'POST', { sql });
+export const askErd = (sql, say, picked) => call('/ask', 'POST', { sql, say, picked });
 export const removeErd = (id) => call(`/${id}`, 'DELETE');

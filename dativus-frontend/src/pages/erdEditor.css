@@ -22,7 +22,21 @@
 .ed-sql .cm-activeLine, .ed-sql .cm-activeLineGutter { background: transparent; }
 .ed-sql .ed-sql-on { background: #eef2ff; }
 .ed-sql .cm-placeholder { color: #6b7280; white-space: normal; }
-.ed-mid { position: relative; min-width: 0; min-height: 0; }
+.ed-mid { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ed-canvas { position: relative; flex: 1; min-height: 0; }
+.ed-talk { display: flex; gap: 7px; padding: 9px 12px; background: #fff; border-bottom: 1px solid #dfe3ea; }
+.ed-talk input { flex: 1; padding: 8px 11px; }
+.ed-talk input:disabled { background: #f3f5f9; color: #55607a; }
+.ed-page .ed-thinking { margin: 0; padding: 8px 14px; background: #eef2ff; color: #312e81; }
+.ed-thinking .ed-wait { margin: 0 8px 0 0; }
+.ed-node.fresh { border-color: #15803d; box-shadow: 0 0 0 3px #bbf7d0; }
+.ed-node-row.fresh { background: #dcfce7; }
+.ed-doing { margin: 0 0 12px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.ed-page .ed-choose button { padding: 7px 16px; font-size: 13px; }
+.ed-diff { margin: 0; padding: 9px 0; border: 1px solid #dfe3ea; border-radius: 7px; font: 12px/1.6 ui-monospace, 'D2Coding', Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #55607a; }
+.ed-diff div { padding: 0 10px; }
+.ed-diff .plus { background: #ecfdf3; color: #14532d; }
+.ed-diff .minus { background: #fef2f2; color: #7f1d1d; }
 .ed-right { overflow-y: auto; border-left: 1px solid #dfe3ea; background: #fff; }
 .ed-bar { margin: 0; padding: 9px 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ed-bar.bad { background: #fff4e5; color: #7c2d12; border-top: 1px solid #fcd9a8; }

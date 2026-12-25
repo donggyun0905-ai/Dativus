@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { EditorState, StateEffect, StateField, Annotation } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, StateField, Annotation } from '@codemirror/state';
 import { Decoration, EditorView, keymap, lineNumbers, drawSelection, highlightActiveLine, placeholder } from '@codemirror/view';
 import { defaultKeymap } from '@codemirror/commands';
 import { sql, PostgreSQL, MySQL } from '@codemirror/lang-sql';
@@ -30,8 +30,8 @@ const colors = HighlightStyle.define([
 ]);
 
 /** SQL 글. 원본은 밖에 있고, 여기서 친 것은 onChange로 알린다 */
-export default function SqlPane({ value, dialect, mark, onChange, onCursor, onUndo, onRedo }) {
-  const host = useRef(null), view = useRef(null), calls = useRef({});
+export default function SqlPane({ value, dialect, mark, locked, onChange, onCursor, onUndo, onRedo }) {
+  const host = useRef(null), view = useRef(null), calls = useRef({}), lock = useRef(new Compartment());
   useEffect(() => { calls.current = { onChange, onCursor, onUndo, onRedo }; });
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function SqlPane({ value, dialect, mark, onChange, onCursor, onUn
       state: EditorState.create({
         doc: value,
         extensions: [
-          lineNumbers(), drawSelection(), highlightActiveLine(), bracketMatching(), markField, syntaxHighlighting(colors), sql({ dialect: dialect === 'mysql' ? MySQL : PostgreSQL }),
+          lock.current.of(EditorState.readOnly.of(false)), lineNumbers(), drawSelection(), highlightActiveLine(), bracketMatching(), markField, syntaxHighlighting(colors), sql({ dialect: dialect === 'mysql' ? MySQL : PostgreSQL }),
           keymap.of([{ key: 'Mod-z', run: own('onUndo') }, { key: 'Mod-y', run: own('onRedo') }, { key: 'Mod-Shift-z', run: own('onRedo') }, ...defaultKeymap]),
           placeholder('CREATE TABLE …을 여기에 붙여 넣거나, 그림에서 “+ 표”를 누르세요'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL', spellcheck: 'false' }),
@@ -65,6 +65,8 @@ export default function SqlPane({ value, dialect, mark, onChange, onCursor, onUn
     while (b < old.length - a && b < value.length - a && old[old.length - 1 - b] === value[value.length - 1 - b]) b++;
     v.dispatch({ changes: { from: a, to: old.length - b, insert: value.slice(a, value.length - b) }, annotations: outside.of(true) });
   }, [value]);
+
+  useEffect(() => { view.current.dispatch({ effects: lock.current.reconfigure(EditorState.readOnly.of(!!locked)) }); }, [locked, dialect]);
 
   useEffect(() => {
     const v = view.current;

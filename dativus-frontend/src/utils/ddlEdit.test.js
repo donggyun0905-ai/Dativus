@@ -184,6 +184,22 @@ test('점검의 고치기', () => {
   assert.match(d.applyActs(SHOP, [{ op: 'index', table: 'orders', cols: ['user_id'], name: 'one', unique: true, where: ['status', "= 'paid'"] }]).sql, /CREATE UNIQUE INDEX one ON orders \(user_id\) WHERE status = 'paid';/);
 });
 
+test('말로 고치기의 할 일', () => {
+  const r = d.applyActs(SHOP, [{ op: 'addTable', name: 'reviews', columns: [{ name: 'rating', type: 'INT' }] }, { op: 'relation', table: 'reviews', column: null, to: 'users' }, { op: 'dropColumn', table: 'orders', column: '없는칸' }, { op: 'dropColumn', table: 'orders', column: 'total' }]);
+  assert.deepEqual(r.did, [true, true, false, true]);
+  const was = model(SHOP), now = model(r.sql), part = d.changedParts(was, now);
+  assert.equal(part.reviews, 'all');
+  assert.deepEqual(part.orders, []);
+  assert.equal(part.users, undefined);
+  assert.equal(d.applyActs(r.sql, [{ op: 'dropTable', table: 'reviews' }]).sql.includes('reviews'), false);
+});
+
+test('달라진 줄', () => {
+  assert.deepEqual(d.lineDiff('a (\n  x INT\n);', 'a (\n  x INT,\n  y INT\n);'), [{ sign: '+', text: '  y INT' }]);
+  assert.deepEqual(d.lineDiff('1\n2\n3\n4\n5', '1\nb\n3\n4').map(l => l.sign + l.text), ['-2', '+b', '…', '-5']);
+  assert.deepEqual(d.lineDiff('같다', '같다'), []);
+});
+
 test('방언 짐작', () => {
   assert.equal(dialectOf(SHOP), 'postgres');
   assert.equal(dialectOf('CREATE TABLE `a` (id INT) ENGINE=InnoDB'), 'mysql');
