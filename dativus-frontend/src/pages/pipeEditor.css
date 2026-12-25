@@ -14,7 +14,7 @@
 .pp-node .pp-foot.bad { color: #92400e; }
 .react-flow__handle.pp-dot { width: 13px; height: 13px; min-width: 0; min-height: 0; background: #fff; border: 2.5px solid #6366f1; }
 .react-flow__handle.pp-dot:hover { background: #6366f1; }
-.pp-files { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid #dfe3ea; }
+.pp-files { display: grid; grid-template-columns: repeat(4, auto); border-bottom: 1px solid #dfe3ea; }
 .ed-page .pp-files button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 11px 4px; color: #55607a; }
 .ed-page .pp-files button[aria-selected="true"] { border-bottom-color: #4338ca; color: #1e293b; font-weight: 700; }
 .pp-file { margin: 0; padding: 7px 14px; font: 12px ui-monospace, 'D2Coding', Consolas, Menlo, monospace; color: #55607a; border-bottom: 1px solid #edf0f4; }
@@ -84,3 +84,4 @@
 @media (max-width: 1100px) { .pp-body, .pp-body.wide { grid-template-columns: minmax(0, 1fr) 290px; } }
 @media (max-width: 700px) { .pp-body, .pp-body.wide { grid-template-columns: minmax(0, 1fr); } .pp-tray header { flex-wrap: wrap; } .pp-tray header > b { flex-basis: 100%; } .ed-page:has(.trayed) { height: auto; min-height: 100dvh; } .pp-body.trayed { grid-template-rows: 320px 340px auto; } .pp-body.trayed .ed-right { grid-column: 1; grid-row: 3; } .pp-tray { grid-column: 1; } .pp-grids { width: max-content; } }
 .react-flow__handle.pp-dot::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }
+.pp-side .pp-gap { margin: 6px 0; }

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-Kind = Literal["table", "csv", "filter", "derive", "join", "group", "dedupe", "fill", "select", "check", "save"]
+Kind = Literal["table", "csv", "api", "filter", "derive", "join", "group", "dedupe", "fill", "select", "check", "save"]
 
 
 class Node(BaseModel):

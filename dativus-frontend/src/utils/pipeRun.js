@@ -37,7 +37,7 @@ function step(n, input, cols, day, source) {
   const c = n.conf, df = input.in || [], kind = (name) => cols.in?.find(x => x.name === name)?.kind;
   const inDay = (list, col) => [list.filter(r => r[col] !== null && r[col] >= day && r[col] < day + DAY), list.filter(r => r[col] === null || r[col] < day || r[col] >= day + DAY)];
   switch (n.kind) {
-    case 'table': case 'csv': { const [rows, lost] = c.day ? inDay(source, c.day) : [source, []]; return { rows, lost }; }
+    case 'table': case 'csv': case 'api': { const [rows, lost] = c.day ? inDay(source, c.day) : [source, []]; return { rows, lost }; }
     case 'filter': {
       const rules = c.rules.map(r => ({ ...r, x: r.op === 'in' ? new Set(listOf(r.value).map(v => parse(kind(r.col), v))) : parse(kind(r.col), kind(r.col) === 'text' ? r.value : String(r.value ?? '')) ?? '' }));
       const ok = (row) => rules.every(r => { const v = row[r.col]; return r.op === 'null' ? v === null : r.op === 'notnull' ? v !== null : r.op === 'in' ? v !== null && r.x.has(v) : compare(r.op, v, r.x); });
@@ -141,7 +141,7 @@ export const sameRows = (a, b) => { const f = (l) => l.map(r => JSON.stringify(O
 // ── 예시 데이터 ──────────────────────────────────────────────
 
 /** 같은 표를 읽는 상자들은 같은 예시를 쓴다 */
-export const sourceKey = (n) => (n.kind === 'csv' ? `csv:${n.conf.path}` : `table:${n.conf.table}`);
+export const sourceKey = (n) => (n.kind === 'api' ? `api:${n.conf.url}|${n.conf.path}` : n.kind === 'csv' ? `csv:${n.conf.path}` : `table:${n.conf.table}`);
 
 const WORDS = [[/status|state|상태/, ['paid', 'ready', 'cancelled']], [/e?mail|이메일/, ['kim@a.com', 'lee@a.com', 'park@a.com', 'choi@a.com', 'jung@a.com']], [/title|book|제목|책/, ['작은 책방', '파이썬 첫걸음', '바다의 하루', '별 이야기', '겨울 산책']],
   [/product|item|상품|품목/, ['펜', '공책', '컵', '가방', '모자']], [/categor|type|kind|분류|종류/, ['문구', '생활', '도서']], [/city|region|area|address|지역|주소|도시/, ['서울', '부산', '대구', '광주']], [/grade|level|등급/, ['일반', '단골', 'VIP']],

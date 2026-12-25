@@ -1,12 +1,11 @@
 // 파이프라인 점검 (순수 함수): 오류는 안 나는데 숫자가 조용히 틀리는 것들을 짚는다.
 // run은 예시로 돌려 본 결과(pipeRun.rehearse). 있으면 “3줄이 5줄이 됐어요”처럼 실제 숫자로 말한다.
 // 하나: {key, node, level: 위험|주의|제안, what, when, why, doing?, fix?: doc → doc}
-import { around, setConf, wedge, wipesPast } from './pipe.js';
+import { around, readsDay, setConf, wedge, wipesPast } from './pipe.js';
 import { sameRows } from './pipeRun.js';
 
 const isWhen = (c) => c.kind === 'date' || c.kind === 'time', LEVEL = { 위험: 0, 주의: 1, 제안: 2 };
 const PRIVATE = /e?mail|phone|mobile|address|birth|password|ssn|resident|이메일|전화|휴대폰|주소|생일|생년월일|비밀번호|주민/i;
-const source = (n) => n.kind === 'table' || n.kind === 'csv' || n.kind === 'api';
 
 export function review(doc, { at }, run) {
   const out = [], ready = (n) => at[n.id]?.ready, cols = (id) => at[id]?.cols || [], step = (id) => run?.at[id];
@@ -15,7 +14,7 @@ export function review(doc, { at }, run) {
 
   for (const n of doc.nodes) {
     if (!ready(n)) continue;
-    const c = n.conf, before = around(doc, n.id, true), daily = before.filter(x => source(x) && x.conf.day), mine = cols(n.id), dated = mine.find(isWhen);
+    const c = n.conf, before = around(doc, n.id, true), daily = before.filter(readsDay), mine = cols(n.id), dated = mine.find(isWhen);
     if (n.kind === 'save') {
       const [, once, twice] = run ? run.tables.map(t => t[c.table] || []) : [];
       if (c.mode === 'append') add(n, 'append', '위험', '두 번 돌리면 같은 줄이 또 쌓여요', run && !sameRows(once, twice) ? `예시로 두 번 돌리니 ${once.length}줄이 ${twice.length}줄이 됐어요.` : '실패해서 다시 돌리거나 실수로 두 번 누르면 생겨요.', 'Airflow는 실패하면 저절로 다시 돌려요. 그래서 몇 번을 돌려도 결과가 같아야 해요 (멱등성).',
@@ -60,7 +59,7 @@ export function review(doc, { at }, run) {
     if (n.kind !== 'save' && saves.length && !around(doc, n.id).some(x => x.kind === 'save') && !doc.edges.some(e => e.from === n.id)) add(n, 'loose', '제안', '저장까지 이어지지 않았어요', '이 상자의 결과는 계산만 하고 버려져요.', '다 만든 뒤라면 지우거나 저장에 이어 주세요.');
   }
   const s = doc.schedule || {}, hour = +String(s.at || '06:00').slice(0, 2);
-  const first = doc.nodes.find(n => source(n) && n.conf.day && ready(n));
+  const first = doc.nodes.find(n => readsDay(n) && ready(n));
   if (first && s.every !== 'none' && hour < 1) add(first, 'midnight', '제안', '자정 바로 뒤에 돌려요', `${s.at}에는 어제 데이터가 아직 다 안 들어왔을 수 있어요.`, '늦게 도착하는 데이터를 기다리려고 보통 새벽 몇 시간 뒤에 돌려요.', '새벽 3시로 바꿔요', d => ({ ...d, schedule: { ...d.schedule, at: '03:00' } }));
   return out.sort((a, b) => LEVEL[a.level] - LEVEL[b.level]);
 }

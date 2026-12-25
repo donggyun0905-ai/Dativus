@@ -15,6 +15,19 @@ def norm(k,v):
     return v
 def bag(kinds,rows): return collections.Counter(tuple(norm(k,v) for k,v in zip(kinds,r)) for r in rows)
 good=bad=full=fails=0
+if os.path.isdir(O+"/dbt"):      # dbt 모델을 한 프로젝트로 두 번 돌려 견준다
+    import shutil,subprocess
+    shutil.copytree(O+"/dbt","/tmp/dbt"); cases=[json.load(open(d+"/want.json")) for d in sorted(glob.glob(O+"/z*"))]
+    for turn in ("one","two"):
+        x=subprocess.run(["dbt","run","--profiles-dir",".","--vars","{day: 2026-12-24}"],cwd="/tmp/dbt",capture_output=True,text=True); print(x.stdout.strip().split("\n")[-1])
+        if x.returncode: print("\n".join(l for l in x.stdout.split("\n") if "rror" in l)[:1500])
+        for w in cases:
+            with e.begin() as db: a=bag(w["kinds"],db.execute(text(f"SELECT * FROM {w['table']}")))
+            b=bag(w["kinds"],w[turn]); good+=a==b; full+=bool(a)
+            if a!=b:
+                bad+=1
+                if bad<5: print("!!",w["table"],turn,"\n dbt만",list((a-b).items())[:2],"\n 화면만",list((b-a).items())[:2],"\n ",[(n["kind"],n["conf"]) for n in w["doc"]["nodes"]])
+    print("dbt 같음",good,"다름",bad,"| 줄 있음",full); sys.exit(bad>0)
 for d in sorted(glob.glob(O+"/z*")):
     k=os.path.basename(d); w=json.load(open(d+"/want.json")); t=w["table"]
     with e.begin() as db:

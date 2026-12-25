@@ -12,6 +12,7 @@ import { review } from '../utils/pipeReview';
 import { ISSUE_COLOR } from '../utils/issueColor';
 import { slugOf, toCode } from '../utils/pipeCode';
 import * as R from '../utils/pipeRun';
+import { toDbt } from '../utils/pipeDbt';
 import { zip } from '../utils/zip';
 import './erdEditor.css';
 import './pipeEditor.css';
@@ -61,6 +62,7 @@ export default function PipeEditorPage() {
   const fix = (f) => { edit(f.fix); setPickId(f.node); setLook({ all: true }); say(`고쳤어요: ${f.doing.replaceAll('`', '')}. 마음에 안 들면 되돌리기를 누르세요.`); };
   const openTray = (on) => { setTray(on); try { localStorage.setItem(TRAY, on ? 'on' : 'off'); } catch { /* 기억 못 해도 된다 */ } };
   const setSample = (change, tag) => edit(x => ({ ...x, sample: { day: null, tables: {}, ...x.sample, ...change(x.sample) } }), tag);
+  const dbt = useMemo(() => (doc ? toDbt(d.title, doc) : null), [doc, d.title]);
   const node = doc?.nodes.find(n => n.id === pick), nameOf = (n) => n.name || P.brief(n) || P.KINDS[n.kind].name;
 
   useEffect(() => {
@@ -92,7 +94,7 @@ export default function PipeEditorPage() {
   }, [doc, edit, say, setPick]);
   const move = useCallback((spots) => edit(x => P.moveNodes(x, spots)), [edit]);
   const files = () => {
-    const slug = slugOf(d.title, doc), url = URL.createObjectURL(new Blob([zip(code.files)], { type: 'application/zip' })), a = document.createElement('a');
+    const slug = slugOf(d.title, doc), url = URL.createObjectURL(new Blob([zip([...code.files, ...dbt.files.map(f => ({ ...f, name: `dbt/${f.name}` }))])], { type: 'application/zip' })), a = document.createElement('a');
     a.href = url; a.download = `${slug}.zip`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     say(code.left ? `${slug}.zip으로 받았어요. 덜 된 상자 ${code.left}개는 빠졌어요.` : `${slug}.zip으로 받았어요. 처음이라면 _tables.sql로 표를 만든 뒤 돌려 주세요.`);
@@ -118,7 +120,7 @@ export default function PipeEditorPage() {
       {d.status === 'conflict' && <p className="ed-bar bad" role="alert">다른 창에서 먼저 고쳤어요. <button onClick={() => d.settle(false)}>그쪽 것 불러오기</button><button onClick={() => d.settle(true)}>지금 이 화면 것으로 저장</button></p>}
       <div className="pp-palette">{GROUPS.map(g => <div key={g} role="group" aria-label={g}><span>{g}</span>{Object.entries(P.KINDS).filter(([, k]) => k.group === g).map(([k, v]) => <button key={k} title={v.hint} onClick={() => add(k)}>+ {v.name}</button>)}</div>)}</div>
       <div className={`ed-body pp-body${showCode ? '' : ' wide'}${tray ? ' trayed' : ''}`}>
-        {showCode && <CodePane code={code} picked={pick} />}
+        {showCode && <CodePane code={code} dbt={dbt} picked={pick} />}
         <section className="ed-mid" aria-label="파이프라인 그림">
           <div className="ed-canvas">
             <ReactFlowProvider><PipeCanvas doc={doc} at={at} counts={tray ? run?.at : null} marks={marks} stopped={tray ? run?.failed?.id : ''} picked={pick} onPick={setPick} onMove={move} onLink={link} look={look} centerRef={centerRef} /></ReactFlowProvider>

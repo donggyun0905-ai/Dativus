@@ -56,11 +56,11 @@ function FromErd({ onTake }) {
   );
 }
 
-const Columns = ({ conf, set }) => (
+const Columns = ({ conf, set, inside }) => (
   <>
     <h3>읽을 칸</h3>
     <Rows items={conf.columns} add="+ 칸" fresh={() => ({ name: '', kind: 'text' })} onChange={columns => set({ columns, ...(conf.day && !columns.some(c => c.name === conf.day) ? { day: '' } : {}) })}>
-      {(c, on) => <><input value={c.name} aria-label="칸 이름" placeholder="칸 이름" onChange={e => on({ name: e.target.value })} /><Choose value={c.kind} of={TYPES} label="종류" onChange={kind => on({ kind })} /></>}
+      {(c, on) => <><input value={c.name} aria-label="칸 이름" placeholder="칸 이름" onChange={e => on({ name: e.target.value })} /><Choose value={c.kind} of={TYPES} label="종류" onChange={kind => on({ kind })} />{inside && <input value={c.from || ''} aria-label="자료 속 이름" placeholder={`자료 속 이름 (다르면. 예: main.temp)`} onChange={e => on({ from: e.target.value.trim() })} />}</>}
     </Rows>
     <h3>얼마나 읽을까</h3>
     <Pick value={conf.day} cols={conf.columns.filter(when)} label="하루치를 고를 날짜 칸" none="매번 전부" onChange={day => set({ day })} />
@@ -74,6 +74,12 @@ function Conf({ node, conf, set, input, out }) {
   switch (node.kind) {
     case 'table': return (<><label className="ed-title">표 이름<input value={conf.table} placeholder="orders" onChange={e => set({ table: e.target.value.trim() })} /></label><FromErd onTake={(table, columns) => set({ table, columns, day: '' })} /><Columns conf={conf} set={set} /></>);
     case 'csv': return (<><label className="ed-title">파일 자리<input value={conf.path} placeholder="data/orders.csv" onChange={e => set({ path: e.target.value })} /></label><p className="ed-hint">첫 줄에 칸 이름이 있는 파일이어야 해요.</p><Columns conf={conf} set={set} /></>);
+    case 'api': return (<><label className="ed-title">주소<input value={conf.url} spellCheck="false" placeholder="https://api.example.com/orders?date={day}" onChange={e => set({ url: e.target.value.trim() })} /></label>
+      <p className="ed-hint"><code>{'{day}'}</code>는 2026-12-24, <code>{'{day8}'}</code>은 20261224, <code>{'{page}'}</code>는 1쪽부터 차례로 바뀌어요.</p>
+      <h3>목록이 든 자리</h3><input value={conf.path} spellCheck="false" aria-label="목록이 든 자리" placeholder="맨 바깥이면 비워 두기. 예: response.body.items" onChange={e => set({ path: e.target.value.trim() })} />
+      <h3>열쇠(인증키)</h3><Choose value={conf.auth || 'none'} of={{ none: '필요 없음', query: '주소 뒤에 붙이기', header: '머리글(header)로 보내기' }} label="열쇠" onChange={auth => set({ auth, authName: auth === 'header' ? 'Authorization' : auth === 'query' ? conf.authName || 'serviceKey' : '' })} />
+      {conf.auth && conf.auth !== 'none' && <><input className="pp-gap" value={conf.authName} aria-label="열쇠의 이름" placeholder="serviceKey" onChange={e => set({ authName: e.target.value.trim() })} /><p className="ed-hint">열쇠 값은 여기에 적지 않아요. 돌리는 컴퓨터의 환경 변수 <code>API_KEY</code>에 넣어 주세요.</p></>}
+      <Columns conf={conf} set={set} inside /></>);
     case 'filter': return (<><h3>모두 맞는 줄만 남기기</h3><Rows items={conf.rules} add="+ 조건" fresh={() => ({ col: cols[0]?.name || '', op: '=', value: '' })} onChange={rules => set({ rules })}>
       {(r, on) => <><Pick value={r.col} cols={cols} label="칸" onChange={col => on({ col, value: '' })} /><Choose value={r.op} of={kind(r.col) === 'bool' ? { '=': OPS['='], '!=': OPS['!='], null: OPS.null, notnull: OPS.notnull } : OPS} label="조건" onChange={op => on({ op })} />{!['null', 'notnull'].includes(r.op) && <Value kind={kind(r.col)} value={r.value} many={r.op === 'in'} onChange={value => on({ value })} />}</>}
     </Rows></>);
