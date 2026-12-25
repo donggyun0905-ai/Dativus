@@ -174,7 +174,7 @@ const SQL_TYPE = { int: 'BIGINT', num: 'NUMERIC', text: 'TEXT', bool: 'BOOLEAN',
 /** → {files: [{name, text}], left: 코드에서 빠진 상자 수, lines: {상자 id: [첫 줄, 끝 줄]}} */
 export function slugOf(title, doc) {
   const ascii = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50);
-  const a = [ascii(title), ...doc.nodes.filter(n => n.kind === 'save').map(n => ascii(n.conf.table))].find(x => x.length > 2) || 'my_pipeline';
+  const a = [/[^\x00-\x7f]/.test(title || '') ? '' : ascii(title), ...doc.nodes.filter(n => n.kind === 'save').map(n => ascii(n.conf.table))].find(x => x.length > 2) || 'my_pipeline';
   return /^\d/.test(a) || KEYWORDS.has(a) ? `p_${a}` : a;
 }
 

@@ -6,6 +6,7 @@ import CodePane from '../components/pipe/CodePane';
 import PipeReview from '../components/pipe/PipeReview';
 import RunTray from '../components/pipe/RunTray';
 import StepPane from '../components/pipe/StepPane';
+import { askPipe } from '../api/pipeDocs';
 import { usePipeDoc } from '../hooks/usePipeDoc';
 import * as P from '../utils/pipe';
 import { review } from '../utils/pipeReview';
@@ -76,6 +77,29 @@ export default function PipeEditorPage() {
     return () => window.removeEventListener('keydown', key);
   });
 
+  // ── 말로 그리기 ──
+  const [words, setWords] = useState(''), [asking, setAsking] = useState(false), [drawn, setDrawn] = useState(null);
+  const turn = useRef(0);
+  const stop = () => { turn.current++; setAsking(false); setDrawn(null); };
+  const ask = async (ev) => {
+    ev.preventDefault();
+    if (!words.trim() || asking) return;
+    const mine = ++turn.current;
+    setAsking(true); setDrawn(null); say('');
+    try {
+      const tables = doc.nodes.filter(n => n.kind === 'table' && n.conf.table && n.conf.columns.length).map(n => ({ name: n.conf.table, columns: n.conf.columns.filter(c => c.name).map(({ name, kind }) => ({ name, kind })) }));
+      const got = await askPipe(words.trim(), tables);
+      if (turn.current !== mine) return;
+      if (got.doc) setDrawn(got); else say(got.note.replaceAll('`', ''), true);
+    } catch (e) { if (turn.current === mine) say(e.status === 429 ? '잠깐만요, 너무 빨리 물었어요. 조금 뒤에 다시 해 주세요.' : '지금은 알아듣지 못했어요. 잠시 뒤 다시 해 주세요.', true); } finally { if (turn.current === mine) setAsking(false); }
+  };
+  const draw = () => {
+    edit(x => P.arrange({ nodes: drawn.doc.nodes, edges: drawn.doc.edges, schedule: { ...x.schedule, ...drawn.schedule } }));
+    if (d.title === '새 파이프라인') d.setTitle(words.trim().slice(0, 40));
+    stop(); setWords(''); setPickId(''); setLook({ all: true });
+    say('그렸어요. 아래 예시 데이터로 결과를 확인해 보세요. 마음에 안 들면 되돌리기를 누르세요.');
+  };
+
   const add = (kind) => {
     if (doc.nodes.length >= P.MAX_NODES) { say(`상자는 ${P.MAX_NODES}개까지 놓을 수 있어요.`, true); return; }
     // 고른 상자의 오른쪽에. 자리가 찼으면 아래로
@@ -119,9 +143,20 @@ export default function PipeEditorPage() {
       </header>
       {d.status === 'conflict' && <p className="ed-bar bad" role="alert">다른 창에서 먼저 고쳤어요. <button onClick={() => d.settle(false)}>그쪽 것 불러오기</button><button onClick={() => d.settle(true)}>지금 이 화면 것으로 저장</button></p>}
       <div className="pp-palette">{GROUPS.map(g => <div key={g} role="group" aria-label={g}><span>{g}</span>{Object.entries(P.KINDS).filter(([, k]) => k.group === g).map(([k, v]) => <button key={k} title={v.hint} onClick={() => add(k)}>+ {v.name}</button>)}</div>)}</div>
-      <div className={`ed-body pp-body${showCode ? '' : ' wide'}${tray ? ' trayed' : ''}`}>
+      <div className={`ed-body pp-body${showCode ? '' : ' wide'}${tray && doc.nodes.length ? ' trayed' : ''}`}>
         {showCode && <CodePane code={code} dbt={dbt} picked={pick} />}
         <section className="ed-mid" aria-label="파이프라인 그림">
+          <form className="ed-talk" onSubmit={ask}>
+            <input value={words} maxLength={500} onChange={ev => { setWords(ev.target.value); setDrawn(null); }} aria-label="말로 그리기" placeholder="말로 그리기 — 예: 주문에서 취소 빼고 날짜별 매출을 daily_sales에 저장해줘" />
+            {asking ? <button key="stop" type="button" onClick={stop}>그만</button> : <button key="ask" className="ed-main" disabled={!words.trim()}>그려 보기</button>}
+          </form>
+          {asking && <p className="ed-thinking" role="status"><span className="ed-wait" />알아듣는 중이에요.</p>}
+          {drawn && <div className="pp-drawn" role="region" aria-label="이렇게 그릴게요">
+            <b>이렇게 읽었어요</b>
+            <ol>{drawn.doing.map((t, i) => <li key={i}>{t.split(/(`[^`]+`)/).map((x, k) => (x.startsWith('`') ? <code key={k}>{x.slice(1, -1)}</code> : x))}</li>)}</ol>
+            {drawn.note && <p className="pp-verdict bad">{drawn.note.replaceAll('`', '')}</p>}
+            <div className="ed-flags"><button type="button" className="ed-main" onClick={draw}>{doc.nodes.length ? '지금 그림 대신 그리기' : '그리기'}</button><button type="button" onClick={stop}>그만두기</button></div>
+          </div>}
           <div className="ed-canvas">
             <ReactFlowProvider><PipeCanvas doc={doc} at={at} counts={tray ? run?.at : null} marks={marks} stopped={tray ? run?.failed?.id : ''} picked={pick} onPick={setPick} onMove={move} onLink={link} look={look} centerRef={centerRef} /></ReactFlowProvider>
             {!doc.nodes.length && <div className="ed-blank"><p>어디서 가져올지부터 놓아 주세요.</p><button className="ed-main" onClick={() => add('table')}>+ DB 표 읽기</button><button onClick={() => edit(x => ({ ...P.sample(x.schedule.start), schedule: x.schedule }))}>예시 넣어 보기: 날짜별 매출</button></div>}

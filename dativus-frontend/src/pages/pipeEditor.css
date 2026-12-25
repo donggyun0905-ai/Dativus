@@ -85,3 +85,8 @@
 @media (max-width: 700px) { .pp-body, .pp-body.wide { grid-template-columns: minmax(0, 1fr); } .pp-tray header { flex-wrap: wrap; } .pp-tray header > b { flex-basis: 100%; } .ed-page:has(.trayed) { height: auto; min-height: 100dvh; } .pp-body.trayed { grid-template-rows: 320px 340px auto; } .pp-body.trayed .ed-right { grid-column: 1; grid-row: 3; } .pp-tray { grid-column: 1; } .pp-grids { width: max-content; } }
 .react-flow__handle.pp-dot::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }
 .pp-side .pp-gap { margin: 6px 0; }
+.pp-drawn { padding: 12px 16px; background: #eef2ff; border-bottom: 1px solid #c7d2fe; max-height: 55%; overflow-y: auto; line-height: 1.6; }
+.pp-drawn ol { margin: 6px 0 10px; padding-left: 20px; }
+.pp-drawn code { background: #fff; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+.pp-drawn .pp-verdict { margin: 0 0 10px; padding: 7px 10px; border-radius: 7px; background: #fff4e5; color: #7c2d12; }
+.pp-drawn .ed-flags button { padding: 6px 13px; }

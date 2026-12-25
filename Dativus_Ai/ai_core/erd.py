@@ -63,8 +63,11 @@ def _notes(sql: str) -> dict[tuple[str, str], str]:
     out, table = {}, ""
     for line in sql.split("\n"):
         if m := _CREATE_RE.search(line + "("):
-            table = _bare(m.group(1)).lower()
-        elif table and (n := _NOTE_RE.match(line)):
+            table, line = _bare(m.group(1)).lower(), line[m.end():]
+        head, dash, _ = line.partition("--")
+        if dash and len(parts := [p for p in _split(head) if p.strip()]) > 1:      # 한 줄에 칸이 여럿이면 설명은 마지막 칸의 것
+            line = f"{parts[-1].strip()}, {line[len(head):]}"
+        if table and (n := _NOTE_RE.match(line)):
             out[(table, _bare(n.group(1)).lower())] = n.group(2).strip()
     return out
 
