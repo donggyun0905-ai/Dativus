@@ -53,7 +53,7 @@ export function review(doc, { at }, run) {
       const both = Object.entries(eq).find(([, v]) => v.size > 1);
       if (both) add(n, 'never', '위험', '아무 줄도 남지 않는 조건이에요', `\`${both[0]}\`가 ${[...both[1]].join('이면서 동시에 ')}일 수는 없어요.`, '조건은 모두 맞아야 남아요. 둘 중 하나면 되는 경우에는 “이 가운데 하나”를 쓰세요.', `“${[...both[1]].join(', ')} 가운데 하나”로 바꿔요`, d => setConf(d, n.id, { rules: [...c.rules.filter(r => !(r.col === both[0] && r.op === '=')), { col: both[0], op: 'in', value: [...both[1]].join(', ') }] }));
     }
-    if (n.kind === 'dedupe' && !c.keys.some(k => /(^|_)id$|Id$|번호|code|uuid|email/i.test(k))) {
+    if (n.kind === 'dedupe' && !c.keys.some(k => /(^|_)id$|Id$|번호|code|uuid|email/i.test(k)) && !doc.edges.some(e => e.from === n.id && e.port === 'right' && c.keys.includes(doc.nodes.find(x => x.id === e.to).conf.rightKey))) {      // 합치기 전에 한 줄씩만 남기는 것은 일부러 하는 일
       const s = step(n.id);
       add(n, 'coarse', '주의', '서로 다른 줄까지 지울 수 있어요', s?.lost.length ? `\`${c.keys.join('`, `')}\`만 같으면 같은 줄로 쳐서, 예시 ${s.seen}줄이 ${s.rows.length}줄로 줄었어요.` : `\`${c.keys.join('`, `')}\`가 같다고 같은 줄은 아닐 수 있어요.`, '중복은 보통 번호(id)가 같은 줄이에요. 상태나 이름이 같은 것은 중복이 아니에요.', ...(cols(at[n.id].from.in).some(x => x.name === 'id') ? ['`id`가 같은 줄만 중복으로 봐요', d => setConf(d, n.id, { keys: ['id'] })] : []));
     }
