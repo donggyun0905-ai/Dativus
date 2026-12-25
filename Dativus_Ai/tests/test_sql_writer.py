@@ -93,7 +93,8 @@ def test_missing_and_latest_and_top():
     assert made("가장 많이 빌린 회원 3명을 뽑는 SQL 짜줘" + BIKE, **{"무엇별": "users", "1. 빌린 횟수": "rentals"})[0].endswith("DESC, u.id LIMIT 3")
 
 
-def test_nonsense_pair_is_asked_again_without_it():
+def test_nonsense_pair_is_asked_again_without_it(monkeypatch):
+    monkeypatch.setattr(w.sql_ask, "build", lambda *_: None)      # 모델에게 빈칸을 묻는 길
     asked = []
 
     def fill(_s, _u, form):
@@ -123,7 +124,8 @@ def test_sum_is_folded_before_the_join():
     assert done and not [f for f in w.sr.review(sql, w.ddl_of("orders(id, user_id, total), reviews(id, user_id), users(id, name)")) if f.level == "위험"]
 
 
-def test_what_cannot_be_fixed_is_said():
+def test_what_cannot_be_fixed_is_said(monkeypatch):
+    monkeypatch.setattr(w.sql_ask, "build", lambda *_: None)      # 모델이 통째로 쓰는 길
     got = w.write("회원별 대여 횟수 구하는 SQL 짜줘" + BIKE, lambda *_: "```sql\nSELECT u.nickname FROM users u\n```", today=DAY)
     assert got["tries"] == 2 and "그대로 쓰면 안 돼요" in got["answer"] and "nickname" in got["answer"]
     assert "제대로 쓰지 못했어요" in w.write("회원별 대여 횟수 구하는 SQL 짜줘", lambda *_: "모르겠어요", today=DAY)["answer"]
