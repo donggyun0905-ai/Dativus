@@ -8,6 +8,8 @@ import { NODE_W } from '../../utils/erdPlace';
 
 const nodeTypes = { table: TableNode, memo: MemoNode };
 const MEMO = 'memo:', isMemo = (n) => n.type === 'memo';
+// 전체 보기의 여백. 숫자로 적으면 비율이 아니라 픽셀이다. 위쪽은 묶음 이름표 자리
+const ROOM = { top: '58px', right: '6%', bottom: '6%', left: '6%' };
 const ADD_KEYS = ['Shift', 'Control', 'Meta'];
 const handleColumn = (h) => (h ? h.slice(2) : '');
 
@@ -43,7 +45,7 @@ export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove,
     if (!choose) return;
     const want = new Set(choose.names);
     setNodes(old => old.map(n => (!!n.selected === want.has(n.id) ? n : { ...n, selected: want.has(n.id) })));
-    if (choose.show && want.size) flow.fitView({ nodes: [...want].map(id => ({ id })), padding: 0.25, maxZoom: 1, duration: 250 });
+    if (choose.show && want.size) flow.fitView({ nodes: [...want].map(id => ({ id })), padding: ROOM, maxZoom: 1, duration: 250 });
   }, [choose, flow, setNodes]);
   const onSelectionChange = useCallback(({ nodes: on }) => onChoose(on.filter(n => !isMemo(n)).map(n => n.id)), [onChoose]);
   const settle = (moved) => {
@@ -52,7 +54,7 @@ export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove,
     if (moved.length) onMove(at(moved.filter(n => !isMemo(n))), at(moved.filter(isMemo)));
   };
 
-  useEffect(() => { const t = setTimeout(() => flow.fitView({ padding: 0.15, maxZoom: 1, duration: 200 }), 60); return () => clearTimeout(t); }, [fitKey, flow]);
+  useEffect(() => { const t = setTimeout(() => flow.fitView({ padding: ROOM, maxZoom: 1, duration: 200 }), 60); return () => clearTimeout(t); }, [fitKey, flow]);
 
   useEffect(() => {                                        // 목록에서 고른 표로 찾아가기
     const p = look?.table && spotsNow.current[look.table];
@@ -102,7 +104,7 @@ export default function ErdCanvas({ model, spots, picked, onPick, onAdd, onMove,
         </defs>
       </svg>
       <Background gap={22} color="#d6dae3" />
-      <Controls showInteractive={false} fitViewOptions={{ padding: 0.15, maxZoom: 1 }} />
+      <Controls showInteractive={false} fitViewOptions={{ padding: ROOM, maxZoom: 1 }} />
       {model.tables.length > 12 && <MiniMap pannable zoomable nodeColor={n => (isMemo(n) ? MEMO_COLORS[n.data.note.color] : n.data.color || '#312e81')} />}
       {!fresh && (
         <Panel position="top-left" className="ed-legend">
