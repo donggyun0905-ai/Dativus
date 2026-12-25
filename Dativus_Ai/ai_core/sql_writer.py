@@ -20,7 +20,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
-from ai_core import erd, sql_plan, sql_review as sr
+from ai_core import erd, sql_ask, sql_plan, sql_review as sr
 
 _SQL = re.compile(r"\bSQL\b|쿼리|\bquery\b|(?:select|셀렉트)\s*문", re.I | re.A)
 _MAKE = re.compile(r"짜\s*줘|짜\s*줄|짜\s*봐|짜\s*주|작성|만들어|써\s*줘|써\s*줄|뽑아\s*줘|구해\s*줘|부탁|필요해|알려\s*줘")
@@ -316,8 +316,8 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
     e = erd.parse_ddl(ddl)
     plan_db = sql_plan.read(ddl)
     fk = plan_db.links if plan_db else {(r["from"], r["column"]): r["to"] for r in e["relations"]}
-    start = span[1] if span else now().replace(day=1)
-    days = max((span[2] - span[1]).days, 1) if span else 31
+    start = span[1] if span else now().replace(day=1) - dt.timedelta(days=92)      # 월별·전월 대비도 모양이 보이게 여러 달
+    days = max((span[2] - span[1]).days, 1) if span else 120
     out = []
     for t in e["tables"]:
         rows = []
@@ -351,8 +351,38 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
     return out
 
 
+def _trunc(unit, v):
+    """SQLite에 없는 DATE_TRUNC"""
+    if v is None:
+        return None
+    d = dt.date.fromisoformat(str(v)[:10])
+    u = str(unit).lower()
+    d = {"month": d.replace(day=1), "year": d.replace(month=1, day=1), "quarter": d.replace(month=(d.month - 1) // 3 * 3 + 1, day=1), "week": d - dt.timedelta(days=d.weekday())}.get(u, d)
+    return f"{d} {str(v)[11:13] or '00'}:00:00" if u == "hour" else str(d)
+
+
+def _part(unit, v):
+    """SQLite에 없는 EXTRACT"""
+    if v is None:
+        return None
+    d, u = dt.date.fromisoformat(str(v)[:10]), str(unit).lower()
+    return {"dow": (d.weekday() + 1) % 7, "isodow": d.isoweekday(), "hour": int(str(v)[11:13] or 0), "month": d.month, "year": d.year, "day": d.day, "quarter": (d.month - 1) // 3 + 1, "week": d.isocalendar()[1]}.get(u)
+
+
+def _for_sqlite(tree):
+    def swap(n):
+        if isinstance(n, (exp.TimestampTrunc, exp.DateTrunc)):
+            return exp.Anonymous(this="py_trunc", expressions=[exp.Literal.string(n.text("unit") or str(n.args.get("unit"))), n.this])
+        if isinstance(n, exp.Extract):
+            return exp.Anonymous(this="py_part", expressions=[exp.Literal.string(n.this.name), n.expression])
+        return n
+    return tree.copy().transform(swap)
+
+
 def _db(ddl: str, span) -> sqlite3.Connection:
     db = sqlite3.connect(":memory:")
+    db.create_function("py_trunc", 2, _trunc, deterministic=True)
+    db.create_function("py_part", 2, _part, deterministic=True)
     q = lambda n: '"' + n.replace('"', "") + '"'
     for name, cols, rows in _fake(ddl, span):
         db.execute(f"CREATE TABLE {q(name)} ({', '.join(q(c) for c in dict.fromkeys(cols))})")
@@ -378,7 +408,7 @@ def run(sql: str, ddl: str, span=None) -> dict:
     try:
         db = _db(ddl, span)
         try:
-            cur = db.execute(trees[0].sql(dialect="sqlite"))
+            cur = db.execute(_for_sqlite(trees[0]).sql(dialect="sqlite"))
             rows = cur.fetchmany(200)
             return {"ok": True, "columns": [d[0] for d in cur.description], "rows": rows}
         finally:
@@ -495,11 +525,26 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
     return {**got, "plan": plan, "reading": sql_plan.reading(query, kind, plan)} if got["score"][:2] == (0, 0) and got["run"]["ok"] is not False else None
 
 
+def _asked(query: str, ddl: str, span, fill) -> dict | None:
+    """질문의 모양을 코드가 읽어 조립한 것 (sql_ask.py). 다 못 읽었으면 None."""
+    db = sql_plan.read(ddl) if ddl else None
+    made = sql_ask.build(query, db, span, fill) if db else None
+    if not made:
+        return None
+    got = _judge(query, made.sql, ddl, span)
+    if got["run"]["ok"] is False or not sr.parse(made.sql)[0]:
+        return None
+    return {**got, "sql": made.sql, "done": [], "wrong": [], "reading": made.reading, "told": made.notes, "how": "모양", "unmet": made.left}
+
+
 def write(query: str, ask: Callable[[str, str], str], earlier: str = "", today: dt.date | None = None, fill: Callable[[str, str, dict], str] | None = None) -> dict:
     """{sql, answer, tries, …}. ask(system, user) → 모델의 글. fill(system, user, JSON 스키마) → 빈칸을 채운 JSON."""
     ddl, span = ddl_of(query, earlier), period(query, today or now())
     guess = "" if ddl or fill is None else _guess(query, fill)
+    if done := _asked(query, ddl or guess, span, fill):
+        return {**done, "tries": 0, "answer": answer(query, done, ddl, span, guess)}
     if done := _planned(query, ddl or guess, span, fill):
+        done |= {"how": "빈칸", "unmet": sql_ask.unmet(query, done["sql"])}
         return {**done, "tries": 0, "answer": answer(query, done, ddl, span, guess)}
     best = _judge(query, extract(ask(*prompt(query, ddl, span))), ddl, span)
     tries = 1
@@ -509,6 +554,7 @@ def write(query: str, ask: Callable[[str, str], str], earlier: str = "", today: 
         tries = 2
         if again["score"] < best["score"]:
             best = again
+    best |= {"how": "통째", "unmet": sql_ask.unmet(query, best["sql"])}
     return {**best, "tries": tries, "answer": answer(query, best, ddl, span)}
 
 
@@ -520,7 +566,14 @@ def _table(out: dict) -> list[str]:
 def answer(query: str, best: dict, ddl: str, span, guess: str = "") -> str:
     if not sr.parse(best["sql"])[0]:
         return "SQL을 제대로 쓰지 못했어요. 어떤 표에서 무엇을 뽑을지 `users(id, name)`처럼 표와 칸을 함께 적어 주시면 다시 해 볼게요."
-    lines = [f"```sql\n{best['sql'].rstrip(';')};\n```", ""]
+    lines: list[str] = []                         # 주의는 SQL보다 먼저 (복사하기 전에 보이게)
+    if best.get("unmet") and not best["wrong"]:
+        lines += [f"**이 SQL은 부탁을 다 담지 못했어요.** {', '.join(f'“{x}”' for x in best['unmet'])}을(를) 반영하지 못했으니 그대로 쓰지 마세요. 나눠서 물어보시면 더 잘 써요.", ""]
+    elif best.get("how") == "빈칸" and re.search(r"별|마다|평균|비율|상위|가장|합계|매출", query.split("\n")[0]) and not best["wrong"]:
+        lines += ["**한 번 확인해 주세요.** 질문을 다 이해했는지 확신이 없어요. 아래 “이렇게 읽었어요”가 뜻하신 것과 같은지 봐 주세요.", ""]
+    elif best.get("how") == "통째" and not best["wrong"]:
+        lines += ["**꼭 확인하고 쓰세요.** 익숙한 모양의 질문이 아니라서 작은 AI가 통째로 쓴 SQL이에요. 결과가 틀릴 수 있어요.", ""]
+    lines += [f"```sql\n{best['sql'].rstrip(';')};\n```", ""]
     if best["wrong"]:
         lines += ["⚠️ **그대로 쓰면 안 돼요.** 두 번 써 봤지만 이 문제를 고치지 못했어요.".replace("⚠️ ", ""), "", *(f"- {w}" for w in best["wrong"]), ""]
     if best["done"]:
@@ -539,6 +592,7 @@ def answer(query: str, best: dict, ddl: str, span, guess: str = "") -> str:
     tree = sr.parse(best["sql"])[0][0]
     for word in (best.get("plan") or {}).get("못넣음", []):
         notes.append(f"**“{word}” 조건은 넣지 못했어요.** 상태 칸에 어떤 값이 들어가는지 몰라서예요. `WHERE 상태칸 = '값'`을 더해 주세요.")
+    notes += best.get("told", [])
     if best.get("reading"):
         notes.append(f"이렇게 읽었어요: {best['reading']}. 다르면 말해 주세요.")
     if span:
