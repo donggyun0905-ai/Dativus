@@ -5,8 +5,10 @@ import ErdCanvas from '../components/erd/ErdCanvas';
 import SqlPane from '../components/erd/SqlPane';
 import Inspector from '../components/erd/Inspector';
 import ReviewPane from '../components/erd/ReviewPane';
+import SayPane from '../components/erd/SayPane';
 import { useErdDoc } from '../hooks/useErdDoc';
 import { issueKey, useErdReview } from '../hooks/useErdReview';
+import { useErdSay } from '../hooks/useErdSay';
 import { stageMarks } from '../utils/flowMarks';
 import { ISSUE_COLOR } from '../utils/issueColor';
 import * as ddl from '../utils/ddlEdit';
@@ -17,6 +19,8 @@ import './erdEditor.css';
 const SAVED = { saved: '저장됨', dirty: '저장 대기', saving: '저장 중…', offline: '저장 못 함', conflict: '다른 창에서 고침', missing: '없는 ERD' };
 const free = (names, base) => { const has = new Set(names.map(n => n.toLowerCase())); let n = base; for (let i = 2; has.has(n); i++) n = `${base}${i}`; return n; };
 
+const NOBODY = {}, noop = () => {};
+
 export default function ErdEditorPage() {
   const { id } = useParams(), navigate = useNavigate();
   const e = useErdDoc(id);
@@ -25,6 +29,7 @@ export default function ErdEditorPage() {
   const [showSql, setShowSql] = useState(true);
   const [look, setLook] = useState(null);
   const [tab, setTab] = useState('edit');
+  const [words, setWords] = useState('');
   const { edit, say, model, sql, undo, redo, moveTo } = e;
   const dialect = useMemo(() => dialectOf(sql), [sql]);
 
@@ -36,6 +41,30 @@ export default function ErdEditorPage() {
     return [here.filter(f => !gone.has(issueKey(f))), here.filter(f => gone.has(issueKey(f)))];
   }, [review.items, model, e.ignored]);
   const marks = useMemo(() => Object.fromEntries(Object.entries(stageMarks(open.map(f => ({ stage: f.table, level: f.level })))).map(([t, m]) => [t, { ...m, color: ISSUE_COLOR[m.level] }])), [open]);
+  // ── 말로 고치기 ──
+  const talk = useErdSay({ sql, model, spots: e.spots, say }), { trial, view } = talk;
+  const after = useErdReview(trial?.sql, !trial);
+  const worries = useMemo(() => {
+    if (!trial || after.checking) return [];
+    const had = new Set(review.items.map(issueKey));
+    return after.items.filter(f => !had.has(issueKey(f)));
+  }, [trial, after.checking, after.items, review.items]);
+  const ask = async (ev) => {
+    ev.preventDefault();
+    if (!words.trim() || talk.asking) return;
+    if (e.errors.length) { say('SQL이 덜 쓰여 있어요. 왼쪽 SQL을 먼저 마저 고쳐 주세요.', true); return; }
+    if (await talk.ask(words.trim(), real.table)) setLook({});
+  };
+  useEffect(() => { const t = view && Object.keys(view.fresh)[0]; if (t) setLook({ table: t }); }, [view]);
+  const apply = () => {
+    const out = edit(s => ddl.applyActs(s, trial.acts), () => view.moved);
+    if (!out) return;
+    talk.drop();
+    setWords('');
+    const t = Object.keys(view.fresh)[0];
+    if (t) setPicked({ table: t, column: '', relation: '' });
+    say(out.note || '적용했어요. 마음에 안 들면 되돌리기를 누르세요.');
+  };
   const goTo = (table, column = '') => { setPicked({ table, column, relation: '' }); setLook({ table }); };
   const fix = (f) => {
     const out = edit(s => ddl.applyActs(s, f.acts));
@@ -49,7 +78,8 @@ export default function ErdEditorPage() {
 
   useEffect(() => {
     const key = (ev) => {
-      if (!(ev.ctrlKey || ev.metaKey) || ev.target.closest('input, textarea, .cm-editor')) return;
+      if (ev.key === 'Escape' && (trial || talk.asking)) { talk.drop(); return; }
+      if (trial || !(ev.ctrlKey || ev.metaKey) || ev.target.closest('input, textarea, .cm-editor')) return;
       const k = ev.key.toLowerCase();
       if (k === 'z') { ev.preventDefault(); (ev.shiftKey ? redo : undo)(); }
       if (k === 'y') { ev.preventDefault(); redo(); }
@@ -95,6 +125,8 @@ export default function ErdEditorPage() {
   const now = model?.tables.find(t => t.name === real.table);
   const mark = useMemo(() => (now && !e.errors.length ? { s: now.s, e: now.e } : null), [now, e.errors.length]);
 
+  const freshMark = useMemo(() => { const t = view?.model.tables.find(x => view.fresh[x.name]); return t ? { s: t.s, e: t.e } : null; }, [view]);
+
   if (e.status === 'missing') return <div className="ed-empty"><p>없는 ERD예요. 지워졌거나 다른 사람의 것이에요.</p><button onClick={() => navigate('/erd')}>내 ERD 목록으로</button></div>;
   if (!e.ready) return <div className="ed-empty"><p>{e.status === 'offline' ? '불러오지 못했어요. 잠시 뒤 새로고침해 주세요.' : '불러오는 중…'}</p></div>;
 
@@ -103,10 +135,10 @@ export default function ErdEditorPage() {
       <header className="ed-top">
         <button onClick={() => navigate('/erd')} aria-label="내 ERD 목록">←</button>
         <input className="ed-name" value={e.title} maxLength={80} aria-label="ERD 이름" onChange={ev => e.setTitle(ev.target.value)} />
-        <button className="ed-main" onClick={addTable}>+ 표</button>
-        <button onClick={undo} disabled={!e.canUndo} title="Ctrl+Z">되돌리기</button>
-        <button onClick={redo} disabled={!e.canRedo} title="Ctrl+Y">다시</button>
-        <button onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
+        <button className="ed-main" onClick={addTable} disabled={!!trial}>+ 표</button>
+        <button onClick={undo} disabled={!e.canUndo || !!trial} title="Ctrl+Z">되돌리기</button>
+        <button onClick={redo} disabled={!e.canRedo || !!trial} title="Ctrl+Y">다시</button>
+        <button disabled={!!trial} onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
         <button onClick={() => setShowSql(v => !v)} aria-pressed={showSql}>SQL {showSql ? '숨기기' : '보기'}</button>
         <button onClick={copy}>SQL 복사</button>
         <span className={`ed-status ${e.status}`} role="status">{SAVED[e.status]}{e.status === 'offline' && <button onClick={e.retry}>다시 저장</button>}</span>
@@ -115,25 +147,34 @@ export default function ErdEditorPage() {
       <div className={`ed-body${showSql ? '' : ' wide'}`}>
         {showSql && (
           <section className="ed-left" aria-label="SQL">
-            <SqlPane value={sql} dialect={dialect} mark={mark} onChange={e.setSql} onCursor={onCursor} onUndo={undo} onRedo={redo} />
+            <SqlPane value={trial ? trial.sql : sql} locked={!!trial} dialect={dialect} mark={trial ? freshMark : mark} onChange={e.setSql} onCursor={onCursor} onUndo={undo} onRedo={redo} />
             {e.errors.length > 0 && <p className="ed-bar bad" role="status">{e.errors[0]}. 마저 쓰면 그림이 따라와요.</p>}
           </section>
         )}
         <section className="ed-mid" aria-label="ERD 그림">
+          <form className="ed-talk" onSubmit={ask}>
+            <input value={words} maxLength={500} disabled={!!trial} onChange={ev => setWords(ev.target.value)} aria-label="말로 고치기"
+              placeholder={real.table ? `말로 고치기 — 예: ${real.table}에 메모 칸 추가해줘` : '말로 고치기 — 예: 리뷰 표 추가해줘. 별점이랑 내용이 있어야 해'} />
+            {talk.asking ? <button key="stop" type="button" onClick={talk.drop}>그만</button> : <button key="ask" className="ed-main" disabled={!words.trim() || !!trial}>미리 보기</button>}
+          </form>
+          {talk.asking && <p className="ed-thinking" role="status"><span className="ed-wait" />알아듣는 중이에요. 새 이름을 지어야 하면 10초쯤 걸려요.</p>}
+          <div className="ed-canvas">
           <ReactFlowProvider>
-            <ErdCanvas model={model} spots={e.spots} picked={real} onPick={pick} onAdd={addColumn} onLink={link} fitKey={fitKey} look={look} marks={marks}
+            <ErdCanvas model={view ? view.model : model} spots={view ? view.spots : e.spots} picked={trial ? NOBODY : real} onPick={trial ? noop : pick} onAdd={trial ? null : addColumn} onLink={trial ? noop : link} fitKey={fitKey} look={look} marks={trial ? NOBODY : marks} fresh={view?.fresh}
               onMove={m => moveTo(Object.fromEntries(Object.entries(m).map(([n, p]) => [spotKey(n), p])))} />
           </ReactFlowProvider>
-          {!model.tables.length && <div className="ed-blank"><p>아직 표가 없어요.</p><button className="ed-main" onClick={addTable}>+ 첫 표 만들기</button></div>}
+          {!model.tables.length && !trial && <div className="ed-blank"><p>아직 표가 없어요.</p><button className="ed-main" onClick={addTable}>+ 첫 표 만들기</button></div>}
           {e.notice && <p key={e.notice.at} className={`ed-toast${e.notice.bad ? ' bad' : ''}`} role={e.notice.bad ? 'alert' : 'status'}>{e.notice.text}<button onClick={() => say('')} aria-label="닫기">×</button></p>}
+          </div>
         </section>
         <aside className="ed-right">
+          {trial ? <SayPane trial={trial} worries={worries} checking={after.checking} onApply={apply} onDrop={talk.drop} /> : <>
           <div className="ed-tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>고치기</button>
             <button role="tab" aria-selected={tab === 'review'} onClick={() => setTab('review')}>점검 {open.length > 0 && <b>{open.length}</b>}{review.checking && <span className="ed-wait" aria-label="점검 중" />}</button>
           </div>
           {tab === 'review' ? <ReviewPane review={review} open={open} skipped={skipped} broken={e.errors.length > 0} empty={!model?.tables.length} onLook={goTo} onFix={fix}
-            onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : <Inspector model={model} picked={real} dialect={dialect} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</aside>
+            onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : <Inspector model={model} picked={real} dialect={dialect} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</>}</aside>
       </div>
     </div>
   );

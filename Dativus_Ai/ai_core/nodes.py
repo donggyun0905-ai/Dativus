@@ -1882,17 +1882,20 @@ def _make_erd(query: str) -> dict:
 _sql_llm = ChatOllama(model=_local_model, temperature=0, seed=7, num_predict=600, base_url=_ollama_url, keep_alive=_keep)
 
 
+def fill_blanks(system: str, user: str, form: dict) -> str:
+    """JSON 모양대로 빈칸만 채우게 한다 (SQL 짜기, 말로 ERD 고치기)."""
+    text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], format=form, config={"tags": ["nostream"]}).content
+    _metrics.record_llm_call()
+    return text
+
+
 def _write_sql(query: str, table_sql: str) -> str:
     """SQL 짜 주기: 초안 → 검사·고치기 → 돌려 보기 (sql_writer.py). 화면에는 다 끝난 것만 보낸다."""
     def ask(system: str, user: str) -> str:
         text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], config={"tags": ["nostream"]}).content
         _metrics.record_llm_call()
         return text
-    def fill(system: str, user: str, form: dict) -> str:
-        text = _sql_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)], format=form, config={"tags": ["nostream"]}).content
-        _metrics.record_llm_call()
-        return text
-    got = sql_writer.write(query, ask, table_sql, fill=fill)
+    got = sql_writer.write(query, ask, table_sql, fill=fill_blanks)
     print(f"🔎 [SQL 짜기] {'조립' if got['tries'] == 0 else str(got['tries']) + '번 씀'} · 고침 {len(got['done'])} · 남은 문제 {len(got['wrong'])} · 돌려 봄 {got['run']['ok']}")
     return got["answer"]
 

@@ -366,6 +366,10 @@ const DO = {
   notnull: (sql, a) => setNotNull(sql, a.table, a.column, true),
   relation: (sql, a) => addRelation(sql, a.table, a.column, a.to),
   add: (sql, a) => addColumn(sql, a.table, a.column, a.type),
+  addTable: (sql, a) => addTable(sql, a.name, a.columns),
+  dropTable: (sql, a) => dropTable(sql, a.table),
+  dropColumn: (sql, a) => dropColumn(sql, a.table, a.column),
+  dropRelation: (sql, a) => dropRelation(sql, a.id),
   default: (sql, a) => setDefault(sql, a.table, a.column, a.value),
   index: (sql, a) => {
     const t = need(readDdl(sql), a.table), col = (c) => { const x = needColumn(t, c).col; return quote(sql, x.name, x.tok.text); };
@@ -376,11 +380,45 @@ const DO = {
 /** 할 일들을 차례로. 그사이 바뀌어서 못 하는 것은 건너뛰고 세어 둔다. 하나도 못 하면 던진다 */
 export function applyActs(sql, acts) {
   let out = sql, done = 0, note, why;
+  const did = [];                                               // 할 일마다 했는지
   for (const a of acts) {
-    try { const r = (DO[a.op] || fail('모르는 고침이에요'))(out, a); if (r.sql !== out) done++; out = r.sql; note = note || r.note; } catch (e) { if (!(e instanceof EditError)) throw e; why = why || e.message; }
+    did.push(false);
+    try { const r = (DO[a.op] || fail('모르는 고침이에요'))(out, a); if (r.sql !== out) { done++; did[did.length - 1] = true; } out = r.sql; note = note || r.note; } catch (e) { if (!(e instanceof EditError)) throw e; why = why || e.message; }
   }
   if (!done) fail(why || '이미 고쳐져 있어요');
-  return { sql: out, note: done < acts.length && why ? `${acts.length}가지 중 ${done}가지를 고쳤어요. ${why}` : note, done };
+  return { sql: out, note: done < acts.length && why ? `${acts.length}가지 중 ${done}가지를 고쳤어요. ${why}` : note, done, did };
+}
+
+/** 줄 단위로 달라진 것: [{sign: '+' | '-' | '…', text}]. 줄 끝 쉼표만 바뀐 줄은 같은 줄로 친다 */
+export function lineDiff(before, after) {
+  const flat = (l) => l.trimEnd().replace(/,$/, '');
+  const a = before.split('\n'), b = after.split('\n');
+  let s = 0, e = 0;
+  while (s < a.length && s < b.length && flat(a[s]) === flat(b[s])) s++;
+  while (e < a.length - s && e < b.length - s && flat(a[a.length - 1 - e]) === flat(b[b.length - 1 - e])) e++;
+  const x = a.slice(s, a.length - e), y = b.slice(s, b.length - e), out = [];
+  const add = (sign, text) => { if (text.trim()) out.push({ sign, text }); };
+  if (x.length * y.length > 1e6) { x.forEach(l => add('-', l)); y.forEach(l => add('+', l)); return out; }
+  const w = y.length + 1, len = new Uint32Array((x.length + 1) * w);
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) len[i * w + j] = flat(x[i]) === flat(y[j]) ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1]);
+  for (let i = 0, j = 0; i < x.length || j < y.length;) {
+    if (i < x.length && j < y.length && flat(x[i]) === flat(y[j])) { if (out.length && out.at(-1).sign !== '…') out.push({ sign: '…', text: '' }); i++; j++; }
+    else if (j >= y.length || (i < x.length && len[(i + 1) * w + j] >= len[i * w + j + 1])) add('-', x[i++]);
+    else add('+', y[j++]);
+  }
+  while (out.at(-1)?.sign === '…') out.pop();
+  return out;
+}
+
+/** 바뀐 표와 칸: {표: [새로 생기거나 달라진 칸]}. 표가 통째로 새것이면 'all' */
+export function changedParts(before, after) {
+  const out = {};
+  for (const t of after.tables) {
+    const old = before.tables.find(x => same(x.name, t.name));
+    const cols = old && t.columns.filter(c => { const o = old.columns.find(x => x.name === c.name); return !o || JSON.stringify(o) !== JSON.stringify(c); }).map(c => c.name);
+    if (!old) out[t.name] = 'all'; else if (cols.length || old.columns.length !== t.columns.length) out[t.name] = cols;
+  }
+  return out;
 }
 
 /** 그림이 쓰는 모양 (ErdCard와 같은 칸 이름) */

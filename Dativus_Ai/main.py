@@ -1335,6 +1335,11 @@ class ErdReview(BaseModel):
     sql: str = Field("", max_length=200_000)
 
 
+class ErdAsk(ErdReview):
+    say: str = Field(min_length=1, max_length=500)
+    picked: str = Field("", max_length=200)
+
+
 class ErdSave(ErdDoc):
     version: int = Field(ge=1)
 
@@ -1362,6 +1367,19 @@ async def erd_check(request: Request, body: ErdReview, token_payload: dict = Dep
         doc = erd.parse_ddl(body.sql)
         return erd_fix.plan(doc, erd_review.review(doc)) if doc["tables"] else []
     return {"items": await asyncio.to_thread(look)}
+
+
+@app.post("/api/v1/assistant/erds/ask")
+@limiter.limit("20/minute")
+async def erd_ask(request: Request, body: ErdAsk, token_payload: dict = Depends(verify_token)):
+    """말로 고치기. 할 일만 돌려주고 저장하지 않는다. 화면이 미리 보여 주고 사람이 적용한다."""
+    from ai_core import erd_say
+    from ai_core.nodes import fill_blanks
+    try:
+        return await asyncio.to_thread(erd_say.plan, body.sql, body.say, body.picked, fill_blanks)
+    except Exception as e:
+        print(f"[말로 ERD 고치기 실패] {type(e).__name__}")
+        raise HTTPException(status_code=503, detail="지금은 알아듣지 못했어요. 잠시 뒤 다시 해 주세요.")
 
 
 @app.get("/api/v1/assistant/erds/{doc_id}")
