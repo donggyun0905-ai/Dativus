@@ -47,7 +47,7 @@ export function review(doc, { at }, run) {
       if (r.op === '!=') add(n, `null-${r.col}`, '제안', `\`${r.col}\`가 빈 줄은 남아 있어요`, `예시에 ${blank}줄 있어요. “${r.value}가 아니다”에는 빈 값도 들어가요.`, 'SQL의 <>는 반대로 빈 줄을 버려요. 어느 쪽이 맞는지 정해 두어야 숫자가 안 엇갈려요.', '빈 줄도 빼요', d => setConf(d, n.id, { rules: [...c.rules, { col: r.col, op: 'notnull', value: '' }] }));
       else add(n, `nullout-${r.col}-${i}`, '제안', `\`${r.col}\`가 빈 줄은 함께 빠져요`, `예시에 ${blank}줄 있어요.`, '빈 값은 어떤 값과 견줘도 맞지 않는 것으로 쳐요.');
     }
-    if (n.kind === 'group' && daily.length && c.keys.some(k => k.by === 'month')) add(n, 'month', '위험', '하루치만 읽고 달별로 묶었어요', '그날 하루의 합계가 “이번 달 합계”로 저장돼요.', '달별 합계는 그달 것을 모두 읽어야 맞아요. 날짜별로 저장해 두고, 달별은 그 표를 더해서 만드는 방법이 흔해요.', '날짜별로 묶어요', d => setConf(d, n.id, { keys: c.keys.map(k => (k.by === 'month' ? { ...k, by: 'day' } : k)) }));
+    if (n.kind === 'group' && daily.length && c.keys.some(k => k.by === 'month')) add(n, 'month', '위험', '하루치만 읽고 달별로 묶었어요', '그날 하루의 합계가 “이번 달 합계”로 저장돼요.', '달별 합계는 그달 것을 모두 읽어야 맞아요. 날짜별로 저장해 두고, 달별은 그 표를 더해서 만드는 방법이 흔해요.', '날짜별로 묶어요', d => setConf(d, n.id, { keys: c.keys.map(k => (k.by === 'month' ? { ...k, by: 'day', as: k.as === 'month' ? 'day' : k.as } : k)) }));
     if (n.kind === 'group') for (const g of c.aggs) if (g.fn === 'mean') {
       const list = step(at[n.id].from.in)?.rows || [], blank = list.filter(r => r[g.col] === null).length;
       if (blank) add(n, `mean-${g.as}`, '제안', `평균에서 \`${g.col}\`가 빈 줄은 빠져요`, `예시에 ${blank}줄 있어요. 0으로 치는 것과 결과가 달라요.`, '“값이 없다”와 “0이다”는 다른 뜻이에요. 0이 맞다면 앞에서 채워 주세요.');

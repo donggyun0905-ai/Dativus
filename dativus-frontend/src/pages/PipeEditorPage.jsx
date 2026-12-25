@@ -108,7 +108,7 @@ export default function PipeEditorPage() {
     const made = P.addNode(doc, kind, place, node && P.KINDS[kind].inputs.length ? node.id : '');
     edit(() => made.doc);
     setPick(made.id);
-    setLook({ id: made.id });
+    setLook(node && doc.edges.some(e => e.from === node.id) ? { all: true } : { id: made.id });      // 가운데에 끼우면 뒤가 밀리니 전체를 다시 보인다
   };
   const link = useCallback((from, to, port) => {
     const got = P.link(doc, from, to, port);
