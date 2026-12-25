@@ -1325,6 +1325,16 @@ class ErdDoc(BaseModel):
         return {k[:80]: v.model_dump() for k, v in self.layout.items()}
 
 
+    ignored: list[str] = Field(default_factory=list, max_length=300)      # "넘어가기"를 누른 지적
+
+    def skip(self) -> list[str]:
+        return [str(x)[:200] for x in self.ignored]
+
+
+class ErdReview(BaseModel):
+    sql: str = Field("", max_length=200_000)
+
+
 class ErdSave(ErdDoc):
     version: int = Field(ge=1)
 
@@ -1338,9 +1348,20 @@ async def erd_list(token_payload: dict = Depends(verify_token)):
 @limiter.limit("30/minute")
 async def erd_create(request: Request, body: ErdDoc, token_payload: dict = Depends(verify_token)):
     try:
-        return await asyncio.to_thread(_erd_store.create, _helper_user(token_payload), body.title.strip() or "새 ERD", body.sql, body.spots())
+        return await asyncio.to_thread(_erd_store.create, _helper_user(token_payload), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip())
     except _erd_store.Full:
         raise HTTPException(status_code=409, detail=f"ERD는 {_erd_store.MAX_DOCS}개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
+
+
+@app.post("/api/v1/assistant/erds/review")
+@limiter.limit("240/minute")
+async def erd_check(request: Request, body: ErdReview, token_payload: dict = Depends(verify_token)):
+    """편집하는 동안의 점검. 모델 없이 규칙만 본다."""
+    def look() -> list[dict]:
+        from ai_core import erd, erd_fix, erd_review
+        doc = erd.parse_ddl(body.sql)
+        return erd_fix.plan(doc, erd_review.review(doc)) if doc["tables"] else []
+    return {"items": await asyncio.to_thread(look)}
 
 
 @app.get("/api/v1/assistant/erds/{doc_id}")
@@ -1353,7 +1374,7 @@ async def erd_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)
 @app.put("/api/v1/assistant/erds/{doc_id}")
 async def erd_save(doc_id: uuid.UUID, body: ErdSave, token_payload: dict = Depends(verify_token)):
     from fastapi.responses import JSONResponse
-    doc = await asyncio.to_thread(_erd_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 ERD", body.sql, body.spots(), body.version)
+    doc = await asyncio.to_thread(_erd_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 ERD", body.sql, body.spots(), body.skip(), body.version)
     if not doc:
         raise HTTPException(status_code=404, detail="없는 ERD예요.")
     if "conflict" in doc:

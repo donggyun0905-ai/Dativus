@@ -102,11 +102,15 @@ function closeLast(sql) {
 
 const idLine = (sql) => (dialectOf(sql) === 'mysql' ? 'id BIGINT AUTO_INCREMENT PRIMARY KEY' : 'id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY');
 
+/** 다른 문장에서 이 표를 부를 이름. `public.users`로 만들었으면 그대로 */
+const fullName = (sql, t) => sql.slice(t.full, t.tok.e);
+
 export function addTable(sql, name, columns = []) {
   const n = cleanName(name);
   if (findTable(readDdl(sql), n)) fail(`${n} 표가 이미 있어요`);
+  const last = readDdl(sql).tables.at(-1), home = last ? sql.slice(last.full, last.tok.s) : '';
   const lines = [idLine(sql), ...columns.map(c => `${quote(sql, cleanName(c.name))} ${cleanType(c.type)}${c.notnull ? ' NOT NULL' : ''}`)];
-  return { sql: appendStatement(closeLast(sql), `CREATE TABLE ${quote(sql, n)} (\n  ${lines.join(',\n  ')}\n);`) };
+  return { sql: appendStatement(closeLast(sql), `CREATE TABLE ${home}${quote(sql, n)} (\n  ${lines.join(',\n  ')}\n);`) };
 }
 
 const leftover = (doc, name) => (doc.others.some(o => o.toks[0].up !== 'COMMENT' && o.toks.some(t => (t.kind === 'word' || t.kind === 'name') && same(bare(t.text), name))) ? `INSERT나 VIEW 같은 다른 문장에도 ${name}이(가) 있어요. 그 문장은 직접 확인해 주세요.` : undefined);
@@ -319,8 +323,8 @@ export function addRelation(sql, child, column, parent) {
     out = addColumn(out, a.name, name, KEY_TYPE(sliceType(sql, keys[0])), { notnull: !same(a.name, b.name) }).sql;
   }
   const now = readDdl(out), t = need(now, a.name), q = (n, like) => quote(sql, n, like);
-  const ref = `REFERENCES ${q(b.name, b.tok.text)}(${q(keys[0].name, keys[0].tok.text)})`, col = needColumn(t, name).col;
-  if (b.s > a.s && !same(a.name, b.name)) return { sql: appendStatement(closeLast(out), `ALTER TABLE ${q(a.name, a.tok.text)} ADD FOREIGN KEY (${q(name, col.tok.text)}) ${ref};`), column: name, note };     // 아래에 있는 표는 그 표를 만든 뒤에야 가리킬 수 있다
+  const ref = `REFERENCES ${fullName(sql, b)}(${q(keys[0].name, keys[0].tok.text)})`, col = needColumn(t, name).col;
+  if (b.s > a.s && !same(a.name, b.name)) return { sql: appendStatement(closeLast(out), `ALTER TABLE ${fullName(out, t)} ADD FOREIGN KEY (${q(name, col.tok.text)}) ${ref};`), column: name, note };     // 아래에 있는 표는 그 표를 만든 뒤에야 가리킬 수 있다
   if (dialectOf(sql) === 'mysql') return { sql: insertItem(out, t, t.items.length - 1, `FOREIGN KEY (${q(name, col.tok.text)}) ${ref}`), column: name, note };              // MySQL은 칸 옆의 REFERENCES를 무시한다
   const item = findColumn(t, name);
   return { sql: splice(out, [{ s: item.e, e: item.e, text: ` ${ref}` }]), column: name, note };
@@ -337,6 +341,46 @@ export function dropRelation(sql, id) {
   const alter = doc.alters[r.how.alter];
   if (!alter.only) fail('여러 가지를 한꺼번에 더하는 ALTER TABLE 문장이라 그림에서는 끊을 수 없어요. SQL에서 지워 주세요.');
   return { sql: removeStatement(sql, alter) };
+}
+
+// ── 점검에서 온 "고치기" (ai_core/erd_fix.py의 할 일 목록) ───
+
+/** 표 아래쪽에 제약 한 줄 */
+function addConstraint(sql, table, text) {
+  const t = need(readDdl(sql), table);
+  return { sql: insertItem(sql, t, t.items.length - 1, text) };
+}
+
+const DO = {
+  addId: (sql, a) => { const t = need(readDdl(sql), a.table); return { sql: insertItem(sql, t, -1, idLine(sql)) }; },
+  primary: (sql, a) => ({ sql: a.cols.reduce((s, c) => setPrimary(s, a.table, c, true).sql, sql) }),
+  type: (sql, a) => setType(sql, a.table, a.column, a.type),
+  unique: (sql, a) => (a.cols.length === 1 ? setUnique(sql, a.table, a.cols[0], true) : (() => {
+    const t = need(readDdl(sql), a.table);
+    return addConstraint(sql, a.table, `UNIQUE (${a.cols.map(c => { const x = needColumn(t, c).col; return quote(sql, x.name, x.tok.text); }).join(', ')})`);
+  })()),
+  dropUnique: (sql, a) => setUnique(sql, a.table, a.column, false),
+  check: (sql, a) => { const x = needColumn(need(readDdl(sql), a.table), a.column).col; return addConstraint(sql, a.table, `CHECK (${quote(sql, x.name, x.tok.text)} ${a.expr})`); },
+  rename: (sql, a) => renameColumn(sql, a.table, a.column, a.name),
+  renameTable: (sql, a) => renameTable(sql, a.table, a.name),
+  notnull: (sql, a) => setNotNull(sql, a.table, a.column, true),
+  relation: (sql, a) => addRelation(sql, a.table, a.column, a.to),
+  add: (sql, a) => addColumn(sql, a.table, a.column, a.type),
+  default: (sql, a) => setDefault(sql, a.table, a.column, a.value),
+  index: (sql, a) => {
+    const t = need(readDdl(sql), a.table), col = (c) => { const x = needColumn(t, c).col; return quote(sql, x.name, x.tok.text); };
+    return { sql: appendStatement(closeLast(sql), `CREATE ${a.unique ? 'UNIQUE ' : ''}INDEX ${quote(sql, a.name)} ON ${fullName(sql, t)} (${a.cols.map(col).join(', ')})${a.where ? ` WHERE ${col(a.where[0])} ${a.where[1]}` : ''};`) };
+  },
+};
+
+/** 할 일들을 차례로. 그사이 바뀌어서 못 하는 것은 건너뛰고 세어 둔다. 하나도 못 하면 던진다 */
+export function applyActs(sql, acts) {
+  let out = sql, done = 0, note, why;
+  for (const a of acts) {
+    try { const r = (DO[a.op] || fail('모르는 고침이에요'))(out, a); if (r.sql !== out) done++; out = r.sql; note = note || r.note; } catch (e) { if (!(e instanceof EditError)) throw e; why = why || e.message; }
+  }
+  if (!done) fail(why || '이미 고쳐져 있어요');
+  return { sql: out, note: done < acts.length && why ? `${acts.length}가지 중 ${done}가지를 고쳤어요. ${why}` : note, done };
 }
 
 /** 그림이 쓰는 모양 (ErdCard와 같은 칸 이름) */

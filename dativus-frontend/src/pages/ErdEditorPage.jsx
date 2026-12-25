@@ -4,7 +4,11 @@ import { ReactFlowProvider } from '@xyflow/react';
 import ErdCanvas from '../components/erd/ErdCanvas';
 import SqlPane from '../components/erd/SqlPane';
 import Inspector from '../components/erd/Inspector';
+import ReviewPane from '../components/erd/ReviewPane';
 import { useErdDoc } from '../hooks/useErdDoc';
+import { issueKey, useErdReview } from '../hooks/useErdReview';
+import { stageMarks } from '../utils/flowMarks';
+import { ISSUE_COLOR } from '../utils/issueColor';
 import * as ddl from '../utils/ddlEdit';
 import { dialectOf } from '../utils/ddlRead';
 import { arrange, spotKey } from '../utils/erdPlace';
@@ -20,10 +24,23 @@ export default function ErdEditorPage() {
   const [fitKey, setFitKey] = useState(0);
   const [showSql, setShowSql] = useState(true);
   const [look, setLook] = useState(null);
+  const [tab, setTab] = useState('edit');
   const { edit, say, model, sql, undo, redo, moveTo } = e;
   const dialect = useMemo(() => dialectOf(sql), [sql]);
 
-  const pick = useCallback((table, column = '', relation = '') => setPicked({ table, column, relation }), []);
+  const pick = useCallback((table, column = '', relation = '') => { setPicked({ table, column, relation }); if (table || relation) setTab('edit'); }, []);
+
+  const review = useErdReview(e.ready ? sql : undefined, e.errors.length > 0);
+  const [open, skipped] = useMemo(() => {
+    const names = new Set(model?.tables.map(t => t.name)), here = review.items.filter(f => names.has(f.table)), gone = new Set(e.ignored);
+    return [here.filter(f => !gone.has(issueKey(f))), here.filter(f => gone.has(issueKey(f)))];
+  }, [review.items, model, e.ignored]);
+  const marks = useMemo(() => Object.fromEntries(Object.entries(stageMarks(open.map(f => ({ stage: f.table, level: f.level })))).map(([t, m]) => [t, { ...m, color: ISSUE_COLOR[m.level] }])), [open]);
+  const goTo = (table, column = '') => { setPicked({ table, column, relation: '' }); setLook({ table }); };
+  const fix = (f) => {
+    const out = edit(s => ddl.applyActs(s, f.acts));
+    if (out) { goTo(f.table, f.column); say(out.note || `고쳤어요: ${f.doing.replaceAll('`', '')}. 마음에 안 들면 되돌리기를 누르세요.`); }
+  };
   // 지워지거나 이름이 바뀐 것을 고른 채로 있지 않게
   const real = useMemo(() => {
     const t = model?.tables.find(x => x.name === picked.table);
@@ -104,13 +121,19 @@ export default function ErdEditorPage() {
         )}
         <section className="ed-mid" aria-label="ERD 그림">
           <ReactFlowProvider>
-            <ErdCanvas model={model} spots={e.spots} picked={real} onPick={pick} onAdd={addColumn} onLink={link} fitKey={fitKey} look={look}
+            <ErdCanvas model={model} spots={e.spots} picked={real} onPick={pick} onAdd={addColumn} onLink={link} fitKey={fitKey} look={look} marks={marks}
               onMove={m => moveTo(Object.fromEntries(Object.entries(m).map(([n, p]) => [spotKey(n), p])))} />
           </ReactFlowProvider>
           {!model.tables.length && <div className="ed-blank"><p>아직 표가 없어요.</p><button className="ed-main" onClick={addTable}>+ 첫 표 만들기</button></div>}
           {e.notice && <p key={e.notice.at} className={`ed-toast${e.notice.bad ? ' bad' : ''}`} role={e.notice.bad ? 'alert' : 'status'}>{e.notice.text}<button onClick={() => say('')} aria-label="닫기">×</button></p>}
         </section>
-        <aside className="ed-right" aria-label="고치기"><Inspector model={model} picked={real} dialect={dialect} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} /></aside>
+        <aside className="ed-right">
+          <div className="ed-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>고치기</button>
+            <button role="tab" aria-selected={tab === 'review'} onClick={() => setTab('review')}>점검 {open.length > 0 && <b>{open.length}</b>}{review.checking && <span className="ed-wait" aria-label="점검 중" />}</button>
+          </div>
+          {tab === 'review' ? <ReviewPane review={review} open={open} skipped={skipped} broken={e.errors.length > 0} empty={!model?.tables.length} onLook={goTo} onFix={fix}
+            onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : <Inspector model={model} picked={real} dialect={dialect} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</aside>
       </div>
     </div>
   );

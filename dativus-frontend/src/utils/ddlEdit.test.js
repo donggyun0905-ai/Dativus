@@ -166,6 +166,24 @@ test('칸 순서 바꾸기: 설명이 칸을 따라간다', () => {
   assert.equal(col(one, 'users', 'email').note, '로그인에 씀');
 });
 
+test('pg_dump처럼 앞에 이름이 붙은 표', () => {
+  const dump = `SELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE public.users (\n  id uuid NOT NULL\n);\nCREATE TABLE public.posts (\n  id uuid NOT NULL,\n  user_id uuid\n);\nALTER TABLE ONLY public.users ADD CONSTRAINT p PRIMARY KEY (id);\n`;
+  assert.match(d.addRelation(dump, 'posts', 'user_id', 'users').sql, /user_id uuid REFERENCES public\.users\(id\)/);
+  assert.match(d.addTable(dump, 'tags').sql, /CREATE TABLE public\.tags \(/);
+  assert.match(d.applyActs(dump, [{ op: 'index', table: 'posts', cols: ['user_id'], name: 'ix' }]).sql, /CREATE INDEX ix ON public\.posts \(user_id\);\n$/);
+  assert.deepEqual(model('REM 오라클 설명\n\\connect x\nCREATE TABLE a (id INT);').tables.map(t => t.name), ['a']);
+});
+
+test('점검의 고치기', () => {
+  const acts = [{ op: 'unique', table: 'orders', cols: ['user_id', 'total'] }, { op: 'check', table: 'orders', column: 'total', expr: '>= 0' }, { op: 'type', table: 'orders', column: '없는칸', type: 'INT' }];
+  const r = d.applyActs(SHOP, acts);
+  assert.match(r.sql, /UNIQUE \(user_id, total\),\n {2}CHECK \(total >= 0\)\n\);/);
+  assert.match(r.note, /3가지 중 2가지/);
+  assert.throws(() => d.applyActs(SHOP, [acts[2]]), d.EditError);
+  assert.match(d.applyActs('CREATE TABLE a (\n  msg TEXT\n);', [{ op: 'addId', table: 'a' }]).sql, /\(\n {2}id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n {2}msg TEXT\n\)/);
+  assert.match(d.applyActs(SHOP, [{ op: 'index', table: 'orders', cols: ['user_id'], name: 'one', unique: true, where: ['status', "= 'paid'"] }]).sql, /CREATE UNIQUE INDEX one ON orders \(user_id\) WHERE status = 'paid';/);
+});
+
 test('방언 짐작', () => {
   assert.equal(dialectOf(SHOP), 'postgres');
   assert.equal(dialectOf('CREATE TABLE `a` (id INT) ENGINE=InnoDB'), 'mysql');

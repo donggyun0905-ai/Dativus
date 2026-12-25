@@ -12,7 +12,7 @@ function TableNode({ id, data }) {
   );
   return (
     <div className={`ed-node${picked ? ' picked' : ''}${dim ? ' dim' : ''}`}>
-      <div className="ed-node-head" onClick={() => onPick(id)}>{table.name}{dots('')}</div>
+      <div className="ed-node-head" onClick={() => onPick(id)}>{table.name}{data.mark && <em style={{ background: data.mark.color }} title={`점검할 것 ${data.mark.count}개`}>{data.mark.count}</em>}{dots('')}</div>
       {table.columns.map(c => (
         <div key={c.name} className={`ed-node-row${pickedColumn === c.name ? ' on' : ''}`} onClick={() => onPick(id, c.name)} title={c.note || undefined}>
           <i className={c.pk ? 'pk' : c.fk ? 'fk' : ''}>{c.pk ? '키' : c.fk ? '↗' : ''}</i>
