@@ -15,7 +15,7 @@ const Step = memo(function Step({ id, data }) {
       <p className="pp-kind" style={{ color: tint[k.group] }}>{k.name}</p>
       <p className="pp-name">{node.name || line || k.hint}</p>
       {node.name && line && <p className="pp-line">{line}</p>}
-      <p className={`pp-foot${info.errors.length ? ' bad' : ''}`}>{info.errors.length ? info.errors[0] : node.kind === 'save' ? '준비됨' : `${info.cols.length}칸이 나가요`}</p>
+      <p className={`pp-foot${info.errors.length ? ' bad' : ''}`}>{info.errors.length ? info.errors[0] : !info.ready ? '앞 상자를 먼저 고쳐 주세요' : node.kind === 'save' ? '준비됨' : `${info.cols.length}칸이 나가요`}</p>
       {node.kind !== 'save' && <Handle type="source" id="out" position={Position.Right} className="pp-dot" />}
     </div>
   );
