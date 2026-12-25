@@ -8,28 +8,28 @@ const ROOM = { top: '8%', right: '6%', bottom: '8%', left: '6%' };
 const tint = { 가져오기: '#155e75', 다듬기: '#4338ca', 저장: '#166534' };
 
 const Step = memo(function Step({ id, data }) {
-  const { node, info, picked, onPick } = data, k = KINDS[node.kind], line = brief(node);
+  const { node, info, count, picked, onPick } = data, k = KINDS[node.kind], line = brief(node);
   return (
     <div className={`pp-node${picked ? ' picked' : ''}${info.errors.length ? ' bad' : ''}`} onClick={() => onPick(id)}>
       {k.inputs.map((p, i) => <Handle key={p} type="target" id={p} position={Position.Left} className="pp-dot" style={{ top: k.inputs.length > 1 ? `${30 + i * 40}%` : '50%' }} />)}
       <p className="pp-kind" style={{ color: tint[k.group] }}>{k.name}</p>
       <p className="pp-name">{node.name || line || k.hint}</p>
       {node.name && line && <p className="pp-line">{line}</p>}
-      <p className={`pp-foot${info.errors.length ? ' bad' : ''}`}>{info.errors.length ? info.errors[0] : !info.ready ? '앞 상자를 먼저 고쳐 주세요' : node.kind === 'save' ? '준비됨' : `${info.cols.length}칸이 나가요`}</p>
+      <p className={`pp-foot${info.errors.length ? ' bad' : ''}`}>{info.errors.length ? info.errors[0] : !info.ready ? '앞 상자를 먼저 고쳐 주세요' : count ? <><b>{count.seen === count.rows.length ? `${count.rows.length}줄` : `${count.seen}줄 → ${count.rows.length}줄`}</b> · {info.cols.length}칸</> : node.kind === 'save' ? '준비됨' : `${info.cols.length}칸이 나가요`}</p>
       {node.kind !== 'save' && <Handle type="source" id="out" position={Position.Right} className="pp-dot" />}
     </div>
   );
 });
 const nodeTypes = { step: Step };
 
-export default function PipeCanvas({ doc, at, picked, onPick, onMove, onLink, look, centerRef }) {
+export default function PipeCanvas({ doc, at, counts, picked, onPick, onMove, onLink, look, centerRef }) {
   const [nodes, setNodes, onNodesChange] = useNodesState([]), flow = useReactFlow(), dragging = useRef(false), host = useRef(null), docNow = useRef(doc);
   useEffect(() => { docNow.current = doc; });
   useEffect(() => { centerRef.current = () => { const r = host.current.getBoundingClientRect(); return flow.screenToFlowPosition({ x: r.left + r.width / 2 - BOX_W / 2, y: r.top + r.height / 3 }); }; }, [centerRef, flow]);
   useEffect(() => {
     if (dragging.current) return;
-    setNodes(old => doc.nodes.map(n => ({ ...(old.find(o => o.id === n.id) || {}), id: n.id, type: 'step', position: { x: n.x, y: n.y }, width: BOX_W, data: { node: n, info: at[n.id], picked: picked === n.id, onPick } })));
-  }, [doc.nodes, at, picked, onPick, setNodes]);
+    setNodes(old => doc.nodes.map(n => ({ ...(old.find(o => o.id === n.id) || {}), id: n.id, type: 'step', position: { x: n.x, y: n.y }, width: BOX_W, data: { node: n, info: at[n.id], count: counts?.[n.id], picked: picked === n.id, onPick } })));
+  }, [doc.nodes, at, counts, picked, onPick, setNodes]);
   useEffect(() => { const t = setTimeout(() => flow.fitView({ padding: ROOM, maxZoom: 1 }), 60); return () => clearTimeout(t); }, [flow]);
   useEffect(() => {                                        // 새 상자나 고른 상자가 화면 밖이면 찾아간다
     if (!look) return undefined;

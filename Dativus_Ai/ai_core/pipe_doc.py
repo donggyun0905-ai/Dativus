@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -31,10 +31,17 @@ class Schedule(BaseModel):
     start: str = Field("2026-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class Sample(BaseModel):
+    """사람이 고친 예시 데이터 (글 그대로). 안 고친 표는 화면이 만든다"""
+    day: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    tables: dict[str, Annotated[list[dict[str, Annotated[str, Field(max_length=500)]]], Field(max_length=50)]] = Field(default_factory=dict, max_length=60)
+
+
 class Doc(BaseModel):
     nodes: list[Node] = Field(default_factory=list, max_length=60)
     edges: list[Edge] = Field(default_factory=list, max_length=120)
     schedule: Schedule = Field(default_factory=Schedule)
+    sample: Sample | None = None
 
     @model_validator(mode="after")
     def whole(self):
@@ -48,4 +55,4 @@ class Doc(BaseModel):
         return self
 
     def plain(self) -> dict:
-        return self.model_dump(by_alias=True)
+        return self.model_dump(by_alias=True, exclude={"sample"} if self.sample is None else None)

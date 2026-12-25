@@ -3,24 +3,34 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import PipeCanvas from '../components/pipe/PipeCanvas';
 import CodePane from '../components/pipe/CodePane';
+import RunTray from '../components/pipe/RunTray';
 import StepPane from '../components/pipe/StepPane';
 import { usePipeDoc } from '../hooks/usePipeDoc';
 import * as P from '../utils/pipe';
 import { slugOf, toCode } from '../utils/pipeCode';
+import * as R from '../utils/pipeRun';
 import { zip } from '../utils/zip';
 import './erdEditor.css';
 import './pipeEditor.css';
 
 const SAVED = { saved: '저장됨', dirty: '저장 대기', saving: '저장 중…', offline: '저장 못 함', conflict: '다른 창에서 고침', missing: '없는 파이프라인' };
+const TRAY = 'pipe-tray', wantTray = () => { try { return localStorage.getItem(TRAY) !== 'off'; } catch { return true; } };
 const GROUPS = ['가져오기', '다듬기', '저장'];
 
 export default function PipeEditorPage() {
   const { id } = useParams(), navigate = useNavigate();
   const d = usePipeDoc(id), { doc, edit, say, undo, redo } = d;
-  const [pick, setPick] = useState(''), [look, setLook] = useState(null), [showCode, setShowCode] = useState(true);
+  const [pick, setPick] = useState(''), [look, setLook] = useState(null), [showCode, setShowCode] = useState(true), [tray, setTray] = useState(wantTray);
   const centerRef = useRef(null);
   const { at, order } = useMemo(() => (doc ? P.shape(doc) : { at: {}, order: [] }), [doc]);
   const code = useMemo(() => (doc ? toCode(d.title, doc) : null), [doc, d.title]);
+  // ── 예시 데이터로 돌려 보기 ──
+  const day = doc ? R.sampleDay(doc) : '';
+  const raw = useMemo(() => (doc && tray ? R.samplesOf(doc) : null), [doc, tray]);
+  const read = useMemo(() => (raw ? R.readSample(doc, raw) : null), [doc, raw]);
+  const run = useMemo(() => (read ? R.rehearse(doc, read.sources, R.parse('date', day)) : null), [doc, read, day]);
+  const openTray = (on) => { setTray(on); try { localStorage.setItem(TRAY, on ? 'on' : 'off'); } catch { /* 기억 못 해도 된다 */ } };
+  const setSample = (change, tag) => edit(x => ({ ...x, sample: { day: null, tables: {}, ...x.sample, ...change(x.sample) } }), tag);
   const node = doc?.nodes.find(n => n.id === pick), nameOf = (n) => n.name || P.brief(n) || P.KINDS[n.kind].name;
 
   useEffect(() => {
@@ -71,20 +81,23 @@ export default function PipeEditorPage() {
         <button onClick={redo} disabled={!d.canRedo} title="Ctrl+Y">다시</button>
         <button onClick={() => { edit(P.arrange); setLook({ all: true }); }} disabled={doc.nodes.length < 2}>자리 정리</button>
         <button onClick={() => setShowCode(v => !v)} aria-pressed={showCode}>코드 {showCode ? '숨기기' : '보기'}</button>
+        <button onClick={() => openTray(!tray)} aria-pressed={tray}>예시 데이터 {tray ? '숨기기' : '보기'}</button>
         <button onClick={files} disabled={!doc.nodes.length}>파일로 받기</button>
         <span className={`ed-status ${d.status} pp-status`} role="status">{SAVED[d.status]}{d.status === 'offline' && <button onClick={d.retry}>다시 저장</button>}</span>
       </header>
       {d.status === 'conflict' && <p className="ed-bar bad" role="alert">다른 창에서 먼저 고쳤어요. <button onClick={() => d.settle(false)}>그쪽 것 불러오기</button><button onClick={() => d.settle(true)}>지금 이 화면 것으로 저장</button></p>}
       <div className="pp-palette">{GROUPS.map(g => <div key={g} role="group" aria-label={g}><span>{g}</span>{Object.entries(P.KINDS).filter(([, k]) => k.group === g).map(([k, v]) => <button key={k} title={v.hint} onClick={() => add(k)}>+ {v.name}</button>)}</div>)}</div>
-      <div className={`ed-body pp-body${showCode ? '' : ' wide'}`}>
+      <div className={`ed-body pp-body${showCode ? '' : ' wide'}${tray ? ' trayed' : ''}`}>
         {showCode && <CodePane code={code} picked={pick} />}
         <section className="ed-mid" aria-label="파이프라인 그림">
           <div className="ed-canvas">
-            <ReactFlowProvider><PipeCanvas doc={doc} at={at} picked={pick} onPick={setPick} onMove={move} onLink={link} look={look} centerRef={centerRef} /></ReactFlowProvider>
+            <ReactFlowProvider><PipeCanvas doc={doc} at={at} counts={run?.at} picked={pick} onPick={setPick} onMove={move} onLink={link} look={look} centerRef={centerRef} /></ReactFlowProvider>
             {!doc.nodes.length && <div className="ed-blank"><p>어디서 가져올지부터 놓아 주세요.</p><button className="ed-main" onClick={() => add('table')}>+ DB 표 읽기</button><button onClick={() => edit(x => ({ ...P.sample(x.schedule.start), schedule: x.schedule }))}>예시 넣어 보기: 날짜별 매출</button></div>}
             {d.notice && <p key={d.notice.at} className={`ed-toast${d.notice.bad ? ' bad' : ''}`} role={d.notice.bad ? 'alert' : 'status'}>{d.notice.text}<button onClick={() => say('')} aria-label="닫기">×</button></p>}
           </div>
         </section>
+        {tray && doc.nodes.length > 0 && <RunTray doc={doc} at={at} node={node} run={run} raw={raw} sources={read.sources} bad={read.bad} day={day} edited={!!doc.sample} onPick={setPick} onClose={() => openTray(false)}
+          onDay={d2 => setSample(() => ({ day: d2 }), 'day')} onRows={(key, rows) => setSample(old => ({ tables: { ...old?.tables, [key]: rows } }), `rows:${key}`)} onReset={() => edit(x => Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'sample')))} />}
         <aside className="ed-right">
           {node ? <StepPane key={node.id} node={node} risky={P.wipesPast(doc, node.id)} info={at[node.id]} input={Object.fromEntries(Object.entries(at[node.id].from).map(([p, f]) => [p, at[f]?.cols || []]))}
             before={Object.entries(at[node.id].from).map(([port, f]) => ({ port, id: f, name: nameOf(doc.nodes.find(n => n.id === f)) }))}
