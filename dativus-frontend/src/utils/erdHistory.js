@@ -1,10 +1,10 @@
-// 편집 되돌리기 (순수 함수). 상태 {past, now, next}, now = {sql, spots, extra(메모·묶음)}
+// 편집 되돌리기 (순수 함수). 상태 {past, now, next}, now는 ERD면 {sql, spots, extra}, 파이프라인이면 {doc}
 const KEEP = 200;
 export const start = (now) => ({ past: [], now, next: [], tag: '' });
 
 /** tag가 같고 바로 이어진 고침(글자 하나하나 치기)은 한 번에 되돌려지게 묶는다 */
 export function commit(h, now, tag = '') {
-  if (now.sql === h.now.sql && now.spots === h.now.spots && now.extra === h.now.extra) return h;
+  if (Object.keys(now).every(k => now[k] === h.now[k])) return h;
   const join = tag && tag === h.tag && h.past.length;
   return { past: join ? h.past : [...h.past, h.now].slice(-KEEP), now, next: [], tag };
 }

@@ -5,6 +5,7 @@ import ErdCanvas from '../components/erd/ErdCanvas';
 import SqlPane from '../components/erd/SqlPane';
 import Inspector from '../components/erd/Inspector';
 import ReviewPane from '../components/erd/ReviewPane';
+import ExportMenu from '../components/erd/ExportMenu';
 import FindBox from '../components/erd/FindBox';
 import TidyPane from '../components/erd/TidyPane';
 import SayPane from '../components/erd/SayPane';
@@ -181,7 +182,7 @@ export default function ErdEditorPage() {
         <button onClick={redo} disabled={!e.canRedo || !!trial} title="Ctrl+Y">다시</button>
         <button disabled={!!trial} onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model, notes)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
         <button onClick={() => setShowSql(v => !v)} aria-pressed={showSql}>SQL {showSql ? '숨기기' : '보기'}</button>
-        <button onClick={copy}>SQL 복사</button>
+        <ExportMenu title={e.title} sql={sql} model={model} spots={e.spots} extra={extra} notes={notes} broken={e.errors.length > 0} disabled={!!trial} onCopy={copy} say={say} />
         <FindBox model={model} extra={extra} disabled={!!trial} onGo={found} />
         <span className={`ed-status ${e.status}`} role="status">{SAVED[e.status]}{e.status === 'offline' && <button onClick={e.retry}>다시 저장</button>}</span>
       </header>
