@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 
-MAX_TABLES, MAX_COLUMNS = 40, 60
+LIST_TABLES = 15                                 # 이보다 많으면 채팅에 표를 하나하나 적지 않는다
+MAX_TABLES, MAX_COLUMNS = 200, 120
 MAKE_TABLES, MAKE_COLUMNS = (3, 7), (2, 6)       # 모델에게 맡길 때
 
 _WORD = r"(?:\bERD\b|이알디|(?:테이블|DB|디비|데이터베이스|데이터\s*베이스)\s*(?:관계도|설계도|구조도|다이어그램)|개체\s*관계도)"
@@ -41,11 +42,31 @@ _FK_RE = re.compile(rf"FOREIGN\s+KEY\s*(?:{_NAME}\s*)?\(([^)]+)\)\s*REFERENCES\s
 _REF_RE = re.compile(rf"\bREFERENCES\s+{_QNAME}\s*(?:\(([^)]+)\))?", re.I)
 _ALTER_RE = re.compile(rf"ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?{_QNAME}\s+([^;]*)", re.I)
 _UNIQUE_INDEX_RE = re.compile(rf"CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:{_NAME}\s+)?ON\s+{_QNAME}\s*(?:USING\s+\w+\s*)?\(([^()]+)\)", re.I)
+_INDEX_RE = re.compile(rf"CREATE\s+(?:UNIQUE\s+)?(?:(?:NON)?CLUSTERED\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:{_NAME}\s+)?ON\s+(?:ONLY\s+)?{_QNAME}\s*(?:USING\s+\w+\s*)?\((.+?)\)\s*(;|$|WHERE[^;]*|INCLUDE|WITH|TABLESPACE|\n)", re.I | re.S)
 _CONSTRAINT_RE = re.compile(rf"^(?:CONSTRAINT\s+{_NAME}\s+)?(PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|KEY|INDEX|FULLTEXT|SPATIAL|EXCLUDE|LIKE)\b", re.I)
 
 
 def _bare(name: str) -> str:
-    return name.strip().strip("`\"[]").strip()
+    return name.strip().strip("`\"'[]").strip()
+
+
+def snake(name: str) -> str:
+    """StudentId → student_id. 이름 짓는 방식이 달라도 같은 규칙으로 보게."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).lower()
+
+
+_NOTE_RE = re.compile(rf"^\s*,?\s*({_NAME})\s+[A-Za-z][^\n]*?(?:--\s*|/\*\s*|\bCOMMENT\s+')([^\n]*?)(?:\*/|'|$)", re.I)
+
+
+def _notes(sql: str) -> dict[tuple[str, str], str]:
+    """(표, 칸) → 옆에 적은 설명 (`status VARCHAR(10), -- HOLD / SOLD`)."""
+    out, table = {}, ""
+    for line in sql.split("\n"):
+        if m := _CREATE_RE.search(line + "("):
+            table = _bare(m.group(1)).lower()
+        elif table and (n := _NOTE_RE.match(line)):
+            out[(table, _bare(n.group(1)).lower())] = n.group(2).strip()
+    return out
 
 
 def _strip_comments(sql: str) -> str:
@@ -90,11 +111,12 @@ def _split(body: str) -> list[str]:
 
 def parse_ddl(sql: str) -> dict:
     """{tables: [{name, label, columns: [{name, type, pk, fk, unique, check}], uniques: [[칸…]]}], relations: [{from, column, to, guess}]}"""
+    notes = _notes(sql or "")
     sql = _strip_comments(sql or "")
     tables, rels = [], []
     for m in list(_CREATE_RE.finditer(sql))[:MAX_TABLES]:
         name = _bare(m.group(1))
-        cols, pk, uniques, checks = [], set(), [], ""
+        cols, pk, uniques, checks, indexes, joint = [], set(), [], "", [], set()
         names = lambda s: [_bare(re.sub(r"\s+(ASC|DESC)$|\(\d+\)$", "", x.strip(), flags=re.I)) for x in s.split(",")]
         for part in _split(_body(sql, m.end())[0]):
             part = re.sub(r"\s+", " ", part)
@@ -104,12 +126,14 @@ def parse_ddl(sql: str) -> dict:
                     pk |= {_bare(re.sub(r"\s+(ASC|DESC)$", "", x.strip(), flags=re.I)) for x in k.group(1).split(",")}
                 elif re.search(r"\bUNIQUE\b", part, re.I) and (k := re.search(r"\(((?:[^()]|\(\d+\))*)\)", part)):
                     uniques.append(names(k.group(1)))
+                elif kind in ("KEY", "INDEX") and (k := re.search(r"\(((?:[^()]|\(\d+\))*)\)", part)):
+                    indexes.append(names(k.group(1)))
                 elif kind == "CHECK":
                     checks += " " + part
                 elif kind == "FOREIGN KEY" and (f := _FK_RE.search(part)):
-                    rels += [{"from": name, "column": _bare(x), "to": _bare(f.group(2)), "guess": False} for x in f.group(1).split(",")[:1]]
+                    rels.append(_fk(name, f, joint))
                 continue
-            cm = re.match(rf"({_NAME})\s*([A-Za-z]\w*(?:\s+(?:VARYING|PRECISION|UNSIGNED))?\s*(?:\([^)]*\))?)?", part, re.I)
+            cm = re.match(rf"({_NAME}|'\w+')\s*([A-Za-z]\w*(?:\s+(?:VARYING|PRECISION|UNSIGNED))?\s*(?:\([^)]*\))?)?", part, re.I)
             if not cm or len(cols) >= MAX_COLUMNS:
                 continue
             col = _bare(cm.group(1))
@@ -120,15 +144,27 @@ def parse_ddl(sql: str) -> dict:
                 rels.append({"from": name, "column": col, "to": _bare(r.group(1)), "guess": False})
             ty = re.sub(r"\s+", "", cm.group(2) or "").upper()
             cols.append({"name": col, "type": ty, "unique": bool(re.search(r"\bUNIQUE\b", rest, re.I)),
-                         "check": bool(re.search(r"\bCHECK\b", rest, re.I)) or ty.startswith("ENUM")})
+                         "check": bool(re.search(r"\bCHECK\b", rest, re.I)) or ty.startswith("ENUM"),
+                         "notnull": bool(re.search(r"\bNOT\s+NULL\b", rest, re.I)), "blank": bool(re.search(r"\bDEFAULT\s+(?:N?'')", part, re.I)),
+                         "note": " ".join([notes.get((name.lower(), col.lower()), ""), *re.findall(r"'([^']*)'", part)])})
         for c in cols:
-            c["pk"] = c["name"] in pk
+            c["pk"] = c["name"] in pk or c["name"].lower() in {k.lower() for k in pk}
+            c["joint"] = c["name"].lower() in joint
+            if inside := re.search(rf"(?<!\w){re.escape(c['name'])}\"?\s+IN\s*\(([^)]*)\)", checks, re.I):
+                c["note"] += " " + inside.group(1)
             c["check"] = c["check"] or bool(re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", checks, re.I))
         if cols:
-            tables.append({"name": name, "label": "", "columns": cols, "uniques": uniques})
+            tables.append({"name": name, "label": "", "columns": cols, "uniques": uniques, "indexes": indexes, "plain": list(indexes), "partial": []})
+    pieces = {_bare(m.group(1)).lower() for m in re.finditer(rf"ATTACH\s+PARTITION\s+{_QNAME}", sql, re.I)}      # 나눠 담은 조각은 표 하나다
+    tables = [t for t in tables if t["name"].lower() not in pieces]
     for m in _ALTER_RE.finditer(sql):
         for f in _FK_RE.finditer(m.group(2)):
-            rels.append({"from": _bare(m.group(1)), "column": _bare(f.group(1).split(",")[0]), "to": _bare(f.group(2)), "guess": False})
+            joint: set[str] = set()
+            rels.append(_fk(_bare(m.group(1)), f, joint))
+            for t in tables:
+                if joint and t["name"].lower() == rels[-1]["from"].lower():
+                    for c in t["columns"]:
+                        c["joint"] = c["joint"] or c["name"].lower() in joint
         if k := re.search(r"PRIMARY\s+KEY\s*\(([^()]+)\)", m.group(2), re.I):      # pg_dump는 기본 키를 표 밖에 따로 적는다
             keys = {_bare(x).lower() for x in k.group(1).split(",")}
             for t in tables:
@@ -142,8 +178,28 @@ def parse_ddl(sql: str) -> dict:
     for m in _UNIQUE_INDEX_RE.finditer(sql):
         for t in tables:
             if t["name"].lower() == _bare(m.group(1)).lower():
-                t["uniques"].append([_bare(x) for x in m.group(2).split(",")])
-    return _finish(tables, rels)
+                # Oracle은 조건을 CASE로 적는다: (CASE WHEN status = 'APPROVED' THEN reservation_id END)
+                t["uniques"].append([_bare(re.sub(r"^.*\bTHEN\s+(\w+)\s+END\s*$", r"\1", x.strip(), flags=re.I | re.S)) for x in m.group(2).split(",")])
+    for m in _INDEX_RE.finditer(sql):
+        for t in tables:
+            if t["name"].lower() == _bare(m.group(1)).lower():
+                part = m.group(3).upper().startswith("WHERE") or re.search(r"\bCASE\b", m.group(2), re.I)
+                t["partial" if part else "indexes"].append(re.findall(r"\w+", m.group(2) + (m.group(3) if part else "")))
+                t["plain"] += [] if part or re.match(r"CREATE\s+UNIQUE", m.group(0), re.I) else [t["indexes"][-1]]
+    done = _finish(tables, rels)
+    done["dropped"] = max(0, len(_CREATE_RE.findall(sql)) - MAX_TABLES)
+    done["mysql"] = bool(re.search(r"\bENGINE\s*=\s*InnoDB|AUTO_INCREMENT|`", sql, re.I))
+    done["postgres"] = bool(re.search(r"\b(?:BIG)?SERIAL\b|\bJSONB\b|gen_random_uuid|uuid_generate|\bTIMESTAMPTZ\b|USING\s+btree|\bCREATE\s+TYPE\b", sql, re.I))
+    return done
+
+
+def _fk(table: str, m, joint: set) -> dict:
+    """FOREIGN KEY 절 → 관계 하나. 여러 칸을 묶은 것은 부모의 이름이 든 칸(seat_id → seat)을 대표로 적고, 묶인 칸을 joint에 담는다."""
+    cols, to = [_bare(x) for x in m.group(1).split(",")], _bare(m.group(2))
+    if len(cols) > 1:
+        joint |= {c.lower() for c in cols}
+    main = next((c for c in cols if _singular(to) in snake(c)), cols[0])
+    return {"from": table, "column": main, "to": to, "guess": False}
 
 
 def _singular(name: str) -> str:
@@ -182,6 +238,11 @@ def _finish(tables: list[dict], rels: list[dict]) -> dict:
             if c["fk"] or not m or not re.search(r"_id$|[a-z]Id$", c["name"]):
                 continue
             to = by_single.get(_singular(re.sub(r"_$", "", m.group(1))))
+            if not to:                       # 이름은 달라도 다른 표의 기본 키와 똑같은 칸 (session_id → auth_session.session_id)
+                same = [] if re.search(r"event|message|trace|request", c["name"].lower()) else [x for x in tables if [k["name"].lower() for k in x["columns"] if k.get("pk")] == [c["name"].lower()]]
+                to = same[0] if len(same) == 1 and c["name"].lower() != "id" else None
+            if c.get("joint"):
+                continue
             if to and to is not t:
                 c["fk"] = to["name"]
                 out.append({"from": t["name"], "column": c["name"], "to": to["name"], "guess": True})
@@ -322,7 +383,14 @@ def answer(erd: dict, from_sql: bool, review: str = "", improved: list[str] = ()
     tables, rels = erd["tables"], erd["relations"]
     label = {t["name"]: t["label"] for t in tables}
     lines = [f"테이블 {len(tables)}개, 관계 {len(rels)}개로 ERD를 그렸어요. 오른쪽 캔버스에서 볼 수 있어요.", ""]
-    for t in tables:
+    if erd.get("dropped"):
+        lines += [f"표가 많아서 앞의 {MAX_TABLES}개만 읽었어요. 나머지 {erd['dropped']}개는 나눠서 붙여 넣어 주세요.", ""]
+    big = len(tables) > LIST_TABLES                  # 큰 설계는 목록 대신, 많이 이어진 표만
+    if big:
+        links = {t["name"]: sum(t["name"] in (r["from"], r["to"]) for r in rels) for t in tables}
+        hubs = sorted(links, key=lambda n: -links[n])[:5]
+        lines += [f"가장 많이 이어진 표: {', '.join(f'**{_say(n, label[n])}** {links[n]}곳' for n in hubs)}", "", "캔버스에서 “크게 보기”를 누르고 표를 누르면, 그 표와 이어진 것만 도드라져 보여요."]
+    for t in [] if big else tables:
         up = [r["to"] for r in rels if r["from"] == t["name"]]
         lines.append(f"- **{_say(t['name'], t['label'])}**" + (f" → {', '.join(_say(u, label[u]) for u in dict.fromkeys(up))}" if up else ""))
     if any(r["guess"] for r in rels):

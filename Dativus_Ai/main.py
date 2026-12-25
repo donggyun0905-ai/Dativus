@@ -389,7 +389,7 @@ async def chat_with_ai_stream(
             "user_id": user_id,
             "is_private": body.is_private,
             "history": mask_history(body.history),   # 활동 기록 답은 외부 LLM으로 보내지 않는다
-            "table_sql": body.table_sql if len(body.table_sql or "") <= 40000 else "",
+            "table_sql": body.table_sql if len(body.table_sql or "") <= 200000 else "",
             "force_agent": body.force_agent or "",
             "custom_agent_name": body.target_agent_name or "",
             "custom_agent_prompt": body.target_agent_prompt or "",

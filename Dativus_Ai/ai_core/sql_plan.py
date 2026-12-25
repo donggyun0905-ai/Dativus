@@ -20,6 +20,7 @@ class Db(NamedTuple):
     cols: dict[str, dict[str, str]]          # 표 → {칸: 타입}
     keys: dict[str, str]                     # 표 → 기본 키
     links: dict[tuple[str, str], str]        # (자식 표, 칸) → 부모 표
+    notes: dict[tuple[str, str], str] = {}   # (표, 칸) → 설명·정해진 값 (HOLD / SOLD)
 
     def up(self, table: str) -> list[tuple[str, str]]:
         """이 표가 가리키는 [(칸, 부모)]"""
@@ -29,13 +30,66 @@ class Db(NamedTuple):
 def read(ddl: str) -> Db | None:
     e = erd.parse_ddl(ddl)
     cols = {t["name"]: {c["name"]: (c.get("type") or "").upper() for c in t["columns"]} for t in e["tables"]}
-    keys = {t["name"]: next((c["name"] for c in t["columns"] if c.get("pk")), "id" if "id" in cols[t["name"]] else "") for t in e["tables"]}
+    pks = {t["name"]: [c["name"] for c in t["columns"] if c.get("pk")] for t in e["tables"]}
+    keys = {t: ks[0] if len(ks) == 1 else "id" if "id" in cols[t] else "" for t, ks in pks.items()}      # 여러 칸을 묶은 키는 한 줄을 가리키는 칸이 없다
     links = {(r["from"], r["column"]): r["to"] for r in e["relations"] if r["to"] in cols and r["from"] != r["to"]}
     for t in cols:                           # start_station_id → stations 처럼 앞에 말이 붙은 것
         for c in cols[t]:
             if c.endswith("_id") and (t, c) not in links and (to := next((p for p in cols if p != t and re.search(rf"(?:^|_){re.escape(erd._singular(p))}_id$", c)), "")):
                 links[(t, c)] = to
-    return Db(cols, keys, links) if cols and all(keys.values()) else None
+    links = {k: p for k, p in links.items() if keys[p]}
+    notes = {(t["name"], c["name"]): f"{c.get('note', '')} {c.get('type', '') if (c.get('type') or '').startswith('ENUM') else ''}" for t in e["tables"] for c in t["columns"]}
+    return Db(cols, keys, links, notes) if cols and any(keys.values()) else None
+
+
+# 흔한 낱말은 모델에게 묻지 않고 표 이름과 맞춘다. 표 이름의 마지막 낱말만 본다 (member_device는 회원이 아니다)
+_WORD = {"회원": "member user customer", "사용자": "user member", "이용자": "user member", "고객": "customer client user member", "손님": "customer client guest user member", "학생": "student", "선생님": "teacher", "교사": "teacher", "교수": "professor instructor", "강사": "instructor teacher",
+         "환자": "patient", "의사": "doctor", "직원": "employee staff", "사원": "employee", "상품": "product item goods", "제품": "product", "주문": "order", "결제": "payment", "리뷰": "review", "댓글": "comment", "게시글": "post article", "글": "post article", "좋아요": "like",
+         "가게": "store shop restaurant", "매장": "store shop", "식당": "restaurant", "지점": "branch store", "창고": "warehouse", "노선": "route line", "열차": "train", "기차": "train", "역": "station", "대여소": "station", "정류장": "stop station", "자전거": "bike bicycle", "차량": "vehicle car", "대여": "rental loan",
+         "예약": "reservation booking appointment", "예매": "booking reservation ticket", "티켓": "ticket", "영화": "movie film", "극장": "theater cinema", "책": "book", "도서": "book", "저자": "author", "작가": "author", "과목": "subject course", "강의": "course lecture", "수강": "enrollment", "부서": "department", "팀": "team",
+         "카테고리": "category", "분류": "category", "배달": "delivery", "라이더": "rider", "호텔": "hotel", "객실": "room", "방": "room", "쿠폰": "coupon", "회사": "company", "프로젝트": "project", "취소": "cancellation refund", "환불": "refund", "대기": "waitlist"}
+# 상태를 말하는 낱말 → 상태 칸의 값
+_STATE = {"확정": r"CONFIRM", "취소": r"CANCEL", "완료": r"COMPLET|DONE|FINISH", "승인": r"APPROV", "실패": r"FAIL", "만료": r"EXPIR", "환불": r"REFUND", "대기": r"PENDING|WAIT", "배송": r"SHIP|DELIVER", "반납": r"RETURN", "거절": r"REJECT|DENI", "판매": r"SOLD"}
+
+
+def known(word: str, db: Db) -> str:
+    """이 낱말이 가리키는 표. 딱 하나로 정해질 때만."""
+    for en in _WORD.get(word, "").split():
+        hit = [t for t in db.cols if re.fullmatch(rf"(?:tbl_|t_)?{en}", erd._singular(erd.snake(t)))]
+        if len(hit) == 1:
+            return hit[0]
+    return ""
+
+
+def mentioned(q: str, db: Db) -> list[str]:
+    """부탁에 나온 낱말 가운데 표가 하나로 정해지는 것들 (나온 순서대로)."""
+    out = []
+    for token in re.findall(r"[가-힣]+", q.split("\n테이블")[0]):
+        word = next((w for w in sorted(_WORD, key=len, reverse=True) if token.startswith(w)), "")
+        if word and (t := known(word, db)):
+            out.append(t)
+    return list(dict.fromkeys(out))
+
+
+def focus(q: str, db: Db) -> Db:
+    """표가 많으면 부탁과 관계있는 것만 남긴다: 나온 표, 그 사이의 길, 바로 옆 표. 모델이 덜 헷갈리고 몇 배 빠르다."""
+    seeds = mentioned(q, db)
+    if len(db.cols) <= 12 or not seeds:
+        return db
+    keep = set(seeds)
+    for a in seeds:
+        for b in seeds:
+            keep |= {s[1] for s in _path(db, a, b, True) or _path(db, a, b) or []}
+    if len(keep) < 6:
+        keep |= {t for (t, _), p in db.links.items() if p in seeds} | {p for (t, _), p in db.links.items() if t in seeds}
+    said = q.split("\n테이블")[0].lower()
+    keep |= {t for t in db.cols if re.search(rf"\b{re.escape(t.lower())}\b", said, re.A)}
+    return Db({t: c for t, c in db.cols.items() if t in keep}, {t: k for t, k in db.keys.items() if t in keep}, {k: p for k, p in db.links.items() if k[0] in keep and p in keep}, {k: n for k, n in db.notes.items() if k[0] in keep})
+
+
+def states(q: str) -> list[tuple[str, str]]:
+    """"확정된 예약" → [(확정, CONFIRM)]"""
+    return [(w, pat) for w, pat in _STATE.items() if re.search(rf"{w}(?:된|한|\s*상태|인)\s", q.split("\n테이블")[0])]
 
 
 # ── 무엇을 부탁했나 (코드가 정하는 것) ───────────────────────
@@ -122,14 +176,22 @@ def schema(db: Db, kind: str, query: str = "", skip: str = "") -> dict:
     p: dict[str, dict]
     if kind == "aggregate":
         by = _by(query)
+        said = re.search(r"([가-힣]+?)(?:별|마다)(?:로)?(?:\s|$)", _head(query))
+        fixed = known(said.group(1), db) if said and by == "any" else ""
         tally = any(fn == "개수" for _, fn in wanted(query))      # "가게별 평균 별점"을 별점별로 나누지 않게
-        groups = _choice(times if by == "day" and times else [*(t for t in tables if t != skip), *(c for c in plain if c not in times and (tally or c not in numbers))]) if by else _choice([NONE])
-        p = {"무엇별": groups, **{f"{i}. {said}": _choice(tables if fn == "개수" else numbers or tables) for i, (said, fn) in enumerate(wanted(query), 1)}}
+        groups = _choice([fixed]) if fixed and fixed != skip else _choice(times if by == "day" and times else [*(t for t in tables if t != skip), *(c for c in plain if c not in times and (tally or c not in numbers))]) if by else _choice([NONE])
+        def counted(phrase: str) -> list[str]:
+            """"취소 건수"의 취소처럼 표가 정해지는 말이고, 나누는 표에서 내려갈 수 있을 때만 그 표로 정한다."""
+            t = next(iter(mentioned(phrase, db)), "")
+            return [t] if t and t != fixed and (not by or fixed and _path(db, fixed, t, True)) else tables
+        p = {"무엇별": groups, **{f"{i}. {said}": _choice(counted(said) if fn == "개수" else numbers or tables) for i, (said, fn) in enumerate(wanted(query), 1)}}
         if re.search(r"곱하|×|\*", query.split("\n테이블")[0]):
             p["곱할칸"] = _choice(numbers, [NONE])
         p |= {"기간칸": _choice(times, [NONE]), "조건": filters}
     elif kind == "missing":
-        p = {"찾을것": _choice(tables), "없는것": _choice(tables), "기간칸": _choice(times, [NONE])}
+        two = mentioned(query, db)
+        pair = two if len(two) == 2 else tables
+        p = {"찾을것": _choice(pair), "없는것": _choice(pair), "기간칸": _choice(times, [NONE])}
     elif kind == "latest":
         p = {"무엇별": _choice(tables), "뽑을것": _choice(tables), "시각칸": _choice(times, [NONE])}
     else:
@@ -161,14 +223,14 @@ def prompt(query: str, db: Db, kind: str, span) -> tuple[str, str]:
 
 # ── 조립 ──────────────────────────────────────────────────────
 
-def _path(db: Db, a: str, b: str) -> list[tuple[str, str, str, bool]] | None:
+def _path(db: Db, a: str, b: str, down_only: bool = False) -> list[tuple[str, str, str, bool]] | None:
     """a에서 b까지 가장 짧은 길 [(지금 표, 다음 표, 잇는 칸, 내려가나)]. 내려가면 줄이 늘어날 수 있다."""
     seen, todo = {a}, [(a, [])]
     while todo:
         here, way = todo.pop(0)
         if here == b:
             return way
-        steps = [(p, c, False) for c, p in db.up(here)] + [(t, c, True) for (t, c), p in db.links.items() if p == here]
+        steps = [(p, c, False) for c, p in db.up(here) if not down_only] + [(t, c, True) for (t, c), p in db.links.items() if p == here]
         for to, c, down in sorted(steps, key=lambda s: not s[2]):
             if to not in seen:
                 seen.add(to)
@@ -197,12 +259,15 @@ class _Build:
     def __init__(self, db: Db, query: str, span):
         self.db, self.q, self.span = db, query.split("\n테이블")[0], span
         self.a = _aliases(db)
+        self.unsaid: list[str] = []              # 부탁에는 있는데 SQL에 못 넣은 조건
 
     def col(self, ref: str) -> str:
         t, c = ref.split(".", 1)
         return f"{self.a[t]}.{c}"
 
     def key(self, t: str) -> str:
+        if not self.db.keys[t]:
+            raise ValueError(t)                # 한 줄을 가리킬 칸이 없는 표: 조립하지 않는다
         return f"{self.a[t]}.{self.db.keys[t]}"
 
     def show(self, t: str) -> list[str]:
@@ -239,6 +304,15 @@ class _Build:
             if number and not re.fullmatch(r"-?\d+(?:\.\d+)?", v):
                 continue
             out.append((t, f"{self.col(f['칸'])} {f['비교']} " + (v if number else "'" + v.replace("'", "''") + "'")))
+        for word, pat in states(self.q):       # "확정된" → 가장 가까운 상태 칸의 CONFIRMED
+            fits = [(len(w), t, c, v.group(0)) for (t, c), note in self.db.notes.items() if re.search(r"status|state", erd.snake(c)) and (v := re.search(rf"\b\w*(?:{pat})\w*\b", note)) and (w := _path(self.db, target, t)) is not None]
+            if any(re.search(pat, c, re.I) for _, c in out):
+                continue
+            if fits and sum(f[0] == min(fits)[0] for f in fits) == 1:
+                _, t, c, v = min(fits)
+                out.append((t, f"{self.a[t]}.{c} = '{v}'"))
+            else:
+                self.unsaid.append(word)
         if self.span:
             ref = plan.get("기간칸") or NONE
             if ref == NONE:                    # 기간을 말했는데 칸을 안 골랐으면, 시각 칸이 하나뿐일 때만 그것
@@ -294,7 +368,7 @@ class _Build:
             if times != NONE and times.split(".")[0] != t:
                 return None
             body = f"{self.a[t]}.{c}" + (f" * {self.col(times)}" if times != NONE else "") if c else ""
-            name = {"개수": f"{erd._singular(t)}_count", "합계": f"total_{c}" if times == NONE else "total_amount", "평균": f"avg_{c}", "최대": f"max_{c}", "최소": f"min_{c}"}[m["계산"]]
+            name = {"개수": f"{erd._singular(t)}_count", "합계": (c if c.startswith("total") else f"total_{c}") if times == NONE else "total_amount", "평균": f"avg_{c}", "최대": f"max_{c}", "최소": f"min_{c}"}[m["계산"]]
             parts.append({"fn": fn[m["계산"]], "t": t, "body": body, "name": name})
         if not parts:
             return None
@@ -319,7 +393,7 @@ class _Build:
         groups = [h.split(" AS ")[0] for h in heads]
         if by == NONE and len({p["t"] for p in parts}) > 1:
             return None
-        ways = {p["t"]: _path(self.db, base, p["t"]) for p in parts}
+        ways = {p["t"]: (lambda w: _path(self.db, base, p["t"]) if w is None else w)(_path(self.db, base, p["t"], True)) for p in parts}      # 묶은 것 아래로 내려가는 길이 먼저
         for i, (said, _) in enumerate(asked):      # "받은 좋아요": 내가 누른 것이 아니라 내 글에 달린 것
             if re.search(r"받은|달린", said) and whole and len(ways[parts[i]["t"]] or []) == 1:
                 via = [[*w, (o, parts[i]["t"], c, True)] for o in self.db.cols if o not in (base, parts[i]["t"]) and (w := _path(self.db, base, o)) and len(w) == 1 and w[0][3] for (t, c), p in self.db.links.items() if t == parts[i]["t"] and p == o]
@@ -344,7 +418,7 @@ class _Build:
             picks = []
             for p in parts:
                 many = p["t"] != deepest or extra and any(s[3] for s in extra)
-                picks.append(f"COUNT({'DISTINCT ' if many else ''}{self.key(p['t'])}) AS {p['name']}" if p["fn"] == "COUNT" and (longest or by != NONE) else f"COUNT(*) AS {p['name']}" if p["fn"] == "COUNT" else f"{'COALESCE(' if zero else ''}{p['fn']}({p['body']}){', 0)' if zero else ''} AS {p['name']}")
+                picks.append(f"COUNT({'DISTINCT ' if many else ''}{self.key(p['t']) if many or self.db.keys[p['t']] else self.a[p['t']] + '.' + ways[p['t']][-1][2]}) AS {p['name']}" if p["fn"] == "COUNT" and (longest or by != NONE) else f"COUNT(*) AS {p['name']}" if p["fn"] == "COUNT" else f"{'COALESCE(' if zero else ''}{p['fn']}({p['body']}){', 0)' if zero else ''} AS {p['name']}")
             lines = [f"FROM {base} {self.a[base]}"]
             for i, s in enumerate(longest):
                 left = zero or i >= first
@@ -406,6 +480,7 @@ class _Build:
         who, what = plan["찾을것"], plan["없는것"]
         if _path(self.db, who, what) and not self._linked(who, what) and self._linked(what, who):
             who, what = what, who               # 거꾸로 골랐으면 바로잡는다: 달린 쪽이 없는 것
+            plan["찾을것"], plan["없는것"] = who, what
         inner, where = self._linked(who, what), self.wheres(plan, what)
         if who == what or inner is None or where is None or any(t != what for t, _ in where):
             return None
@@ -421,7 +496,7 @@ class _Build:
             when = next((f"{what}.{c}" for c, ty in self.db.cols[what].items() if _TIME.search(ty)), "")
         down = "" if re.search(r"처음|첫", self.q) else " DESC"
         cols = ", ".join(self.db.cols[what])
-        order = ", ".join(f"{c}{down}" for c in ([when.split(".")[1]] if when else []) + [self.db.keys[what]])
+        order = ", ".join(f"{c}{down}" for c in ([when.split(".")[1]] if when else []) + [k for k in [self.db.keys[what]] if k])
         return f"SELECT {cols}\nFROM (\n  SELECT {cols}, ROW_NUMBER() OVER (PARTITION BY {link} ORDER BY {order}) AS rn\n  FROM {what}\n) ranked\nWHERE rn = 1"
 
     def list(self, plan: dict) -> str | None:
@@ -463,6 +538,9 @@ def reading(query: str, kind: str, plan: dict) -> str:
 def build(query: str, db: Db, kind: str, plan: dict, span) -> str | None:
     """고른 빈칸 → SQL. 이 틀로 표현하지 못하면 None."""
     try:
-        return getattr(_Build(db, query, span), kind)(plan)
+        b = _Build(db, query, span)
+        sql = getattr(b, kind)(plan)
+        plan["못넣음"] = list(dict.fromkeys(b.unsaid))
+        return sql
     except (KeyError, ValueError, AttributeError, TypeError):
         return None

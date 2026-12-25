@@ -32,7 +32,7 @@ def wants(query: str) -> bool:
     """조회 SQL을 짜 달라는 말인가. 고치기·설명·다른 언어의 코드는 코딩 담당이 한다."""
     q = query or ""
     said = re.sub(r"CREATE\s+TABLE[\s\S]*?\)\s*;", " ", q, flags=re.I)
-    return 6 <= len(q) <= 6000 and bool(_SQL.search(said)) and bool(_MAKE.search(said)) and not _NOT.search(re.sub(r"\w+\s*\([^()]*\)", " ", said)) and not sr._WORK.search(said)
+    return len(q) >= 6 and len(said) <= 2000 and bool(_SQL.search(said)) and bool(_MAKE.search(said)) and not _NOT.search(re.sub(r"\w+\s*\([^()]*\)", " ", said)) and not sr._WORK.search(said)
 
 
 # ── 재료: 표와 날짜 ───────────────────────────────────────────
@@ -334,6 +334,8 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
                     row.append(None if re.search(r"^(?:end|return|cancel|delet|deliver|finish)", n) and i % 3 == 0 else f"{when} 09:30:00")
                 elif ty.startswith("DATE") or n.endswith("date"):
                     row.append(str(when))
+                elif re.match(r"CHAR\(1\)", ty):
+                    row.append("YN"[i % 2])
                 elif re.match(r"(?:BIG|SMALL|TINY)?INT|DEC|NUM|FLOAT|DOUBLE|REAL|SERIAL|BIGSERIAL", ty):
                     row.append((i * 37) % 9 * 1000 + 500)
                 elif ty.startswith("BOOL"):
@@ -343,7 +345,9 @@ def _fake(ddl: str, span) -> list[tuple[str, list[str], list[tuple]]]:
                 else:
                     row.append(f"{n}{i % 4}")
             rows.append(tuple(row))
-        out.append((t["name"], [c["name"] for c in t["columns"]], rows))
+        first = {c["name"].lower(): i for i, c in reversed(list(enumerate(t["columns"])))}      # 같은 칸을 두 번 적은 표
+        keep = sorted(first.values())
+        out.append((t["name"], [t["columns"][i]["name"] for i in keep], [tuple(r[i] for i in keep) for r in rows]))
     return out
 
 
@@ -404,6 +408,8 @@ def gaps(query: str, sql: str, ddl: str, span) -> list[str]:
     if (m := re.search(r"(?:상위|top|많은|높은|큰)\s*(?:순\S*\s*)?(\d{1,3})\s*(?:명|개|건|곳|위)?|(\d{1,3})\s*(?:위까지|등까지)", query, re.I)) and (n := m.group(1) or m.group(2)):
         if not any(l.this == n for l in tree.find_all(exp.Literal)):
             out.append(f"{n}개만 뽑는 조건(ORDER BY … DESC LIMIT {n})이 없어요")
+    if re.search(r"\S(?:별|마다)(?:로)?\s", sql_plan._head(query)) and not tree.find(exp.Group, exp.Window):
+        out.append("'~별'로 나누라고 했는데 나누지 않았어요. GROUP BY가 필요해요")
     if _all(query) and not any((j.side or "").upper() in ("LEFT", "RIGHT", "FULL") for j in tree.find_all(exp.Join)) and tree.find(exp.Join):
         out.append("하나도 없는 쪽도 나와야 하니 LEFT JOIN을 쓰고, 기간 같은 조건은 ON에 넣으세요")
     return out
@@ -424,6 +430,20 @@ def _left_out(tree, ddl: str, query: str) -> str:
         return ""
     other = next((a for (x, a), _ in s.edges.items() if x == h), "")
     return f"{f'`{s.names[other]}`가' if other else '이어진 자료가'} 하나도 없는 `{s.names[h]}`는 결과에 안 나와요. 0으로라도 보고 싶으면 “없는 것도 0으로”라고 말해 주세요." if other else ""
+
+
+def _mixed_states(tree, ddl: str) -> str:
+    """금액을 더하는 표에 상태 칸이 있는데 거르지 않았으면, 실패·취소한 것까지 더해진다."""
+    tables = sr._schema(ddl)
+    for s in _selects(tree, ddl):
+        for agg in sr._own_aggs(s.sel):
+            homes = {s.home(c) for c in agg.find_all(exp.Column)} if isinstance(agg, exp.Sum) else set()
+            t = s.table(next(iter(homes))) if len(homes) == 1 and "" not in homes else None
+            col = next((c for c in t["columns"] if re.search(r"^(?:status|state)$|_status$", erd.snake(c["name"]))), None) if t else None
+            if col and tables and not any(x.name.lower() == col["name"].lower() and s.home(x) in homes for x in tree.find_all(exp.Column)):
+                values = " / ".join(re.findall(r"\b[A-Z][A-Z_]{2,}\b", col.get("note", "")))[:80]
+                return f"`{t['name']}`에는 `{col['name']}` 칸이 있어요{f' ({values})' if values else ''}. 실패하거나 취소한 것까지 더해지면 안 되면 조건을 말해 주세요. (예: “승인된 것만”)"
+    return ""
 
 
 # ── 이어 붙이기 ───────────────────────────────────────────────
@@ -458,7 +478,7 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
     db = sql_plan.read(ddl) if ddl else None
     if fill is None or db is None:
         return None
-    kind = sql_plan.intent(query)
+    db, kind = sql_plan.focus(query, db), sql_plan.intent(query)
     sql, skip = None, ""
     for _ in range(2):
         try:
@@ -517,10 +537,14 @@ def answer(query: str, best: dict, ddl: str, span, guess: str = "") -> str:
         lines += ["이 SQL은 여기서 돌려 보지 못했어요. 실제 DB에서 한 번 확인해 주세요.", ""]
     notes = []
     tree = sr.parse(best["sql"])[0][0]
+    for word in (best.get("plan") or {}).get("못넣음", []):
+        notes.append(f"**“{word}” 조건은 넣지 못했어요.** 상태 칸에 어떤 값이 들어가는지 몰라서예요. `WHERE 상태칸 = '값'`을 더해 주세요.")
     if best.get("reading"):
         notes.append(f"이렇게 읽었어요: {best['reading']}. 다르면 말해 주세요.")
     if span:
         notes.append(f"{span[0]}은 {span[1]}부터 {span[2] - dt.timedelta(days=1)}까지로 봤어요.")
+    if mixed := _mixed_states(tree, ddl or guess):
+        notes.append(mixed)
     if left := _left_out(tree, ddl or guess, query):
         notes.append(left)
     if guess:

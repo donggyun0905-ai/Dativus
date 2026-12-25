@@ -50,7 +50,7 @@ def test_one_line_and_broken_sql():
     assert len(erd.parse_ddl(one)["relations"]) == 1
     assert erd.parse_ddl("CREATE TABLE a (id INT, name")["tables"][0]["columns"][0]["name"] == "id"
     assert erd.parse_ddl("CREATE TABLE")["tables"] == []
-    assert len(erd.parse_ddl("CREATE TABLE t%d (id INT);" * 0 + "".join(f"CREATE TABLE t{i} (id INT);" for i in range(99)))["tables"]) == erd.MAX_TABLES
+    assert len(erd.parse_ddl("CREATE TABLE t%d (id INT);" * 0 + "".join(f"CREATE TABLE t{i} (id INT);" for i in range(250)))["tables"]) == erd.MAX_TABLES
 
 
 MODEL = {"tables": [

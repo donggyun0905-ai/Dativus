@@ -1,4 +1,4 @@
-const LIMIT = 40000;   // Dativus_Ai/main.py의 table_sql 길이 제한과 같다
+const LIMIT = 200000;   // Dativus_Ai/main.py의 table_sql 길이 제한과 같다
 
 /** SQL을 물을 때, 앞 대화에서 내가 붙여 넣은 CREATE TABLE. 대화 기록은 400자로 잘려 가서 따로 온전히 보낸다. 없으면 빈 글자 */
 export function tableSql(messages, query) {

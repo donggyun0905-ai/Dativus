@@ -159,3 +159,52 @@ def test_exam_questions_all_come_here():
             c = json.loads(line)
             assert w.wants(c["query"]), c["query"]
             assert w.run(c["reference"], w.ddl_of(c["query"]), w.period(c["query"], DAY))["rows"], c["id"]      # 정답이 0줄이면 맞았는지 알 수 없다
+
+
+RAIL = """CREATE TABLE route (route_id NUMBER PRIMARY KEY, route_name VARCHAR2(50));
+CREATE TABLE train (train_id NUMBER PRIMARY KEY, route_id NUMBER REFERENCES route(route_id));
+CREATE TABLE reservation (reservation_id NUMBER PRIMARY KEY, train_id NUMBER REFERENCES train(train_id), total_amount NUMBER(10),
+  status VARCHAR2(12) -- HOLD / CONFIRMED / CANCELED
+);
+"""
+
+
+def test_common_words_and_states_are_matched_by_code():
+    """12/25: "노선별 확정된 예약"을 열차별로 읽고 '확정된'을 말없이 빠뜨렸다."""
+    q = "노선별 확정된 예약의 총 금액을 구하는 SQL 짜줘"
+    form = sp.schema(sp.read(RAIL), "aggregate", q)
+    assert form["properties"]["무엇별"]["enum"] == ["route"]
+    said = sp.wanted(q)[0][0]
+    got = w.write(q, never, RAIL, today=DAY, fill=lambda *_: json.dumps({"무엇별": "route", f"1. {said}": "reservation.total_amount", "기간칸": "없음", "조건": []}, ensure_ascii=False))
+    assert "status = 'CONFIRMED'" in got["sql"] and "AS total_amount" in got["sql"]
+
+
+def test_a_condition_left_out_is_said():
+    ddl = RAIL.replace(" -- HOLD / CONFIRMED / CANCELED", "")
+    q = "노선별 확정된 예약의 총 금액을 구하는 SQL 짜줘"
+    got = w.write(q, never, ddl, today=DAY, fill=lambda *_: json.dumps({"무엇별": "route", f"1. {sp.wanted(q)[0][0]}": "reservation.total_amount", "기간칸": "없음", "조건": []}, ensure_ascii=False))
+    assert "“확정” 조건은 넣지 못했어요" in got["answer"]
+
+
+def test_big_designs_are_narrowed_to_what_was_asked():
+    ddl = RAIL + "CREATE TABLE cancellation (cancel_id NUMBER PRIMARY KEY, reservation_id NUMBER REFERENCES reservation(reservation_id), canceled_at TIMESTAMP);\n" + "".join(f"CREATE TABLE other{i} (id INT PRIMARY KEY, name TEXT);\n" for i in range(20))
+    db = sp.read(ddl)
+    small = sp.focus("노선별 확정된 예약의 총 금액을 구하는 SQL 짜줘", db)
+    assert {"route", "train", "reservation"} <= set(small.cols) and not any(t.startswith("other") for t in small.cols)
+    assert sp.focus("이상한 부탁 SQL 짜줘", db) is db
+    form = sp.schema(db, "aggregate", "이번 달 취소 건수를 구하는 SQL 짜줘")
+    assert form["properties"]["1. 취소 건수"]["enum"] == ["cancellation"]
+
+
+def test_goes_down_the_tree_even_if_a_side_road_is_shorter():
+    """노선 → 열차 → 예약보다 노선 → 기점역 → 예약이 짧지만, 역으로 돌아가면 뜻이 다르다."""
+    ddl = "CREATE TABLE station (station_id INT PRIMARY KEY); " + RAIL.replace("route_name VARCHAR2(50)", "origin_station_id INT REFERENCES station(station_id)").replace("train_id NUMBER REFERENCES train(train_id), total", "train_id NUMBER REFERENCES train(train_id), from_station_id INT REFERENCES station(station_id), total")
+    db = sp.read(ddl)
+    plan = {"무엇별": "route", "1. 예약 수": "reservation", "기간칸": "없음", "조건": []}
+    assert "JOIN train" in sp.build("노선별 예약 수 구하는 SQL 짜줘", db, "aggregate", plan, None) and "station s" not in sp.build("노선별 예약 수 구하는 SQL 짜줘", db, "aggregate", plan, None)
+
+
+def test_summing_over_mixed_states_is_pointed_out():
+    q = "노선별 예약의 총 금액을 구하는 SQL 짜줘"
+    fill = lambda *_: json.dumps({"무엇별": "route", f"1. {sp.wanted(q)[0][0]}": "reservation.total_amount", "기간칸": "없음", "조건": []}, ensure_ascii=False)
+    assert "HOLD / CONFIRMED / CANCELED" in w.write(q, never, RAIL, today=DAY, fill=fill)["answer"]
