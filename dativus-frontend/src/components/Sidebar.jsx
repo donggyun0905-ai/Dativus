@@ -659,6 +659,7 @@ export default function Sidebar({
       }}>
         <DatiLaunchButton />
         <button className="sb-training" onClick={() => navigate('/erd')}>ERD 그리기</button>
+        <button className="sb-training" onClick={() => navigate('/pipes')}>파이프라인 그리기</button>
         <button className="sb-training" onClick={() => navigate('/training')}>학습 자료 고르기</button>
         <button
           onClick={() => navigate('/mypage')}

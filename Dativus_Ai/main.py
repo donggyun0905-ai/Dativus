@@ -1310,6 +1310,59 @@ async def training_export(token_payload: dict = Depends(verify_token)):
     return Response(text, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
+# 파이프라인 그리기 (dativus-frontend/src/pages/PipeEditorPage.jsx). 저장만 한다. 코드는 화면이 만들고, 서버는 그 코드를 돌리지 않는다
+from ai_core.pipe_doc import Doc as _PipeShape
+from database import pipe_store as _pipe_store
+
+
+class PipeDoc(BaseModel):
+    title: str = Field("새 파이프라인", max_length=80)
+    doc: _PipeShape = Field(default_factory=_PipeShape)
+
+
+class PipeSave(PipeDoc):
+    version: int = Field(ge=1)
+
+
+@app.get("/api/v1/assistant/pipes")
+async def pipe_list(token_payload: dict = Depends(verify_token)):
+    return {"items": await asyncio.to_thread(_pipe_store.listing, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/pipes")
+@limiter.limit("30/minute")
+async def pipe_create(request: Request, body: PipeDoc, token_payload: dict = Depends(verify_token)):
+    try:
+        return await asyncio.to_thread(_pipe_store.create, _helper_user(token_payload), body.title.strip() or "새 파이프라인", body.doc.plain())
+    except _pipe_store.Full:
+        raise HTTPException(status_code=409, detail=f"파이프라인은 {_pipe_store.MAX_DOCS}개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
+
+
+@app.get("/api/v1/assistant/pipes/{doc_id}")
+async def pipe_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    if not (doc := await asyncio.to_thread(_pipe_store.get, _helper_user(token_payload), str(doc_id))):
+        raise HTTPException(status_code=404, detail="없는 파이프라인이에요.")
+    return doc
+
+
+@app.put("/api/v1/assistant/pipes/{doc_id}")
+async def pipe_save(doc_id: uuid.UUID, body: PipeSave, token_payload: dict = Depends(verify_token)):
+    from fastapi.responses import JSONResponse
+    doc = await asyncio.to_thread(_pipe_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 파이프라인", body.doc.plain(), body.version)
+    if not doc:
+        raise HTTPException(status_code=404, detail="없는 파이프라인이에요.")
+    if "conflict" in doc:
+        return JSONResponse({"detail": "다른 창에서 먼저 고쳤어요.", "now": doc["conflict"]}, status_code=409)
+    return doc
+
+
+@app.delete("/api/v1/assistant/pipes/{doc_id}")
+async def pipe_drop(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_pipe_store.remove, _helper_user(token_payload), str(doc_id)):
+        raise HTTPException(status_code=404, detail="없는 파이프라인이에요.")
+    return {"status": "ok"}
+
+
 # ERD 편집 화면 (dativus-frontend/src/pages/ErdEditorPage.jsx). 원본은 SQL 글, layout은 표의 자리
 class ErdSpot(BaseModel):
     x: float = Field(ge=-1e6, le=1e6)
