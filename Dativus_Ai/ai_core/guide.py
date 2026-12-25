@@ -55,6 +55,7 @@ def answer(is_private: bool = True) -> str:
     items = [f for f in FEATURES if is_private or not f.private]
     lines = ["이런 일을 할 수 있어요. 따옴표 안의 말을 그대로 보내 보세요.", ""]
     lines += [f"- {f.icon} **{f.title}** — “{f.say}”" for f in items]
+    lines += ["", "왼쪽 메뉴에는 직접 그리는 화면도 있어요.", "- **ERD 그리기** — 표를 그리면 SQL이 함께 만들어져요.", "- **파이프라인 그리기** — 데이터를 가져와 다듬고 저장하는 길을 그리면 파이썬·Airflow·dbt 코드가 만들어져요."]
     if not is_private:
         lines += ["", "내 활동 기록처럼 나만 봐야 하는 것은 '개인 공간'에서 물어봐 주세요."]
     return "\n".join(lines)

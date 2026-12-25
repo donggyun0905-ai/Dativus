@@ -49,6 +49,9 @@ test('합칠 때 이름이 겹치면 표시를 붙인다', () => {
   const L = [{ name: 'id', kind: 'int' }, { name: 'name', kind: 'text' }], R = [{ name: 'uid', kind: 'int' }, { name: 'name', kind: 'text' }];
   assert.deepEqual(P.joinNames(L, R, { rightKey: 'uid' }), [{ name: 'name', as: 'right_name', kind: 'text' }]);
 });
+test('원본 표에는 저장할 수 없다', () => {
+  for (const table of ['orders', 'Orders', 'public.orders']) { const d = P.setConf(D, 'n4', { table, mode: 'all' }); assert.match(errors(d, 'n4')[0], /원본/); assert.equal(code(d).includes('DELETE'), false); }
+});
 test('한 표에 두 번 저장하면 알린다', () => {
   const two = P.addNode(D, 'save', { x: 0, y: 0 }, 'n3'), doc = P.setConf(two.doc, two.id, { table: 'Daily_Sales', mode: 'all' });
   assert.match(errors(doc, two.id)[0], /또 있어요/);

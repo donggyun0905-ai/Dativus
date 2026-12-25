@@ -46,6 +46,15 @@ test('사라지는 줄, 달별 묶기, 전부 읽기, 개인정보', () => {
   assert.equal(of(fixed, 'private'), undefined);
   assert.deepEqual(P.shape(fixed).at.n4.errors, []);
 });
+test('아무것도 안 남는 조건, 엉뚱한 중복 기준', () => {
+  const never = P.setConf(D, 'n2', { rules: [{ col: 'status', op: '=', value: 'paid' }, { col: 'status', op: '=', value: 'ready' }] }), f = of(never, 'never');
+  assert.equal(f.level, '위험');
+  assert.deepEqual(P.shape(f.fix(never)).at.n2.errors, []);
+  assert.equal(of(f.fix(never), 'never'), undefined);
+  const a = P.addNode(D, 'dedupe', { x: 0, y: 0 }, 'n1'), coarse = P.setConf(a.doc, a.id, { keys: ['status'] });
+  assert.match(of(coarse, 'coarse').when, /줄로 줄었어요/);
+  assert.equal(of(of(coarse, 'coarse').fix(coarse), 'coarse'), undefined);
+});
 test('빈 키', () => {
   const d = P.setConf(P.dropNode(P.dropNode(D, 'n3'), 'n2'), 'n4', { mode: 'upsert', keys: ['total'] }), f = of(d, 'blank-total');
   assert.match(f.when, /1개/);

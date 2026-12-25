@@ -211,6 +211,10 @@ export function shape(doc) {
     order.push(id);
   };
   doc.nodes.forEach(n => visit(n.id));
+  const plainName = (t) => String(t || '').toLowerCase().replace(/^public\./, ''), read = new Set(doc.nodes.filter(n => n.kind === 'table').map(n => plainName(n.conf.table)));
+  for (const n of doc.nodes) {                               // 원본을 지우거나 덮어쓰는 파이프라인은 코드로 만들지 않는다
+    if (n.kind === 'save' && n.conf.table && read.has(plainName(n.conf.table))) { at[n.id].errors.push(`${n.conf.table}은(는) 읽어 오는 원본 표예요. 원본이 지워질 수 있으니 다른 이름의 표에 저장해 주세요`); at[n.id].ready = false; }
+  }
   const taken = new Set();
   for (const n of doc.nodes) {                               // 한 표에 두 번 저장하면 뒤의 것이 앞의 것을 지운다
     const t = n.kind === 'save' && n.conf.table?.toLowerCase();

@@ -47,6 +47,17 @@ export function review(doc, { at }, run) {
       if (r.op === '!=') add(n, `null-${r.col}`, '제안', `\`${r.col}\`가 빈 줄은 남아 있어요`, `예시에 ${blank}줄 있어요. “${r.value}가 아니다”에는 빈 값도 들어가요.`, 'SQL의 <>는 반대로 빈 줄을 버려요. 어느 쪽이 맞는지 정해 두어야 숫자가 안 엇갈려요.', '빈 줄도 빼요', d => setConf(d, n.id, { rules: [...c.rules, { col: r.col, op: 'notnull', value: '' }] }));
       else add(n, `nullout-${r.col}-${i}`, '제안', `\`${r.col}\`가 빈 줄은 함께 빠져요`, `예시에 ${blank}줄 있어요.`, '빈 값은 어떤 값과 견줘도 맞지 않는 것으로 쳐요.');
     }
+    if (n.kind === 'filter') {
+      const eq = {};
+      c.rules.filter(r => r.op === '=').forEach(r => (eq[r.col] ||= new Set()).add(String(r.value)));
+      const both = Object.entries(eq).find(([, v]) => v.size > 1);
+      if (both) add(n, 'never', '위험', '아무 줄도 남지 않는 조건이에요', `\`${both[0]}\`가 ${[...both[1]].join('이면서 동시에 ')}일 수는 없어요.`, '조건은 모두 맞아야 남아요. 둘 중 하나면 되는 경우에는 “이 가운데 하나”를 쓰세요.', `“${[...both[1]].join(', ')} 가운데 하나”로 바꿔요`, d => setConf(d, n.id, { rules: [...c.rules.filter(r => !(r.col === both[0] && r.op === '=')), { col: both[0], op: 'in', value: [...both[1]].join(', ') }] }));
+    }
+    if (n.kind === 'dedupe' && !c.keys.some(k => /(^|_)id$|Id$|번호|code|uuid|email/i.test(k))) {
+      const s = step(n.id);
+      add(n, 'coarse', '주의', '서로 다른 줄까지 지울 수 있어요', s?.lost.length ? `\`${c.keys.join('`, `')}\`만 같으면 같은 줄로 쳐서, 예시 ${s.seen}줄이 ${s.rows.length}줄로 줄었어요.` : `\`${c.keys.join('`, `')}\`가 같다고 같은 줄은 아닐 수 있어요.`, '중복은 보통 번호(id)가 같은 줄이에요. 상태나 이름이 같은 것은 중복이 아니에요.', ...(cols(at[n.id].from.in).some(x => x.name === 'id') ? ['`id`가 같은 줄만 중복으로 봐요', d => setConf(d, n.id, { keys: ['id'] })] : []));
+    }
+    if (n.kind === 'group') for (const g of c.aggs) if (g.fn === 'mean' && before.some(x => x.kind === 'group' && x.conf.aggs.some(y => y.fn === 'mean' && y.as === g.col))) add(n, `meanmean-${g.as}`, '주의', '평균을 다시 평균 냈어요', '주문이 1건인 날과 100건인 날의 평균을 똑같이 쳐요. 전체 평균과 다른 값이 나와요.', '전체 평균은 합계와 건수를 따로 더한 뒤 나눠야 맞아요.');
     if (n.kind === 'group' && daily.length && c.keys.some(k => k.by === 'month')) add(n, 'month', '위험', '하루치만 읽고 달별로 묶었어요', '그날 하루의 합계가 “이번 달 합계”로 저장돼요.', '달별 합계는 그달 것을 모두 읽어야 맞아요. 날짜별로 저장해 두고, 달별은 그 표를 더해서 만드는 방법이 흔해요.', '날짜별로 묶어요', d => setConf(d, n.id, { keys: c.keys.map(k => (k.by === 'month' ? { ...k, by: 'day', as: k.as === 'month' ? 'day' : k.as } : k)) }));
     if (n.kind === 'group') for (const g of c.aggs) if (g.fn === 'mean') {
       const list = step(at[n.id].from.in)?.rows || [], blank = list.filter(r => r[g.col] === null).length;
