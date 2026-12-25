@@ -1338,6 +1338,42 @@ async def pipe_create(request: Request, body: PipeDoc, token_payload: dict = Dep
         raise HTTPException(status_code=409, detail=f"파이프라인은 {_pipe_store.MAX_DOCS}개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
 
 
+class PipeColumn(BaseModel):
+    name: str = Field(max_length=60)
+    kind: str = Field("text", max_length=8)
+
+
+class PipeTable(BaseModel):
+    name: str = Field(max_length=120)
+    columns: list[PipeColumn] = Field(default_factory=list, max_length=200)
+
+
+class PipeAsk(BaseModel):
+    say: str = Field(min_length=1, max_length=500)
+    tables: list[PipeTable] = Field(default_factory=list, max_length=60)      # 그림에 이미 있는 읽기 상자들
+
+
+@app.post("/api/v1/assistant/pipes/ask")
+@limiter.limit("20/minute")
+async def pipe_ask(request: Request, body: PipeAsk, token_payload: dict = Depends(verify_token)):
+    """말로 그리기. 그림에 있는 표와 내 ERD의 표에서 찾는다. 그린 것을 돌려줄 뿐 저장하지 않는다."""
+    user = _helper_user(token_payload)
+
+    def draw() -> dict:
+        from ai_core import pipe_say, sql_plan
+        from ai_core.nodes import fill_blanks
+        dbs = [pipe_say.tables_as_db([t.model_dump() for t in body.tables])]
+        for item in _erd_store.listing(user)[:10]:
+            if (d := _erd_store.get(user, item["id"])) and len(d["sql"]) < 100_000:
+                dbs.append(pipe_say.folded(sql_plan.read(d["sql"]), d["sql"]))
+        return pipe_say.plan(body.say, [d for d in dbs if d], fill_blanks)
+    try:
+        return await asyncio.to_thread(draw)
+    except Exception as e:
+        print(f"[말로 파이프라인 그리기 실패] {type(e).__name__}")
+        raise HTTPException(status_code=503, detail="지금은 알아듣지 못했어요. 잠시 뒤 다시 해 주세요.")
+
+
 @app.get("/api/v1/assistant/pipes/{doc_id}")
 async def pipe_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
     if not (doc := await asyncio.to_thread(_pipe_store.get, _helper_user(token_payload), str(doc_id))):

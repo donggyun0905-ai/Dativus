@@ -5,6 +5,7 @@
 export const KINDS = {
   table: { name: 'DB 표 읽기', group: '가져오기', inputs: [], hint: 'PostgreSQL 표에서 읽어요' },
   csv: { name: 'CSV 읽기', group: '가져오기', inputs: [], hint: '파일에서 읽어요' },
+  api: { name: '인터넷에서 읽기', group: '가져오기', inputs: [], hint: '공공데이터나 날씨 같은 API에서 JSON을 받아요' },
   filter: { name: '거르기', group: '다듬기', inputs: ['in'], hint: '조건에 맞는 줄만 남겨요' },
   derive: { name: '칸 만들기', group: '다듬기', inputs: ['in'], hint: '계산하거나 날짜만 뽑아 새 칸을 만들어요' },
   join: { name: '합치기', group: '다듬기', inputs: ['left', 'right'], hint: '두 표를 같은 값끼리 옆으로 붙여요' },
@@ -12,11 +13,13 @@ export const KINDS = {
   dedupe: { name: '중복 빼기', group: '다듬기', inputs: ['in'], hint: '같은 것이 여러 줄이면 하나만 남겨요' },
   fill: { name: '빈 값 채우기', group: '다듬기', inputs: ['in'], hint: '비어 있는 칸에 정한 값을 넣어요' },
   select: { name: '칸 고르기', group: '다듬기', inputs: ['in'], hint: '필요한 칸만 남기고 이름을 바꿔요' },
+  check: { name: '검사하기', group: '지키기', inputs: ['in'], hint: '이상한 데이터가 있으면 저장하기 전에 멈춰요' },
   save: { name: '표에 저장', group: '저장', inputs: ['in'], hint: 'PostgreSQL 표에 넣어요' },
 };
 export const TYPES = { int: '정수', num: '소수·돈', text: '글', bool: '예·아니요', date: '날짜', time: '날짜와 시각' };
 export const OPS = { '=': '같다', '!=': '아니다', '>': '크다', '>=': '크거나 같다', '<': '작다', '<=': '작거나 같다', in: '이 가운데 하나', null: '비어 있다', notnull: '비어 있지 않다' };
 export const AGGS = { sum: '더하기', mean: '평균', max: '가장 큰 값', min: '가장 작은 값', count: '줄 수', nunique: '서로 다른 개수' };
+export const TESTS = { notnull: '비어 있지 않다', unique: '겹치지 않는다', min: '이 값 이상이다', max: '이 값 이하다', in: '이 가운데 하나다', rows: '줄이 이만큼은 있다' };
 export const UNITS = { day: '날짜만', month: '달만', year: '연도', hour: '몇 시' };
 export const SAVES = { day: '하루치만 갈아 끼우기', upsert: '있으면 고치고 없으면 넣기', all: '전부 지우고 새로 넣기', append: '그냥 뒤에 붙이기' };
 export const SAVE_WHY = {
@@ -66,13 +69,27 @@ const newColumn = (out, name, kind, err) => {
   if (p) err(p); else if (out.some(c => c.name === name)) err(`${name} 칸이 두 번 나와요`); else out.push({ name, kind });
 };
 
+/** 인터넷 주소: https만, 열쇠는 주소에 적지 못하게 */
+function apiProblems(c) {
+  const out = [], url = String(c.url || ''), holes = url.match(/\{[^}]*\}?/g) || [];
+  if (!/^https?:\/\/[^\s"'\\<>`]+$/.test(url)) out.push('https://로 시작하는 주소를 적어 주세요');
+  if (holes.some(h => !['{day}', '{day8}', '{page}'].includes(h))) out.push('주소의 { } 안에는 day, day8, page만 쓸 수 있어요');
+  if (/[?&](?:[a-z_]*key|[a-z_]*token|secret|password)=(?!\{)[^&]{6,}/i.test(url)) out.push('열쇠(인증키)를 주소에 적지 마세요. 코드에 남아 새어 나가요. 아래 “열쇠”에서 골라 주세요');
+  if (c.path && !/^[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)*$/u.test(c.path)) out.push('목록 자리는 response.body.items처럼 점으로 이어 적어 주세요');
+  if ((c.columns || []).some(x => x.from && !/^[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)*$/u.test(x.from))) out.push('자료 속 이름은 main.temp처럼 점으로 이어 적어 주세요');
+  if (c.auth && c.auth !== 'none' && !/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(c.authName || '')) out.push('열쇠의 이름을 적어 주세요 (예: serviceKey)');
+  return out;
+}
+/** 하루치만 가져오는 상자인가 */
+export const readsDay = (n) => KINDS[n.kind].group === '가져오기' && !!(n.conf.day || /\{day8?\}/.test(n.conf.url || ''));
+
 /** 상자 하나: 들어오는 칸들 → {cols, errors} */
 function pass(node, input) {
   const conf = node.conf || {}, errors = [], err = (t) => { if (t && !errors.includes(t)) errors.push(t); };
   const cols = input.in || [], find = (name, list = cols) => { const c = list.find(x => x.name === name); if (!c) err(name ? `${name} 칸이 앞 단계에 없어요` : '칸을 골라 주세요'); return c; };
   let out = [];
-  if (node.kind === 'table' || node.kind === 'csv') {
-    if (node.kind === 'table') err(tableProblem(conf.table)); else if (!/^[\p{L}\p{N}_./ -]+\.csv$/iu.test(conf.path || '') || /(^|\/)\.\.(\/|$)/.test(conf.path)) err('파일 자리를 data/orders.csv처럼 적어 주세요');
+  if (node.kind === 'table' || node.kind === 'csv' || node.kind === 'api') {
+    if (node.kind === 'table') err(tableProblem(conf.table)); else if (node.kind === 'api') apiProblems(conf).forEach(err); else if (!/^[\p{L}\p{N}_./ -]+\.csv$/iu.test(conf.path || '') || /(^|\/)\.\.(\/|$)/.test(conf.path)) err('파일 자리를 data/orders.csv처럼 적어 주세요');
     for (const c of conf.columns || []) newColumn(out, c.name, c.kind in TYPES ? c.kind : 'text', err);
     if (!out.length) err('읽을 칸을 적어 주세요');
     if (conf.day && !whenLike(find(conf.day, out)?.kind)) err(`${conf.day} 칸은 날짜가 아니라서 하루치를 고를 수 없어요`);
@@ -133,6 +150,19 @@ function pass(node, input) {
     (conf.keys || []).forEach(k => find(k));
     if (conf.latest) find(conf.latest);
     out = cols;
+  } else if (node.kind === 'check') {
+    if (!conf.rules?.length) err('검사할 것을 하나 넣어 주세요');
+    for (const r of conf.rules || []) {
+      if (!(r.test in TESTS)) { err('무엇을 검사할지 골라 주세요'); continue; }
+      if (r.test === 'rows') { const p = valueProblem('int', r.value); if (p || +r.value < 1) err('줄 수는 1 이상의 정수로 적어 주세요'); continue; }
+      const c = find(r.col);
+      if (!c || r.test === 'notnull' || r.test === 'unique') continue;
+      if (r.test === 'in') { if (!listOf(r.value).length) err(`${c.name}: 값을 쉼표로 나눠 적어 주세요`); listOf(r.value).forEach(v => { const p = valueProblem(c.kind, v); if (p) err(`${c.name}: ${p}`); }); continue; }
+      if (c.kind === 'text' || c.kind === 'bool') { err(`${c.name} 칸은 크기를 견줄 수 없어요`); continue; }
+      const p = valueProblem(c.kind, r.value);
+      if (p) err(`${c.name}: ${p}`);
+    }
+    out = cols;
   } else if (node.kind === 'fill') {
     if (!conf.items?.length) err('채울 칸을 하나 넣어 주세요');
     for (const f of conf.items || []) { const c = find(f.col); const p = c && valueProblem(c.kind, f.value); if (p) err(`${c.name}: ${p}`); }
@@ -181,6 +211,10 @@ export function shape(doc) {
     order.push(id);
   };
   doc.nodes.forEach(n => visit(n.id));
+  const plainName = (t) => String(t || '').toLowerCase().replace(/^public\./, ''), read = new Set(doc.nodes.filter(n => n.kind === 'table').map(n => plainName(n.conf.table)));
+  for (const n of doc.nodes) {                               // 원본을 지우거나 덮어쓰는 파이프라인은 코드로 만들지 않는다
+    if (n.kind === 'save' && n.conf.table && read.has(plainName(n.conf.table))) { at[n.id].errors.push(`${n.conf.table}은(는) 읽어 오는 원본 표예요. 원본이 지워질 수 있으니 다른 이름의 표에 저장해 주세요`); at[n.id].ready = false; }
+  }
   const taken = new Set();
   for (const n of doc.nodes) {                               // 한 표에 두 번 저장하면 뒤의 것이 앞의 것을 지운다
     const t = n.kind === 'save' && n.conf.table?.toLowerCase();
@@ -196,12 +230,14 @@ export function brief(n) {
   switch (n.kind) {
     case 'table': return c.table ? `${c.table}${c.day ? ' · 하루치' : ''}` : '';
     case 'csv': return c.columns?.length ? c.path : '';
+    case 'api': return (c.url || '').replace(/^https?:\/\//, '').split(/[/?]/)[0];
     case 'filter': return more(c.rules || [], r => `${r.col} ${r.op === 'in' ? '중' : r.op === 'null' ? '비어 있음' : r.op === 'notnull' ? '있음' : r.op}${['null', 'notnull'].includes(r.op) ? '' : ` ${r.value ?? ''}`}`);
     case 'derive': return more(c.items || [], d => (d.op in UNITS ? `${d.as} = ${d.a}의 ${UNITS[d.op]}` : `${d.as} = ${d.a} ${d.op} ${d.b ?? ''}`));
     case 'join': return c.leftKey ? `${c.leftKey} = ${c.rightKey}` : '';
     case 'group': return c.keys?.length ? `${more(c.keys, k => (k.by ? k.as : k.col))}별 ${more(c.aggs || [], g => g.as)}` : '';
     case 'dedupe': return more(c.keys || [], k => k);
     case 'fill': return more(c.items || [], f => `${f.col} → ${f.value ?? ''}`);
+    case 'check': return more(c.rules || [], r => (r.test === 'rows' ? `${r.value}줄 이상` : `${r.col} ${{ notnull: '안 비었나', unique: '안 겹치나', min: `≥ ${r.value ?? ''}`, max: `≤ ${r.value ?? ''}`, in: '정한 값인가' }[r.test] || ''}`));
     case 'select': return c.items?.length ? `${c.items.length}칸` : '';
     case 'save': return c.table ? `${c.table} · ${SAVES[c.mode] || ''}` : '';
     default: return '';
@@ -211,7 +247,7 @@ export function brief(n) {
 // ── 고치기 ───────────────────────────────────────────────────
 
 const freshId = (nodes) => { let i = nodes.length + 1; while (nodes.some(n => n.id === `n${i}`)) i++; return `n${i}`; };
-const START = { table: { table: '', columns: [], day: '' }, csv: { path: 'data/', columns: [], day: '' }, filter: { rules: [] }, derive: { items: [] }, join: { how: 'left', leftKey: '', rightKey: '' }, group: { keys: [], aggs: [] }, dedupe: { keys: [], latest: '' }, fill: { items: [] }, select: { items: [] }, save: { table: '', mode: 'day', day: '', keys: [] } };
+const START = { table: { table: '', columns: [], day: '' }, csv: { path: 'data/', columns: [], day: '' }, api: { url: 'https://', path: '', auth: 'none', authName: '', columns: [], day: '' }, filter: { rules: [] }, derive: { items: [] }, join: { how: 'left', leftKey: '', rightKey: '' }, group: { keys: [], aggs: [] }, dedupe: { keys: [], latest: '' }, fill: { items: [] }, check: { rules: [] }, select: { items: [] }, save: { table: '', mode: 'day', day: '', keys: [] } };
 
 /** 이 상자의 뒤(또는 앞)에 있는 모든 상자 */
 function reach(doc, id, back = false) {
@@ -224,7 +260,7 @@ export function wipesPast(doc, id) {
   const n = doc.nodes.find(x => x.id === id);
   if (n?.kind !== 'save' || n.conf.mode !== 'all') return false;
   const before = reach(doc, id, true);
-  return doc.nodes.some(x => before.has(x.id) && x.conf.day && KINDS[x.kind].group === '가져오기');
+  return doc.nodes.some(x => before.has(x.id) && readsDay(x));
 }
 
 /** 상자 넣기. after가 있으면 그 상자 뒤에 이어서. 뒤에 이미 하나가 이어져 있으면 그 사이에 끼운다 */
@@ -260,6 +296,17 @@ export function arrange(doc) {
   });
   return moveNodes(doc, Object.fromEntries(order.map(id => [id, { x: col[id] * 310, y: y[id] }])));
 }
+
+/** 이미 있는 선 사이에 상자를 끼운다 (점검의 “고치기”가 쓴다) */
+export function wedge(doc, to, port, kind, conf, name) {
+  const e = doc.edges.find(x => x.to === to && x.port === port), b = doc.nodes.find(n => n.id === to);
+  if (!e) return doc;
+  const id = freshId(doc.nodes), a = doc.nodes.find(n => n.id === e.from), later = new Set([to, ...reach(doc, to)]), room = b.x - a.x >= 600;
+  const node = { id, kind, name, x: a.x + 310, y: a.y, conf: { ...structuredClone(START[kind]), ...conf } };
+  return { ...doc, nodes: [...doc.nodes.map(n => (!room && later.has(n.id) ? { ...n, x: n.x + 310 } : n)), node], edges: [...doc.edges.filter(x => x !== e), { from: e.from, to: id, port: 'in' }, { from: id, to, port }] };
+}
+/** 앞이나 뒤에 있는 상자들 */
+export const around = (doc, id, back) => { const s = reach(doc, id, back); return doc.nodes.filter(n => s.has(n.id)); };
 
 /** 상자 빼기. 앞뒤가 하나씩이면 서로 이어 준다 */
 export function dropNode(doc, id) {

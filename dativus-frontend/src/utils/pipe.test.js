@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from './pipe.js';
+import { toDbt } from './pipeDbt.js';
 import { py, slugOf, toCode } from './pipeCode.js';
 
 const D = P.sample('2026-12-01'), errors = (doc, id) => P.shape(doc).at[id].errors, code = (doc, n = 0) => toCode('t', doc).files[n].text;
@@ -48,6 +49,9 @@ test('합칠 때 이름이 겹치면 표시를 붙인다', () => {
   const L = [{ name: 'id', kind: 'int' }, { name: 'name', kind: 'text' }], R = [{ name: 'uid', kind: 'int' }, { name: 'name', kind: 'text' }];
   assert.deepEqual(P.joinNames(L, R, { rightKey: 'uid' }), [{ name: 'name', as: 'right_name', kind: 'text' }]);
 });
+test('원본 표에는 저장할 수 없다', () => {
+  for (const table of ['orders', 'Orders', 'public.orders']) { const d = P.setConf(D, 'n4', { table, mode: 'all' }); assert.match(errors(d, 'n4')[0], /원본/); assert.equal(code(d).includes('DELETE'), false); }
+});
 test('한 표에 두 번 저장하면 알린다', () => {
   const two = P.addNode(D, 'save', { x: 0, y: 0 }, 'n3'), doc = P.setConf(two.doc, two.id, { table: 'Daily_Sales', mode: 'all' });
   assert.match(errors(doc, two.id)[0], /또 있어요/);
@@ -60,6 +64,7 @@ test('예약', () => {
 });
 test('파일 이름', () => {
   assert.equal(slugOf('Daily Sales!', D), 'daily_sales');
+  assert.equal(slugOf('매일 7시 Sales', D), 'daily_sales');
   assert.equal(slugOf('매출', P.blank('2026-01-01')), 'my_pipeline');
   assert.equal(slugOf('2026 report', D), 'p_2026_report');
   assert.equal(slugOf('import', D), 'p_import');
@@ -78,5 +83,23 @@ test('하루치만 읽고 표를 통째로 비우면 위험', () => {
   assert.equal(P.wipesPast(P.setConf(D, 'n4', { mode: 'all' }), 'n4'), true);
   assert.equal(P.wipesPast(D, 'n4'), false);
   assert.equal(P.wipesPast(P.setConf(P.setConf(D, 'n4', { mode: 'all' }), 'n1', { day: '' }), 'n4'), false);
+});
+test('인터넷에서 읽기: 열쇠는 코드에 남지 않는다', () => {
+  const a = P.addNode(P.blank('2026-12-01'), 'api', { x: 0, y: 0 }), of = (conf) => P.setConf(a.doc, a.id, { columns: [{ name: '기온', kind: 'num', from: 'main.temp' }], ...conf }), bad = (conf) => errors(of(conf), a.id);
+  assert.deepEqual(bad({ url: 'https://x.kr/a?d={day8}&page={page}', path: 'response.body.items' }), []);
+  assert.match(bad({ url: 'https://x.kr/a?serviceKey=abcdef123456' })[0], /열쇠/);
+  for (const url of ['ftp://x', 'https://x.kr/{secret}', 'https://x.kr/"+os.environ', 'x']) assert.ok(bad({ url }).length, url);
+  assert.ok(bad({ url: 'https://x.kr', path: 'a"]b' }).length);
+  const text = code(of({ url: 'https://x.kr/a', auth: 'header', authName: 'Authorization' }));
+  assert.match(text, /"Bearer " \+ os\.environ\["API_KEY"\]/);
+  assert.match(text, /API_KEY=받은 열쇠/);
+  assert.equal(P.wipesPast(P.setConf(P.addNode(of({ url: 'https://x.kr/{day}' }), 'save', { x: 0, y: 0 }, a.id).doc, 'n2', { table: 't', mode: 'all' }), 'n2'), true);
+});
+test('dbt: 값이 dbt 문법이 되지 못하고, 밖에서 가져오는 것은 못 한다고 말한다', () => {
+  const evil = P.setConf(D, 'n2', { rules: [{ col: 'status', op: '=', value: "{{ env_var('DB_PASSWORD') }}' or 1=1 --" }] }), made = toDbt('x', evil);
+  assert.match(made.main, /\{% raw %\}'\{\{ env_var\(''DB_PASSWORD''\) \}\}'' or 1=1 --'\{% endraw %\}/);
+  assert.deepEqual(made.files.map(f => f.name), ['models/daily_sales.sql', 'models/sources.yml', 'dbt_project.yml', 'profiles.yml']);
+  const csv = { ...D, nodes: D.nodes.map(n => (n.id === 'n1' ? { ...n, kind: 'csv', conf: { ...n.conf, path: 'a.csv' } } : n)) };
+  assert.equal(toDbt('x', csv).files.length, 0);
 });
 test('빈 그림도 코드가 된다', () => { assert.match(code(P.blank('2026-01-01')), /return \{\}/); });

@@ -1,5 +1,5 @@
-// 파이프라인 그림 → 파이썬 코드 (순수 함수). 파일 셋: 하는 일(.py), Airflow 예약(_dag.py), 저장할 표(_tables.sql). 이름은 slugOf
-import { AGGS, KINDS, SAVE_WHY, joinNames, listOf, shape } from './pipe.js';
+// 파이프라인 그림 → 파이썬 코드 (순수 함수). 파일: 하는 일(.py), Airflow 예약(_dag.py), 저장할 표(_tables.sql). 이름은 slugOf
+import { AGGS, KINDS, SAVE_WHY, TESTS, joinNames, listOf, shape } from './pipe.js';
 
 /** 파이썬 글자. JSON과 거의 같지만 유니코드 줄바꿈도 막는다 */
 const ODD = new RegExp('[\\u007f-\\u009f\\u2028\\u2029\\ufeff]', 'g');
@@ -8,8 +8,8 @@ const say = (s) => String(s).replace(/\s+/g, ' ').replace(/\\/g, '/').replace(/"
 const list = (names) => `[${names.map(py).join(', ')}]`;
 const RESERVED = new Set('all analyse analyze and any array as asc asymmetric authorization between binary both case cast check collate collation column concurrently constraint create cross current_date current_role current_time current_timestamp current_user default deferrable desc distinct do else end except false fetch for foreign freeze from full grant group having ilike in initially inner intersect into is isnull join lateral leading left like limit localtime localtimestamp natural not notnull null offset on only or order outer overlaps placing primary references returning right select session_user similar some symmetric system_user table tablesample then to trailing true union unique user using variadic verbose when where window with'.split(' '));
 /** SQL 이름. 대문자·한글·예약어면 따옴표로 감싼다 */
-const sq = (n) => (/^[a-z_][a-z0-9_]*$/.test(n) && !RESERVED.has(n) ? n : `"${n}"`), sqTable = (t) => t.split('.').map(sq).join('.');
-const KEYWORDS = new Set('and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with None True False match case type db day text pd os sys run read insert fix_types'.split(' '));
+export const sq = (n) => (/^[a-z_][a-z0-9_]*$/.test(n) && !RESERVED.has(n) ? n : `"${n}"`), sqTable = (t) => t.split('.').map(sq).join('.');
+const KEYWORDS = new Set('and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with None True False match case type db day text pd os sys time requests get_json dig run_between run read insert fix_types'.split(' '));
 
 function literal(kind, value) {
   const v = String(value).trim();
@@ -23,9 +23,9 @@ function literal(kind, value) {
 function names(doc, order) {
   const used = new Set(KEYWORDS), out = {};
   order.forEach((id, i) => {
-    const n = doc.nodes.find(x => x.id === id), t = String(n.conf.table || n.conf.path || '').split(/[./]/).filter(x => x !== 'csv').at(-1) || '';
-    const ascii = t.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''), head = { table: 'read', csv: 'read', save: 'save' }[n.kind];
-    const base = head && ascii ? `${head}_${ascii}` : `${{ table: 'read', csv: 'read', group: 'summarize', dedupe: 'drop_duplicates', fill: 'fill_blanks', select: 'pick_columns', derive: 'add_columns' }[n.kind] || n.kind}_${i + 1}`;
+    const n = doc.nodes.find(x => x.id === id), t = String(n.kind === 'api' ? n.conf.url.replace(/^https?:\/\/|[?].*$/g, '').replace(/\{.*?\}/g, '').split('/')[0].split('.').slice(-2, -1)[0] : n.conf.table || n.conf.path || '').split(/[./]/).filter(x => x !== 'csv').at(-1) || '';
+    const ascii = t.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''), head = { table: 'read', csv: 'read', api: 'read', save: 'save' }[n.kind];
+    const base = head && ascii ? `${head}_${ascii}` : `${{ table: 'read', csv: 'read', api: 'read', group: 'summarize', dedupe: 'drop_duplicates', check: 'check', fill: 'fill_blanks', select: 'pick_columns', derive: 'add_columns' }[n.kind] || n.kind}_${i + 1}`;
     let name = base;
     for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
     used.add(name);
@@ -46,12 +46,38 @@ def fix_types(df, types):
             words = {"true": True, "t": True, "1": True, "y": True, "false": False, "f": False, "0": False, "n": False}
             df[name] = col.astype("string").str.lower().map(words).astype("boolean")
         elif kind in ("date", "time"):
-            if len(col.dropna()) and getattr(col.dropna().iloc[0], "tzinfo", None):
+            some = col.dropna().iloc[0] if len(col.dropna()) else None
+            if isinstance(some, (str, int)):  # 글로 적힌 날짜: 2026-12-24, 20261224, 2026-12-24T00:00:00Z …
+                col = col.map(lambda v: pd.Timestamp(str(v)), na_action="ignore").map(lambda t: t.tz_convert(TZ).tz_localize(None) if t.tzinfo else t, na_action="ignore")
+            elif getattr(some, "tzinfo", None):
                 col = pd.to_datetime(col, utc=True).dt.tz_convert(TZ).dt.tz_localize(None)
             df[name] = pd.to_datetime(col).astype("datetime64[us]")
         else:
             df[name] = col.astype("string")
     return df
+`;
+const API = `
+
+def get_json(url, **more):
+    """자료를 받는다. 잠깐 안 되는 것이면 두 번 더 해 본다. 주소에 든 열쇠가 기록에 남지 않게 오류에는 까닭만 적는다."""
+    for wait in (2, 8, None):
+        try:
+            answer = requests.get(url, timeout=30, **more)
+            if answer.ok:
+                return answer.json()
+            why, again = f"응답 {answer.status_code}", answer.status_code == 429 or answer.status_code >= 500
+        except (requests.RequestException, ValueError) as e:
+            why, again = type(e).__name__, not isinstance(e, ValueError)
+        if wait is None or not again:
+            raise RuntimeError(f"자료를 받지 못했어요: {why}")
+        time.sleep(wait)
+
+
+def dig(item, path):
+    """“a.b”처럼 안쪽에 든 것을 꺼낸다. 없으면 빈 값."""
+    for key in filter(None, path.split(".")):
+        item = item.get(key) if isinstance(item, dict) else None
+    return item
 `;
 const INSERT = `
 
@@ -79,6 +105,18 @@ function body(n, input) {
         : [`df = pd.read_sql(text(${py(sql)}), db)`, `return fix_types(df, ${types})`];
     }
     case 'csv': return [`df = pd.read_csv(${py(c.path)}, usecols=${list(c.columns.map(x => x.name))}, dtype="string", encoding="utf-8-sig")`, `df = fix_types(df, {${c.columns.map(x => `${py(x.name)}: ${py(x.kind)}`).join(', ')}})`, ...(c.day ? [`${inDay(c.day)}  # 하루치만`] : []), `return df[${list(c.columns.map(x => x.name))}]`];
+    case 'api': {
+      const paged = c.url.includes('{page}'), head = c.auth === 'header' ? `, headers={${py(c.authName)}: ${/^authorization$/i.test(c.authName) ? '"Bearer " + ' : ''}os.environ["API_KEY"]}` : c.auth === 'query' ? `, params={${py(c.authName)}: os.environ["API_KEY"]}` : '';
+      const fill = `.replace("{day}", f"{day:%Y-%m-%d}").replace("{day8}", f"{day:%Y%m%d}")`, get = (extra) => `dig(get_json(url${extra}${head}), ${py(c.path || '')}) or []`;
+      return [
+        `url = ${py(c.url)}${/\{day8?\}/.test(c.url) ? fill : ''}`,
+        ...(paged ? ['items = []', 'for page in range(1, 1001):', `    part = ${get('.replace("{page}", str(page))')}`, '    items += [part] if isinstance(part, dict) else part', '    if not part:', '        break  # 빈 쪽이 나오면 끝', 'else:', '    raise RuntimeError("1,000쪽이 넘어요. 주소를 확인해 주세요")'] : [`items = ${get('')}`, 'items = [items] if isinstance(items, dict) else items  # 하나뿐이면 목록이 아닌 곳도 있다']),
+        `rows = [{${c.columns.map(x => `${py(x.name)}: dig(item, ${py(x.from || x.name)})`).join(', ')}} for item in items]`,
+        `df = pd.DataFrame(rows, columns=${list(c.columns.map(x => x.name))}, dtype="object")`,
+        `df = fix_types(df, {${c.columns.map(x => `${py(x.name)}: ${py(x.kind)}`).join(', ')}})`,
+        ...(c.day ? [`${inDay(c.day)}  # 하루치만`] : []), 'return df',
+      ];
+    }
     case 'filter': return [...c.rules.map(r => {
       const k = kind(r.col), v = at(r.col);
       if (r.op === 'null') return `df = df[${v}.isna()]`;
@@ -113,6 +151,11 @@ function body(n, input) {
       ];
     }
     case 'dedupe': return [...(c.latest ? [`df = df.sort_values(${py(c.latest)}, kind="stable", na_position="first")  # 가장 나중 것이 남게`] : []), `return df.drop_duplicates(subset=${list(c.keys)}, keep=${c.latest ? '"last"' : '"first"'})`];
+    case 'check': return ['problems = []', ...c.rules.flatMap(r => {
+      if (r.test === 'rows') return [`if len(df) < ${literal('int', r.value)}:`, `    problems.append(f"줄이 {len(df)}개뿐이에요 (${literal('int', r.value)}개는 있어야 해요)")`];
+      const k = kind(r.col), v = at(r.col), bad = { notnull: `${v}.isna()`, unique: `${v}.duplicated(keep=False) & ${v}.notna()`, min: `(${v} < ${r.test === 'min' ? literal(k, r.value) : ''}).fillna(False)`, max: `(${v} > ${r.test === 'max' ? literal(k, r.value) : ''}).fillna(False)`, in: r.test === 'in' ? `~${v}.isin([${listOf(r.value).map(x => literal(k, x)).join(', ')}]) & ${v}.notna()` : '' }[r.test];
+      return [`bad = int((${bad}).sum())`, 'if bad:', `    problems.append(${py(`${r.col} 칸: “${TESTS[r.test]}”에 어긋나는 줄 `)} + str(bad))`];
+    }), 'if problems:', '    raise ValueError("검사에서 멈췄어요. " + ", ".join(problems))', 'return df'];
     case 'fill': return [`return df.fillna({${c.items.map(f => `${py(f.col)}: ${literal(kind(f.col), f.value)}`).join(', ')}})`];
     case 'select': { const re = c.items.filter(s => s.as && s.as !== s.col); return [`df = df[${list([...new Set(c.items.map(s => s.col))])}]`, re.length ? `return df.rename(columns={${re.map(s => `${py(s.col)}: ${py(s.as)}`).join(', ')}})` : 'return df']; }
     case 'save': {
@@ -131,7 +174,7 @@ const SQL_TYPE = { int: 'BIGINT', num: 'NUMERIC', text: 'TEXT', bool: 'BOOLEAN',
 /** → {files: [{name, text}], left: 코드에서 빠진 상자 수, lines: {상자 id: [첫 줄, 끝 줄]}} */
 export function slugOf(title, doc) {
   const ascii = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50);
-  const a = [ascii(title), ...doc.nodes.filter(n => n.kind === 'save').map(n => ascii(n.conf.table))].find(x => x.length > 2) || 'my_pipeline';
+  const a = [/[^ -~]/.test(title || '') ? '' : ascii(title), ...doc.nodes.filter(n => n.kind === 'save').map(n => ascii(n.conf.table))].find(x => x.length > 2) || 'my_pipeline';
   return /^\d/.test(a) || KEYWORDS.has(a) ? `p_${a}` : a;
 }
 
@@ -140,13 +183,14 @@ export function toCode(title, doc) {
   const f = names(doc, fine), saves = fine.filter(id => nodes[id].kind === 'save'), label = (n) => say(n.name || KINDS[n.kind].name);
   const out = [], lines = {};
   const emit = (text) => out.push(...text.split('\n'));
-  const usesDb = fine.some(id => ['table', 'save'].includes(nodes[id].kind)), hasRead = fine.some(id => ['table', 'csv'].includes(nodes[id].kind));
-  emit(`"""${say(title) || '파이프라인'}\n\n하루치를 처리한다:  python ${slug}.py 2026-12-24   (날짜를 안 적으면 어제)\n필요한 것:  pip install pandas sqlalchemy psycopg2-binary\nDB 주소는 코드에 적지 않고 환경 변수로 준다:  DATABASE_URL=postgresql+psycopg2://사용자:비밀번호@주소/DB\n"""`);
-  emit('import os\nimport sys\n\nimport pandas as pd\nfrom sqlalchemy import create_engine, text\n\nTZ = "Asia/Seoul"  # "하루"를 나누는 기준');
+  const usesDb = fine.some(id => ['table', 'save'].includes(nodes[id].kind)), hasRead = fine.some(id => ['table', 'csv', 'api'].includes(nodes[id].kind)), hasApi = fine.some(id => nodes[id].kind === 'api'), hasKey = fine.some(id => nodes[id].kind === 'api' && (nodes[id].conf.auth || 'none') !== 'none');
+  emit(`"""${say(title) || '파이프라인'}\n\n하루치를 처리한다:  python ${slug}.py 2026-12-24   (날짜를 안 적으면 어제)\n지난 날을 다시 채운다:  python ${slug}.py 2026-11-01 2026-11-30   (하루씩 차례로)\n필요한 것:  pip install pandas sqlalchemy psycopg2-binary${hasApi ? ' requests' : ''}\nDB 주소는 코드에 적지 않고 환경 변수로 준다:  DATABASE_URL=postgresql+psycopg2://사용자:비밀번호@주소/DB\n${hasKey ? 'API 열쇠도 환경 변수로:  API_KEY=받은 열쇠\n' : ''}"""`);
+  emit(`import os\nimport sys\n${hasApi ? 'import time\n' : ''}\nimport pandas as pd\n${hasApi ? 'import requests\n' : ''}from sqlalchemy import create_engine, text\n\nTZ = "Asia/Seoul"  # "하루"를 나누는 기준`);
   if (hasRead) emit(HELPERS.replace(/\n$/, ''));
+  if (hasApi) emit(API.replace(/\n$/, ''));
   if (saves.length) emit(INSERT.replace(/\n$/, ''));
   for (const id of fine) {
-    const n = nodes[id], from = got[id].from, need = KINDS[n.kind].inputs, args = { table: 'db, day', csv: 'day', save: 'db, df, day', join: 'left, right' }[n.kind] || 'df';
+    const n = nodes[id], from = got[id].from, need = KINDS[n.kind].inputs, args = { table: 'db, day', csv: 'day', api: 'day', save: 'db, df, day', join: 'left, right' }[n.kind] || 'df';
     emit('\n');
     const start = out.length + 1;
     emit(`def ${f[id]}(${args}):\n    """${label(n)}${n.kind === 'save' ? `. ${SAVE_WHY[n.conf.mode]}` : ''}"""`);
@@ -161,13 +205,26 @@ export function toCode(title, doc) {
     const v = Object.fromEntries(fine.map((id, i) => [id, `step${i + 1}`]));
     for (const id of fine) {
       const n = nodes[id], from = got[id].from;
-      const args = { table: 'db, day', csv: 'day', save: `db, ${v[from.in]}, day`, join: `${v[from.left]}, ${v[from.right]}` }[n.kind] || v[from.in];
+      const args = { table: 'db, day', csv: 'day', api: 'day', save: `db, ${v[from.in]}, day`, join: `${v[from.left]}, ${v[from.right]}` }[n.kind] || v[from.in];
       emit(`        ${v[id]} = ${f[id]}(${args})  # ${label(n)}`);
     }
     emit(`        return {${saves.map(id => `${py(nodes[id].conf.table)}: ${v[id]}`).join(', ')}}  # 표마다 넣은 줄 수`);
     if (!usesDb) emit('');
   }
-  emit('\n\nif __name__ == "__main__":\n    yesterday = pd.Timestamp.now(TZ).tz_localize(None) - pd.Timedelta(days=1)\n    print(run(sys.argv[1] if len(sys.argv) > 1 else yesterday))\n');
+  emit(`\n\ndef run_between(first, last, url=None):
+    """first부터 last까지 하루씩. 하루가 실패하면 거기서 멈춘다 (앞의 날들은 저장된 채로)."""
+    done = {}
+    for day in pd.date_range(pd.Timestamp(first).normalize(), pd.Timestamp(last).normalize()):
+        done[f"{day:%Y-%m-%d}"] = run(day, url)
+        print(f"{day:%Y-%m-%d}", done[f"{day:%Y-%m-%d}"], flush=True)
+    return done
+
+
+if __name__ == "__main__":
+    yesterday = pd.Timestamp.now(TZ).tz_localize(None) - pd.Timedelta(days=1)
+    first = sys.argv[1] if len(sys.argv) > 1 else yesterday
+    run_between(first, sys.argv[2] if len(sys.argv) > 2 else first)
+`);
   return { files: [{ name: `${slug}.py`, text: out.join('\n') }, { name: `${slug}_dag.py`, text: dag(title, slug, doc.schedule) }, { name: `${slug}_tables.sql`, text: tables(saves.map(id => ({ ...nodes[id].conf, cols: got[id].cols }))) }], left: doc.nodes.length - fine.length, lines };
 }
 
@@ -194,13 +251,17 @@ TZ = "Asia/Seoul"
     catchup=False,  # 켜면 시작 날짜부터 밀린 것을 모두 돌린다
     max_active_runs=1,  # 앞의 것이 끝나기 전에 겹쳐 돌지 않게
     default_args={"retries": 3, "retry_delay": timedelta(minutes=5)},
-    params={"day": Param(None, type=["null", "string"], description="이 날만 다시 처리 (예: 2026-12-24). 비우면 예약대로")},
+    params={  # 지난 날을 다시 채울 때만 적는다. 비우면 예약대로
+        "first": Param(None, type=["null", "string"], format="date", description="이 날부터"),
+        "last": Param(None, type=["null", "string"], format="date", description="이 날까지 (비우면 하루만)"),
+    },
 )
 def pipeline():
     @task
     def days(params=None, dag_run=None):
-        if params["day"]:
-            return [params["day"]]
+        if params["first"]:
+            first, last = pendulum.parse(params["first"]), pendulum.parse(params["last"] or params["first"])
+            return [first.add(days=n).to_date_string() for n in range((last - first).in_days() + 1)]
         now = pendulum.instance(dag_run.logical_date or dag_run.run_after).in_timezone(TZ)
         return [now.subtract(days=n).to_date_string() for n in ${s?.every === 'week' ? 'range(7, 0, -1)' : '(1,)'}]
 

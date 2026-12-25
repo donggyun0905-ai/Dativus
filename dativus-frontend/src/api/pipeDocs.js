@@ -13,4 +13,5 @@ export const listPipes = () => call().then(d => d.items);
 export const createPipe = (body) => call('', 'POST', body);
 export const getPipe = (id) => call(`/${id}`);
 export const savePipe = (id, body) => call(`/${id}`, 'PUT', body);
+export const askPipe = (say, tables) => call('/ask', 'POST', { say, tables });
 export const removePipe = (id) => call(`/${id}`, 'DELETE');
