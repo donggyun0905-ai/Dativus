@@ -5,7 +5,7 @@ import { readDdl } from '../utils/ddlRead';
 import { placeTables, spotKey } from '../utils/erdPlace';
 
 /** 말로 고치기: 부탁 → 할 일 → 미리 보기. 미리 보는 동안 원본은 그대로다 */
-export function useErdSay({ sql, model, spots, say }) {
+export function useErdSay({ sql, model, spots, notes, say }) {
   const [asking, setAsking] = useState(false);
   const [trial, setTrial] = useState(null);
   const turn = useRef(0);
@@ -34,7 +34,7 @@ export function useErdSay({ sql, model, spots, say }) {
     const next = toModel(readDdl(live.sql));
     const moved = { ...Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p])) };
     live.acts.forEach(a => { if (a.op === 'renameTable' && moved[spotKey(a.table)]) moved[spotKey(a.name)] = moved[spotKey(a.table)]; });
-    return { model: next, spots: placeTables(next, moved), fresh: changedParts(model, next), moved };
-  }, [live, model, spots]);
+    return { model: next, spots: placeTables(next, moved, notes), fresh: changedParts(model, next), moved };
+  }, [live, model, spots, notes]);
   return { asking, ask, drop, trial: live, view };
 }

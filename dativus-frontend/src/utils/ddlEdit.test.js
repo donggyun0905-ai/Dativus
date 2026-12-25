@@ -200,6 +200,30 @@ test('달라진 줄', () => {
   assert.deepEqual(d.lineDiff('같다', '같다'), []);
 });
 
+test('표 설명', () => {
+  const note = (sql, t) => model(sql).tables.find(x => x.name === t).note, C = 'CREATE TABLE a (\n  id INT, -- 번호\n  x INT\n);';
+  const one = d.setTableNote(C, 'a', "가게 '회원'").sql;
+  assert.equal(one, "CREATE TABLE a (  -- 가게 '회원'\n  id INT, -- 번호\n  x INT\n);");
+  assert.equal(note(one, 'a'), "가게 '회원'");
+  assert.equal(d.setTableNote(one, 'a', '').sql, C);
+  assert.equal(note(d.dropColumn(one, 'a', 'id').sql, 'a'), "가게 '회원'");             // 첫 칸을 지워도 설명은 남는다
+  assert.equal(note(d.addRelation(`${one}\nCREATE TABLE p (id INT PRIMARY KEY);`, 'a', null, 'p').sql, 'a'), "가게 '회원'");
+  const flat = d.setTableNote('CREATE TABLE a (id INT, x INT);', 'a', '한 줄').sql;
+  assert.deepEqual([note(flat, 'a'), cols(flat, 'a')], ['한 줄', ['id', 'x']]);
+  const up = '-- 회원\nCREATE TABLE u (\n  id INT\n);';
+  assert.equal(note(up, 'u'), '회원');
+  assert.equal(d.setTableNote(up, 'u', '손님').sql, up.replace('회원', '손님'));
+  assert.equal(d.setTableNote(up, 'u', '').sql, 'CREATE TABLE u (\n  id INT\n);');
+  assert.equal(note('-- ===== 결제 =====\nCREATE TABLE u (id INT);', 'u'), '');
+  const said = "CREATE TABLE u (id INT);\nCOMMENT ON TABLE u IS '회원';\n";
+  assert.equal(note(said, 'u'), '회원');
+  assert.match(d.setTableNote(said, 'u', "a'b").sql, /IS 'a''b';/);
+  assert.equal(d.setTableNote(said, 'u', '').sql.includes('COMMENT'), false);
+  const my = "CREATE TABLE `u` (\n  id INT\n) ENGINE=InnoDB COMMENT='회원';";
+  assert.equal(note(my, 'u'), '회원');
+  assert.match(d.setTableNote(my, 'u', '손님').sql, /COMMENT='손님'/);
+});
+
 test('방언 짐작', () => {
   assert.equal(dialectOf(SHOP), 'postgres');
   assert.equal(dialectOf('CREATE TABLE `a` (id INT) ENGINE=InnoDB'), 'mysql');

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import ErdCanvas from '../components/erd/ErdCanvas';
 import SqlPane from '../components/erd/SqlPane';
 import Inspector from '../components/erd/Inspector';
 import ReviewPane from '../components/erd/ReviewPane';
+import FindBox from '../components/erd/FindBox';
+import TidyPane from '../components/erd/TidyPane';
 import SayPane from '../components/erd/SayPane';
 import { useErdDoc } from '../hooks/useErdDoc';
 import { issueKey, useErdReview } from '../hooks/useErdReview';
@@ -14,26 +16,31 @@ import { ISSUE_COLOR } from '../utils/issueColor';
 import * as ddl from '../utils/ddlEdit';
 import { dialectOf } from '../utils/ddlRead';
 import { arrange, spotKey } from '../utils/erdPlace';
+import * as T from '../utils/erdTidy';
 import './erdEditor.css';
 
 const SAVED = { saved: '저장됨', dirty: '저장 대기', saving: '저장 중…', offline: '저장 못 함', conflict: '다른 창에서 고침', missing: '없는 ERD' };
 const free = (names, base) => { const has = new Set(names.map(n => n.toLowerCase())); let n = base; for (let i = 2; has.has(n); i++) n = `${base}${i}`; return n; };
 
-const NOBODY = {}, noop = () => {};
+const NOBODY = {}, noop = () => {}, NOTES = 'erd-notes';
+const readNotes = () => { try { return localStorage.getItem(NOTES) !== 'off'; } catch { return true; } };
 
 export default function ErdEditorPage() {
   const { id } = useParams(), navigate = useNavigate();
-  const e = useErdDoc(id);
+  const [notes, setNotes] = useState(readNotes);
+  const e = useErdDoc(id, notes);
   const [picked, setPicked] = useState({ table: '', column: '', relation: '' });
   const [fitKey, setFitKey] = useState(0);
   const [showSql, setShowSql] = useState(true);
   const [look, setLook] = useState(null);
   const [tab, setTab] = useState('edit');
   const [words, setWords] = useState('');
-  const { edit, say, model, sql, undo, redo, moveTo } = e;
+  const [chosen, setChosen] = useState([]), [choose, setChoose] = useState(null), [groupId, setGroupId] = useState(''), [newMemo, setNewMemo] = useState('');
+  const centerRef = useRef(null);
+  const { edit, say, model, sql, undo, redo, moveTo, extra, setExtra } = e;
   const dialect = useMemo(() => dialectOf(sql), [sql]);
 
-  const pick = useCallback((table, column = '', relation = '') => { setPicked({ table, column, relation }); if (table || relation) setTab('edit'); }, []);
+  const pick = useCallback((table, column = '', relation = '') => { setPicked({ table, column, relation }); setGroupId(''); if (table || relation) setTab('edit'); }, []);
 
   const review = useErdReview(e.ready ? sql : undefined, e.errors.length > 0);
   const [open, skipped] = useMemo(() => {
@@ -42,7 +49,7 @@ export default function ErdEditorPage() {
   }, [review.items, model, e.ignored]);
   const marks = useMemo(() => Object.fromEntries(Object.entries(stageMarks(open.map(f => ({ stage: f.table, level: f.level })))).map(([t, m]) => [t, { ...m, color: ISSUE_COLOR[m.level] }])), [open]);
   // ── 말로 고치기 ──
-  const talk = useErdSay({ sql, model, spots: e.spots, say }), { trial, view } = talk;
+  const talk = useErdSay({ sql, model, spots: e.spots, notes, say }), { trial, view } = talk;
   const after = useErdReview(trial?.sql, !trial);
   const worries = useMemo(() => {
     if (!trial || after.checking) return [];
@@ -57,7 +64,7 @@ export default function ErdEditorPage() {
   };
   useEffect(() => { const t = view && Object.keys(view.fresh)[0]; if (t) setLook({ table: t }); }, [view]);
   const apply = () => {
-    const out = edit(s => ddl.applyActs(s, trial.acts), () => view.moved);
+    const out = edit(s => ddl.applyActs(s, trial.acts), () => view.moved, trial.acts.filter(a => a.op === 'renameTable').map(a => [a.table, a.name]));
     if (!out) return;
     talk.drop();
     setWords('');
@@ -69,6 +76,37 @@ export default function ErdEditorPage() {
   const fix = (f) => {
     const out = edit(s => ddl.applyActs(s, f.acts));
     if (out) { goTo(f.table, f.column); say(out.note || `고쳤어요: ${f.doing.replaceAll('`', '')}. 마음에 안 들면 되돌리기를 누르세요.`); }
+  };
+  // ── 정리: 묶음, 메모, 찾기 ──
+  const group = extra?.groups.find(g => g.id === groupId);
+  const showGroup = (g) => { setPicked({ table: '', column: '', relation: '' }); setTab('edit'); setGroupId(g); };
+  const openGroup = (g) => { const names = T.tablesIn(extra, g, model); showGroup(g); setChoose({ names, show: true }); };
+  const makeGroup = (names) => {
+    if (extra.groups.length >= T.MAX_GROUPS) { say(`묶음은 ${T.MAX_GROUPS}개까지 만들 수 있어요.`, true); return; }
+    const made = T.addGroup(extra, names);
+    setExtra(() => made.extra);
+    showGroup(made.id);
+    setChoose({ names });
+  };
+  const tidyOps = {
+    make: makeGroup, put: (names, g) => { setExtra(x => T.putIn(x, names, g)); if (g) { showGroup(g); setChoose({ names: [...new Set([...T.tablesIn(extra, g, model), ...names])] }); } },
+    group: (change) => setExtra(x => T.setGroup(x, groupId, change)),
+    drop: () => { setExtra(x => T.dropGroup(x, groupId)); setGroupId(''); setChoose({ names: [] }); say('묶음을 없앴어요. 표는 그대로예요.'); },
+    align: (names, how) => moveTo(Object.fromEntries(Object.entries(T.align(model.tables.filter(t => names.includes(t.name)), e.spots, how, notes, model.tables.filter(t => !names.includes(t.name)))).map(([n, p]) => [spotKey(n), p]))),
+    look: (n) => { setChoose({ names: [n] }); goTo(n); setGroupId(''); setTab('edit'); },
+  };
+  const addMemo = () => {
+    if (extra.memos.length >= T.MAX_MEMOS) { say(`메모는 ${T.MAX_MEMOS}개까지 붙일 수 있어요.`, true); return; }
+    const made = T.addMemo(extra, centerRef.current());
+    setExtra(() => made.extra);
+    setNewMemo(made.id);
+  };
+  const memo = useMemo(() => ({ fresh: newMemo, onSave: (m, change) => setExtra(x => T.setMemo(x, m, change)), onDrop: (m) => { setExtra(x => T.dropMemo(x, m)); say('메모를 지웠어요. 되돌리기로 살릴 수 있어요.'); } }), [newMemo, setExtra, say]);
+  const toggleNotes = () => setNotes(v => { try { localStorage.setItem(NOTES, v ? 'off' : 'on'); } catch { /* 기억 못 해도 된다 */ } return !v; });
+  const found = (r) => {
+    if (r.kind === 'group') openGroup(r.id);
+    else if (r.kind === 'memo') setLook({ memo: r.id });
+    else { setChoose({ names: [r.table] }); setGroupId(''); setTab('edit'); goTo(r.table, r.column); }
   };
   // 지워지거나 이름이 바뀐 것을 고른 채로 있지 않게
   const real = useMemo(() => {
@@ -98,10 +136,12 @@ export default function ErdEditorPage() {
     run: (fn) => edit(() => fn(ddl)),
     edit: (fn) => edit(s => fn(s, ddl)),
     renameColumn: (t, c, v) => { const out = edit(s => ddl.renameColumn(s, t, c, v)); if (out) pick(t, v.trim()); return out; },
-    renameTable: (t, v) => { const out = edit(s => ddl.renameTable(s, t, v), spots => { const { [spotKey(t)]: at, ...rest } = spots; return { ...rest, [spotKey(v.trim())]: at }; }); if (out) pick(v.trim()); return out; },
+    renameTable: (t, v) => { const out = edit(s => ddl.renameTable(s, t, v), spots => { const { [spotKey(t)]: at, ...rest } = spots; return { ...rest, [spotKey(v.trim())]: at }; }, [[t, v.trim()]]); if (out) pick(v.trim()); return out; },
     addColumn,
     dropColumn: (t, c) => { if (edit(s => ddl.dropColumn(s, t, c))) { pick(t); say(`${t}의 ${c} 칸을 지웠어요. 되돌리기로 살릴 수 있어요.`); } },
     dropTable: (t) => { const out = edit(s => ddl.dropTable(s, t)); if (out) { pick(''); say(out.note || `${t} 표를 지웠어요. 되돌리기로 살릴 수 있어요.`); } },
+    newGroup: (names) => makeGroup(names),
+    putIn: (names, g) => setExtra(x => T.putIn(x, names, g)),
     dropRelation: (r) => { if (edit(s => ddl.dropRelation(s, r))) pick(''); },
   };
 
@@ -136,11 +176,13 @@ export default function ErdEditorPage() {
         <button onClick={() => navigate('/erd')} aria-label="내 ERD 목록">←</button>
         <input className="ed-name" value={e.title} maxLength={80} aria-label="ERD 이름" onChange={ev => e.setTitle(ev.target.value)} />
         <button className="ed-main" onClick={addTable} disabled={!!trial}>+ 표</button>
+        <button onClick={addMemo} disabled={!!trial}>+ 메모</button>
         <button onClick={undo} disabled={!e.canUndo || !!trial} title="Ctrl+Z">되돌리기</button>
         <button onClick={redo} disabled={!e.canRedo || !!trial} title="Ctrl+Y">다시</button>
-        <button disabled={!!trial} onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
+        <button disabled={!!trial} onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model, notes)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
         <button onClick={() => setShowSql(v => !v)} aria-pressed={showSql}>SQL {showSql ? '숨기기' : '보기'}</button>
         <button onClick={copy}>SQL 복사</button>
+        <FindBox model={model} extra={extra} disabled={!!trial} onGo={found} />
         <span className={`ed-status ${e.status}`} role="status">{SAVED[e.status]}{e.status === 'offline' && <button onClick={e.retry}>다시 저장</button>}</span>
       </header>
       {e.status === 'conflict' && <p className="ed-bar bad" role="alert">다른 창에서 이 ERD를 먼저 고쳤어요. <button onClick={() => e.settle(false)}>그쪽 것 불러오기</button><button onClick={() => e.settle(true)}>지금 이 화면 것으로 저장</button></p>}
@@ -161,9 +203,10 @@ export default function ErdEditorPage() {
           <div className="ed-canvas">
           <ReactFlowProvider>
             <ErdCanvas model={view ? view.model : model} spots={view ? view.spots : e.spots} picked={trial ? NOBODY : real} onPick={trial ? noop : pick} onAdd={trial ? null : addColumn} onLink={trial ? noop : link} fitKey={fitKey} look={look} marks={trial ? NOBODY : marks} fresh={view?.fresh}
-              onMove={m => moveTo(Object.fromEntries(Object.entries(m).map(([n, p]) => [spotKey(n), p])))} />
+              extra={extra} notes={notes} onNotes={toggleNotes} chosen={chosen} onChoose={setChosen} choose={choose} memo={memo} centerRef={centerRef} groupId={groupId} onGroup={openGroup}
+              onMove={(m, memos) => moveTo(Object.fromEntries(Object.entries(m).map(([n, p]) => [spotKey(n), p])), memos)} />
           </ReactFlowProvider>
-          {!model.tables.length && !trial && <div className="ed-blank"><p>아직 표가 없어요.</p><button className="ed-main" onClick={addTable}>+ 첫 표 만들기</button></div>}
+          {!model.tables.length && !extra.memos.length && !trial && <div className="ed-blank"><p>아직 표가 없어요.</p><button className="ed-main" onClick={addTable}>+ 첫 표 만들기</button></div>}
           {e.notice && <p key={e.notice.at} className={`ed-toast${e.notice.bad ? ' bad' : ''}`} role={e.notice.bad ? 'alert' : 'status'}>{e.notice.text}<button onClick={() => say('')} aria-label="닫기">×</button></p>}
           </div>
         </section>
@@ -174,7 +217,7 @@ export default function ErdEditorPage() {
             <button role="tab" aria-selected={tab === 'review'} onClick={() => setTab('review')}>점검 {open.length > 0 && <b>{open.length}</b>}{review.checking && <span className="ed-wait" aria-label="점검 중" />}</button>
           </div>
           {tab === 'review' ? <ReviewPane review={review} open={open} skipped={skipped} broken={e.errors.length > 0} empty={!model?.tables.length} onLook={goTo} onFix={fix}
-            onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : <Inspector model={model} picked={real} dialect={dialect} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</>}</aside>
+            onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : group || chosen.length > 1 ? <TidyPane key={groupId} group={group} names={group ? T.tablesIn(extra, group.id, model) : chosen.filter(n => model.tables.some(t => t.name === n))} extra={extra} on={tidyOps} /> : <Inspector model={model} picked={real} dialect={dialect} extra={extra} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</>}</aside>
       </div>
     </div>
   );
