@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getErd, listErds } from '../../api/erdDocs';
 import { dialectOf, readDdl } from '../../utils/ddlRead';
-import { AGGS, KINDS, OPS, SAVES, SAVE_WHY, TYPES, UNITS, kindOf } from '../../utils/pipe';
+import { AGGS, KINDS, OPS, SAVES, SAVE_WHY, TESTS, TYPES, UNITS, kindOf } from '../../utils/pipe';
 
 const when = (c) => c.kind === 'date' || c.kind === 'time', num = (c) => c.kind === 'int' || c.kind === 'num';
 
@@ -87,6 +87,9 @@ function Conf({ node, conf, set, input, out }) {
       {(g, on) => <><Choose value={g.fn} of={AGGS} label="세는 방법" onChange={fn => on({ fn, ...(fn === 'count' ? { col: '' } : {}) })} />{g.fn !== 'count' && <Pick value={g.col} cols={g.fn === 'nunique' ? cols : cols.filter(c => num(c) || (when(c) && /max|min/.test(g.fn)))} label="셀 칸" onChange={col => on({ col })} />}<input value={g.as} aria-label="나올 칸 이름" placeholder="나올 칸 이름" onChange={e => on({ as: e.target.value })} /></>}
     </Rows></>);
     case 'dedupe': return (<><h3>무엇이 같으면 중복일까</h3><Several value={conf.keys} cols={cols} label="중복 기준" onChange={keys => set({ keys })} /><h3>어느 줄을 남길까</h3><Pick value={conf.latest} cols={cols} none="먼저 나온 줄" label="가장 큰 값을 남길 칸" onChange={latest => set({ latest })} /><p className="ed-hint">{conf.latest ? `${conf.latest}가 가장 큰(나중) 줄을 남겨요.` : '고친 시각 같은 칸을 고르면 가장 나중 줄을 남겨요.'}</p></>);
+    case 'check': return (<><h3>모두 맞아야 지나가기</h3><Rows items={conf.rules} add="+ 검사" fresh={() => ({ col: cols[0]?.name || '', test: 'notnull', value: '' })} onChange={rules => set({ rules })}>
+      {(r, on) => { const k = kind(r.col), size = num({ kind: k }) || when({ kind: k }), can = Object.fromEntries(Object.entries(TESTS).filter(([t]) => !['min', 'max'].includes(t) || size || t === r.test)); return <>{r.test !== 'rows' && <Pick value={r.col} cols={cols} label="칸" onChange={col => on({ col, value: '' })} />}<Choose value={r.test} of={can} label="검사" onChange={test => on({ test, value: '', ...(test === 'rows' ? { col: '' } : r.col ? {} : { col: cols[0]?.name || '' }) })} />{!['notnull', 'unique'].includes(r.test) && <Value kind={r.test === 'rows' ? 'int' : k} value={r.value} many={r.test === 'in'} onChange={value => on({ value })} />}</>; }}
+    </Rows><p className="ed-hint">하나라도 어긋나면 파이프라인이 멈추고, 그날 저장한 것은 모두 없던 일이 돼요. 틀린 숫자가 퍼지는 것보다 멈추는 편이 나아요.</p></>);
     case 'fill': return (<><h3>비어 있으면 넣을 값</h3><Rows items={conf.items} add="+ 칸" fresh={() => ({ col: cols[0]?.name || '', value: '' })} onChange={items => set({ items })}>{(f, on) => <><Pick value={f.col} cols={cols} label="칸" onChange={col => on({ col, value: '' })} /><Value kind={kind(f.col)} value={f.value} onChange={value => on({ value })} /></>}</Rows></>);
     case 'select': return (<><h3>남길 칸</h3><Several value={conf.items.map(s => s.col)} cols={cols} label="남길 칸" onChange={names => set({ items: names.map(col => conf.items.find(s => s.col === col) || { col, as: '' }) })} />{conf.items.length > 0 && <><h3>이름 바꾸기</h3><ul className="pp-rows">{conf.items.map((s, i) => <li key={s.col}><div><span>{s.col}</span><input value={s.as} aria-label={`${s.col}의 새 이름`} placeholder="그대로" onChange={e => set({ items: conf.items.map((x, k) => (k === i ? { ...x, as: e.target.value } : x)) })} /></div></li>)}</ul></>}</>);
     case 'save': return (<><label className="ed-title">저장할 표<input value={conf.table} placeholder="daily_sales" onChange={e => set({ table: e.target.value.trim() })} /></label><h3>어떻게 저장할까</h3><Choose value={conf.mode} of={SAVES} label="저장 방법" onChange={mode => set({ mode })} /><p className="ed-hint">{SAVE_WHY[conf.mode]}</p>
@@ -97,7 +100,7 @@ function Conf({ node, conf, set, input, out }) {
 }
 
 /** 오른쪽: 고른 상자의 설정 */
-export default function StepPane({ node, info, risky, input, before, onConf, onName, onDrop, onCut, onPick }) {
+export default function StepPane({ node, info, issues, onReview, input, before, onConf, onName, onDrop, onCut, onPick }) {
   const [sure, setSure] = useState(false);
   useEffect(() => { if (!sure) return undefined; const t = setTimeout(() => setSure(false), 4000); return () => clearTimeout(t); }, [sure]);
   return (
@@ -106,7 +109,7 @@ export default function StepPane({ node, info, risky, input, before, onConf, onN
       <p className="ed-hint">{KINDS[node.kind].hint}</p>
       <label className="ed-title">이 상자의 이름<input value={node.name} maxLength={60} placeholder="예: 취소한 주문 빼기" onChange={e => onName(e.target.value)} /></label>
       {info.errors.length > 0 && <ul className="pp-errors" role="status">{info.errors.map(t => <li key={t}>{t}</li>)}</ul>}
-      {risky && <p className="pp-risk" role="alert"><b>지난 날의 기록이 사라져요.</b> 앞에서 하루치만 읽는데, 저장할 때 표를 통째로 비워요. “하루치만 갈아 끼우기”로 바꾸거나 읽는 상자를 “매번 전부”로 바꾸세요.</p>}
+      {issues.length > 0 && <button type="button" className="pp-risk" onClick={onReview}><b>{issues[0].what.replaceAll('`', '')}</b> {issues.length > 1 ? `외 ${issues.length - 1}개` : ''} — 점검에서 보기</button>}
       <Conf node={node} conf={node.conf} set={onConf} input={input} out={info.cols} />
       {before.length > 0 && <><h3>앞 상자</h3><ul className="ed-rels">{before.map(b => <li key={b.port}><button type="button" onClick={() => onPick(b.id)}>{b.name}</button><button type="button" className="ed-cut" onClick={() => onCut(b.port)}>선 끊기</button></li>)}</ul></>}
       {node.kind !== 'save' && info.cols.length > 0 && <><h3>여기서 나가는 칸 {info.cols.length}개</h3><ul className="pp-out">{info.cols.map(c => <li key={c.name}><b>{c.name}</b> <small>{TYPES[c.kind]}</small></li>)}</ul></>}

@@ -1,6 +1,6 @@
 // 예시 데이터로 돌려 보기 (순수 함수). pipeCode.js가 만드는 파이썬과 같은 결과가 나와야 한다.
 // 값: 빈 값은 null, 날짜와 시각은 1970년부터의 밀리초(시간대 없는 숫자), 나머지는 그대로.
-import { KINDS, UNITS, joinNames, listOf, shape, valueProblem } from './pipe.js';
+import { KINDS, TESTS, UNITS, joinNames, listOf, shape, valueProblem } from './pipe.js';
 
 const DAY = 86400000, isWhen = (k) => k === 'date' || k === 'time';
 
@@ -84,6 +84,17 @@ function step(n, input, cols, day, source) {
       const keep = new Set(pick.values());
       return { rows: list.filter(r => keep.has(r)), lost: list.filter(r => !keep.has(r)) };
     }
+    case 'check': {
+      const problems = [], bad = new Set();
+      for (const r of c.rules) {
+        if (r.test === 'rows') { if (df.length < Number(r.value)) problems.push(`줄이 ${df.length}개뿐이에요 (${r.value}개는 있어야 해요)`); continue; }
+        const k = kind(r.col), v = (row) => row[r.col], times = new Map(), x = r.test === 'in' ? new Set(listOf(r.value).map(t => parse(k, t))) : parse(k, r.value);
+        if (r.test === 'unique') df.forEach(row => times.set(v(row), (times.get(v(row)) || 0) + 1));
+        const wrong = df.filter(row => (r.test === 'notnull' ? v(row) === null : v(row) !== null && (r.test === 'unique' ? times.get(v(row)) > 1 : r.test === 'min' ? v(row) < x : r.test === 'max' ? v(row) > x : !x.has(v(row)))));
+        if (wrong.length) { problems.push(`${r.col} 칸: “${TESTS[r.test]}”에 어긋나는 줄 ${wrong.length}`); wrong.forEach(row => bad.add(row)); }
+      }
+      return { rows: df, lost: [], problems, bad };
+    }
     case 'fill': return { rows: df.map(r => { const out = { ...r }; c.items.forEach(f => { if (out[f.col] === null) out[f.col] = kind(f.col) === 'text' ? String(f.value ?? '') : parse(kind(f.col), f.value); }); return out; }), lost: [] };
     case 'select': return { rows: df.map(r => Object.fromEntries(c.items.map(s => [s.as || s.col, r[s.col]]))), lost: [] };
     case 'save': { const [rows, lost] = c.mode === 'day' ? inDay(df, c.day) : [df, []]; return { rows, lost }; }
@@ -114,6 +125,7 @@ export function runDay(doc, sources, day, db = {}) {
     const n = doc.nodes.find(x => x.id === id), from = got[id].from, need = KINDS[n.kind].inputs;
     const out = step(n, Object.fromEntries(need.map(p => [p, at[from[p]].rows])), Object.fromEntries(need.map(p => [p, got[from[p]].cols])), day, sources[sourceKey(n)] || []);
     at[id] = { ...out, seen: need.length ? at[from[need[0]]].rows.length : (sources[sourceKey(n)] || []).length };
+    if (out.problems?.length && !failed) failed = { id, why: `검사에서 멈췄어요. ${out.problems.join(', ')}` };
     if (n.kind === 'save' && !failed) try { next[n.conf.table] = store(next[n.conf.table] || [], out.rows, n.conf, day); } catch (e) { failed = { id, why: e.message }; }
   }
   return { at, db: failed ? db : next, failed };
@@ -148,7 +160,7 @@ export function makeSample(doc, day) {
     const rows = Array.from({ length: count }, (_, i) => Object.fromEntries(cols.map((c, k) => {
       const spin = i * 7 + k * 3, low = c.name.toLowerCase(), hints = said[c.name] || [];
       if (c === own && (c.kind === 'int' || c.kind === 'num')) return [c.name, String((small ? 1 : 101) + i)];
-      if (c.kind === 'int' && /(_id|Id|번호)$/.test(c.name)) return [c.name, String([3, 1, 4, 1, 5, 2, 9, 3][i % 8])];       // 9번은 짝이 없다
+      if (c.kind === 'int' && /(_id|Id|번호)$/.test(c.name)) return [c.name, String([3, 1, 4, 1, 5, 9, 2, 3][i % 8])];       // 9번은 짝이 없다
       if (isWhen(c.kind)) {                                    // 앞날 밤 하나, 그날 여럿, 다음 날 새벽 하나
         const slot = small ? day - (i + 3) * 9 * DAY : i === 0 ? day - 10 * 60000 : i === count - 1 ? day + DAY + 10 * 60000 : i === 1 ? day - 5 * 3600000 : day + (8 + i * 2) * 3600000 + ((spin * 11) % 60) * 60000;
         return [c.name, stamp(slot, c.kind)];

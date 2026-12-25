@@ -12,11 +12,13 @@ export const KINDS = {
   dedupe: { name: '중복 빼기', group: '다듬기', inputs: ['in'], hint: '같은 것이 여러 줄이면 하나만 남겨요' },
   fill: { name: '빈 값 채우기', group: '다듬기', inputs: ['in'], hint: '비어 있는 칸에 정한 값을 넣어요' },
   select: { name: '칸 고르기', group: '다듬기', inputs: ['in'], hint: '필요한 칸만 남기고 이름을 바꿔요' },
+  check: { name: '검사하기', group: '지키기', inputs: ['in'], hint: '이상한 데이터가 있으면 저장하기 전에 멈춰요' },
   save: { name: '표에 저장', group: '저장', inputs: ['in'], hint: 'PostgreSQL 표에 넣어요' },
 };
 export const TYPES = { int: '정수', num: '소수·돈', text: '글', bool: '예·아니요', date: '날짜', time: '날짜와 시각' };
 export const OPS = { '=': '같다', '!=': '아니다', '>': '크다', '>=': '크거나 같다', '<': '작다', '<=': '작거나 같다', in: '이 가운데 하나', null: '비어 있다', notnull: '비어 있지 않다' };
 export const AGGS = { sum: '더하기', mean: '평균', max: '가장 큰 값', min: '가장 작은 값', count: '줄 수', nunique: '서로 다른 개수' };
+export const TESTS = { notnull: '비어 있지 않다', unique: '겹치지 않는다', min: '이 값 이상이다', max: '이 값 이하다', in: '이 가운데 하나다', rows: '줄이 이만큼은 있다' };
 export const UNITS = { day: '날짜만', month: '달만', year: '연도', hour: '몇 시' };
 export const SAVES = { day: '하루치만 갈아 끼우기', upsert: '있으면 고치고 없으면 넣기', all: '전부 지우고 새로 넣기', append: '그냥 뒤에 붙이기' };
 export const SAVE_WHY = {
@@ -133,6 +135,19 @@ function pass(node, input) {
     (conf.keys || []).forEach(k => find(k));
     if (conf.latest) find(conf.latest);
     out = cols;
+  } else if (node.kind === 'check') {
+    if (!conf.rules?.length) err('검사할 것을 하나 넣어 주세요');
+    for (const r of conf.rules || []) {
+      if (!(r.test in TESTS)) { err('무엇을 검사할지 골라 주세요'); continue; }
+      if (r.test === 'rows') { const p = valueProblem('int', r.value); if (p || +r.value < 1) err('줄 수는 1 이상의 정수로 적어 주세요'); continue; }
+      const c = find(r.col);
+      if (!c || r.test === 'notnull' || r.test === 'unique') continue;
+      if (r.test === 'in') { if (!listOf(r.value).length) err(`${c.name}: 값을 쉼표로 나눠 적어 주세요`); listOf(r.value).forEach(v => { const p = valueProblem(c.kind, v); if (p) err(`${c.name}: ${p}`); }); continue; }
+      if (c.kind === 'text' || c.kind === 'bool') { err(`${c.name} 칸은 크기를 견줄 수 없어요`); continue; }
+      const p = valueProblem(c.kind, r.value);
+      if (p) err(`${c.name}: ${p}`);
+    }
+    out = cols;
   } else if (node.kind === 'fill') {
     if (!conf.items?.length) err('채울 칸을 하나 넣어 주세요');
     for (const f of conf.items || []) { const c = find(f.col); const p = c && valueProblem(c.kind, f.value); if (p) err(`${c.name}: ${p}`); }
@@ -202,6 +217,7 @@ export function brief(n) {
     case 'group': return c.keys?.length ? `${more(c.keys, k => (k.by ? k.as : k.col))}별 ${more(c.aggs || [], g => g.as)}` : '';
     case 'dedupe': return more(c.keys || [], k => k);
     case 'fill': return more(c.items || [], f => `${f.col} → ${f.value ?? ''}`);
+    case 'check': return more(c.rules || [], r => (r.test === 'rows' ? `${r.value}줄 이상` : `${r.col} ${{ notnull: '안 비었나', unique: '안 겹치나', min: `≥ ${r.value ?? ''}`, max: `≤ ${r.value ?? ''}`, in: '정한 값인가' }[r.test] || ''}`));
     case 'select': return c.items?.length ? `${c.items.length}칸` : '';
     case 'save': return c.table ? `${c.table} · ${SAVES[c.mode] || ''}` : '';
     default: return '';
@@ -211,7 +227,7 @@ export function brief(n) {
 // ── 고치기 ───────────────────────────────────────────────────
 
 const freshId = (nodes) => { let i = nodes.length + 1; while (nodes.some(n => n.id === `n${i}`)) i++; return `n${i}`; };
-const START = { table: { table: '', columns: [], day: '' }, csv: { path: 'data/', columns: [], day: '' }, filter: { rules: [] }, derive: { items: [] }, join: { how: 'left', leftKey: '', rightKey: '' }, group: { keys: [], aggs: [] }, dedupe: { keys: [], latest: '' }, fill: { items: [] }, select: { items: [] }, save: { table: '', mode: 'day', day: '', keys: [] } };
+const START = { table: { table: '', columns: [], day: '' }, csv: { path: 'data/', columns: [], day: '' }, filter: { rules: [] }, derive: { items: [] }, join: { how: 'left', leftKey: '', rightKey: '' }, group: { keys: [], aggs: [] }, dedupe: { keys: [], latest: '' }, fill: { items: [] }, check: { rules: [] }, select: { items: [] }, save: { table: '', mode: 'day', day: '', keys: [] } };
 
 /** 이 상자의 뒤(또는 앞)에 있는 모든 상자 */
 function reach(doc, id, back = false) {
@@ -260,6 +276,17 @@ export function arrange(doc) {
   });
   return moveNodes(doc, Object.fromEntries(order.map(id => [id, { x: col[id] * 310, y: y[id] }])));
 }
+
+/** 이미 있는 선 사이에 상자를 끼운다 (점검의 “고치기”가 쓴다) */
+export function wedge(doc, to, port, kind, conf, name) {
+  const e = doc.edges.find(x => x.to === to && x.port === port), b = doc.nodes.find(n => n.id === to);
+  if (!e) return doc;
+  const id = freshId(doc.nodes), a = doc.nodes.find(n => n.id === e.from), later = new Set([to, ...reach(doc, to)]), room = b.x - a.x >= 600;
+  const node = { id, kind, name, x: a.x + 310, y: a.y, conf: { ...structuredClone(START[kind]), ...conf } };
+  return { ...doc, nodes: [...doc.nodes.map(n => (!room && later.has(n.id) ? { ...n, x: n.x + 310 } : n)), node], edges: [...doc.edges.filter(x => x !== e), { from: e.from, to: id, port: 'in' }, { from: id, to, port }] };
+}
+/** 앞이나 뒤에 있는 상자들 */
+export const around = (doc, id, back) => { const s = reach(doc, id, back); return doc.nodes.filter(n => s.has(n.id)); };
 
 /** 상자 빼기. 앞뒤가 하나씩이면 서로 이어 준다 */
 export function dropNode(doc, id) {

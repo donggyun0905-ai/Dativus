@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-Kind = Literal["table", "csv", "filter", "derive", "join", "group", "dedupe", "fill", "select", "save"]
+Kind = Literal["table", "csv", "filter", "derive", "join", "group", "dedupe", "fill", "select", "check", "save"]
 
 
 class Node(BaseModel):
@@ -42,6 +42,7 @@ class Doc(BaseModel):
     edges: list[Edge] = Field(default_factory=list, max_length=120)
     schedule: Schedule = Field(default_factory=Schedule)
     sample: Sample | None = None
+    ignored: list[Annotated[str, Field(max_length=60)]] | None = Field(None, max_length=300)      # 점검에서 "넘어가기"를 누른 것
 
     @model_validator(mode="after")
     def whole(self):
@@ -55,4 +56,4 @@ class Doc(BaseModel):
         return self
 
     def plain(self) -> dict:
-        return self.model_dump(by_alias=True, exclude={"sample"} if self.sample is None else None)
+        return self.model_dump(by_alias=True, exclude={k for k in ("sample", "ignored") if getattr(self, k) is None})

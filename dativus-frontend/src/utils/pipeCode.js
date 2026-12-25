@@ -1,5 +1,5 @@
 // 파이프라인 그림 → 파이썬 코드 (순수 함수). 파일 셋: 하는 일(.py), Airflow 예약(_dag.py), 저장할 표(_tables.sql). 이름은 slugOf
-import { AGGS, KINDS, SAVE_WHY, joinNames, listOf, shape } from './pipe.js';
+import { AGGS, KINDS, SAVE_WHY, TESTS, joinNames, listOf, shape } from './pipe.js';
 
 /** 파이썬 글자. JSON과 거의 같지만 유니코드 줄바꿈도 막는다 */
 const ODD = new RegExp('[\\u007f-\\u009f\\u2028\\u2029\\ufeff]', 'g');
@@ -25,7 +25,7 @@ function names(doc, order) {
   order.forEach((id, i) => {
     const n = doc.nodes.find(x => x.id === id), t = String(n.conf.table || n.conf.path || '').split(/[./]/).filter(x => x !== 'csv').at(-1) || '';
     const ascii = t.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, ''), head = { table: 'read', csv: 'read', save: 'save' }[n.kind];
-    const base = head && ascii ? `${head}_${ascii}` : `${{ table: 'read', csv: 'read', group: 'summarize', dedupe: 'drop_duplicates', fill: 'fill_blanks', select: 'pick_columns', derive: 'add_columns' }[n.kind] || n.kind}_${i + 1}`;
+    const base = head && ascii ? `${head}_${ascii}` : `${{ table: 'read', csv: 'read', group: 'summarize', dedupe: 'drop_duplicates', check: 'check', fill: 'fill_blanks', select: 'pick_columns', derive: 'add_columns' }[n.kind] || n.kind}_${i + 1}`;
     let name = base;
     for (let k = 2; used.has(name); k++) name = `${base}_${k}`;
     used.add(name);
@@ -113,6 +113,11 @@ function body(n, input) {
       ];
     }
     case 'dedupe': return [...(c.latest ? [`df = df.sort_values(${py(c.latest)}, kind="stable", na_position="first")  # 가장 나중 것이 남게`] : []), `return df.drop_duplicates(subset=${list(c.keys)}, keep=${c.latest ? '"last"' : '"first"'})`];
+    case 'check': return ['problems = []', ...c.rules.flatMap(r => {
+      if (r.test === 'rows') return [`if len(df) < ${literal('int', r.value)}:`, `    problems.append(f"줄이 {len(df)}개뿐이에요 (${literal('int', r.value)}개는 있어야 해요)")`];
+      const k = kind(r.col), v = at(r.col), bad = { notnull: `${v}.isna()`, unique: `${v}.duplicated(keep=False) & ${v}.notna()`, min: `(${v} < ${r.test === 'min' ? literal(k, r.value) : ''}).fillna(False)`, max: `(${v} > ${r.test === 'max' ? literal(k, r.value) : ''}).fillna(False)`, in: r.test === 'in' ? `~${v}.isin([${listOf(r.value).map(x => literal(k, x)).join(', ')}]) & ${v}.notna()` : '' }[r.test];
+      return [`bad = int((${bad}).sum())`, 'if bad:', `    problems.append(${py(`${r.col} 칸: “${TESTS[r.test]}”에 어긋나는 줄 `)} + str(bad))`];
+    }), 'if problems:', '    raise ValueError("검사에서 멈췄어요. " + ", ".join(problems))', 'return df'];
     case 'fill': return [`return df.fillna({${c.items.map(f => `${py(f.col)}: ${literal(kind(f.col), f.value)}`).join(', ')}})`];
     case 'select': { const re = c.items.filter(s => s.as && s.as !== s.col); return [`df = df[${list([...new Set(c.items.map(s => s.col))])}]`, re.length ? `return df.rename(columns={${re.map(s => `${py(s.col)}: ${py(s.as)}`).join(', ')}})` : 'return df']; }
     case 'save': {
@@ -141,7 +146,7 @@ export function toCode(title, doc) {
   const out = [], lines = {};
   const emit = (text) => out.push(...text.split('\n'));
   const usesDb = fine.some(id => ['table', 'save'].includes(nodes[id].kind)), hasRead = fine.some(id => ['table', 'csv'].includes(nodes[id].kind));
-  emit(`"""${say(title) || '파이프라인'}\n\n하루치를 처리한다:  python ${slug}.py 2026-12-24   (날짜를 안 적으면 어제)\n필요한 것:  pip install pandas sqlalchemy psycopg2-binary\nDB 주소는 코드에 적지 않고 환경 변수로 준다:  DATABASE_URL=postgresql+psycopg2://사용자:비밀번호@주소/DB\n"""`);
+  emit(`"""${say(title) || '파이프라인'}\n\n하루치를 처리한다:  python ${slug}.py 2026-12-24   (날짜를 안 적으면 어제)\n지난 날을 다시 채운다:  python ${slug}.py 2026-11-01 2026-11-30   (하루씩 차례로)\n필요한 것:  pip install pandas sqlalchemy psycopg2-binary\nDB 주소는 코드에 적지 않고 환경 변수로 준다:  DATABASE_URL=postgresql+psycopg2://사용자:비밀번호@주소/DB\n"""`);
   emit('import os\nimport sys\n\nimport pandas as pd\nfrom sqlalchemy import create_engine, text\n\nTZ = "Asia/Seoul"  # "하루"를 나누는 기준');
   if (hasRead) emit(HELPERS.replace(/\n$/, ''));
   if (saves.length) emit(INSERT.replace(/\n$/, ''));
@@ -167,7 +172,20 @@ export function toCode(title, doc) {
     emit(`        return {${saves.map(id => `${py(nodes[id].conf.table)}: ${v[id]}`).join(', ')}}  # 표마다 넣은 줄 수`);
     if (!usesDb) emit('');
   }
-  emit('\n\nif __name__ == "__main__":\n    yesterday = pd.Timestamp.now(TZ).tz_localize(None) - pd.Timedelta(days=1)\n    print(run(sys.argv[1] if len(sys.argv) > 1 else yesterday))\n');
+  emit(`\n\ndef run_between(first, last, url=None):
+    """first부터 last까지 하루씩. 하루가 실패하면 거기서 멈춘다 (앞의 날들은 저장된 채로)."""
+    done = {}
+    for day in pd.date_range(pd.Timestamp(first).normalize(), pd.Timestamp(last).normalize()):
+        done[f"{day:%Y-%m-%d}"] = run(day, url)
+        print(f"{day:%Y-%m-%d}", done[f"{day:%Y-%m-%d}"], flush=True)
+    return done
+
+
+if __name__ == "__main__":
+    yesterday = pd.Timestamp.now(TZ).tz_localize(None) - pd.Timedelta(days=1)
+    first = sys.argv[1] if len(sys.argv) > 1 else yesterday
+    run_between(first, sys.argv[2] if len(sys.argv) > 2 else first)
+`);
   return { files: [{ name: `${slug}.py`, text: out.join('\n') }, { name: `${slug}_dag.py`, text: dag(title, slug, doc.schedule) }, { name: `${slug}_tables.sql`, text: tables(saves.map(id => ({ ...nodes[id].conf, cols: got[id].cols }))) }], left: doc.nodes.length - fine.length, lines };
 }
 
@@ -194,13 +212,17 @@ TZ = "Asia/Seoul"
     catchup=False,  # 켜면 시작 날짜부터 밀린 것을 모두 돌린다
     max_active_runs=1,  # 앞의 것이 끝나기 전에 겹쳐 돌지 않게
     default_args={"retries": 3, "retry_delay": timedelta(minutes=5)},
-    params={"day": Param(None, type=["null", "string"], description="이 날만 다시 처리 (예: 2026-12-24). 비우면 예약대로")},
+    params={  # 지난 날을 다시 채울 때만 적는다. 비우면 예약대로
+        "first": Param(None, type=["null", "string"], format="date", description="이 날부터"),
+        "last": Param(None, type=["null", "string"], format="date", description="이 날까지 (비우면 하루만)"),
+    },
 )
 def pipeline():
     @task
     def days(params=None, dag_run=None):
-        if params["day"]:
-            return [params["day"]]
+        if params["first"]:
+            first, last = pendulum.parse(params["first"]), pendulum.parse(params["last"] or params["first"])
+            return [first.add(days=n).to_date_string() for n in range((last - first).in_days() + 1)]
         now = pendulum.instance(dag_run.logical_date or dag_run.run_after).in_timezone(TZ)
         return [now.subtract(days=n).to_date_string() for n in ${s?.every === 'week' ? 'range(7, 0, -1)' : '(1,)'}]
 

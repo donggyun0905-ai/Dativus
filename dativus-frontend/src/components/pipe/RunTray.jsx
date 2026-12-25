@@ -48,7 +48,7 @@ function Saved({ node, cols, run }) {
   const count = new Map(), dup = (r) => { const k = key(r); count.set(k, (count.get(k) || 0) + 1); return !same && count.get(k) > once.filter(o => key(o) === k).length ? 'dup' : ''; };
   return (
     <>
-      {run.failed?.id === node.id ? <p className="pp-verdict bad" role="status">{run.failed.why}. 파이프라인이 여기서 멈추고, 저장한 것도 모두 없던 일이 돼요.</p>
+      {run.failed ? <p className="pp-verdict bad" role="status">{run.failed.id === node.id ? `${run.failed.why}. ` : '앞의 검사에서 멈춰서 '}{run.failed.id === node.id ? '파이프라인이 여기서 멈추고, 저장한 것도 모두 없던 일이 돼요.' : '아무것도 저장하지 않았어요.'}</p>
         : <p className={`pp-verdict${same && !wiped ? '' : ' bad'}`} role="status">{!same ? `두 번 돌리면 ${once.length}줄이 ${twice.length}줄이 돼요. 같은 줄이 또 쌓였어요.` : wiped ? '어제까지 쌓은 줄이 사라졌어요.' : '두 번 돌려도 결과가 같아요.'}</p>}
       <div className="pp-grids">
         <Grid title="어제까지" cols={cols} rows={before} mark={r => (left.has(key(r)) ? '' : 'lost')} />
@@ -69,6 +69,12 @@ export default function RunTray({ doc, at, node, run, raw, sources, bad, day, ed
     body = <><p>상자를 누르면 그 단계 앞뒤의 표가 여기에 보여요.</p>{done.length > 0 && <ol className="pp-flow">{done.sort((a, b) => a.x - b.x).map(n => <li key={n.id}><button type="button" onClick={() => onPick(n.id)}>{n.name || brief(n) || KINDS[n.kind].name}<b>{run.at[n.id].rows.length}줄</b></button></li>)}</ol>}</>;
   } else if (!step) body = <p>{info.errors[0] || '앞 상자를 먼저 고쳐 주세요'}. 고치면 바로 돌려 볼게요.</p>;
   else if (kind.group === '가져오기') body = <Editable node={node} raw={raw[sourceKey(node)] || []} step={step} sources={sources} bad={bad} onRows={onRows} />;
+  else if (node.kind === 'check') body = (
+    <>
+      <p className={`pp-verdict${step.problems.length ? ' bad' : ''}`} role="status">{step.problems.length ? `여기서 멈춰요. ${step.problems.join(', ')}` : '모두 통과했어요.'}</p>
+      <div className="pp-grids"><Grid title="검사한 것" {...from('in')} mark={r => (step.bad.has(r) ? 'dup' : '')} /></div>
+    </>
+  );
   else if (node.kind === 'save') body = <Saved node={node} cols={info.cols} run={run} />;
   else {
     const lost = new Set(step.lost), main = from(kind.inputs[0]), had = kind.inputs.flatMap(p => at[info.from[p]].cols.map(c => c.name));
