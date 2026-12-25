@@ -1,0 +1,28 @@
+import { memo } from 'react';
+import { Handle, Position } from '@xyflow/react';
+
+/** 그림 속 표 하나. 칸마다 양쪽에 잇는 점이 있고, 끌어서 다른 표에 놓으면 관계가 된다 */
+function TableNode({ id, data }) {
+  const { table, picked, pickedColumn, dim, onPick, onAdd } = data;
+  const dots = (key) => (
+    <>
+      <Handle type="source" id={`l:${key}`} position={Position.Left} className="ed-dot" />
+      <Handle type="source" id={`r:${key}`} position={Position.Right} className="ed-dot" />
+    </>
+  );
+  return (
+    <div className={`ed-node${picked ? ' picked' : ''}${dim ? ' dim' : ''}`}>
+      <div className="ed-node-head" onClick={() => onPick(id)}>{table.name}{dots('')}</div>
+      {table.columns.map(c => (
+        <div key={c.name} className={`ed-node-row${pickedColumn === c.name ? ' on' : ''}`} onClick={() => onPick(id, c.name)} title={c.note || undefined}>
+          <i className={c.pk ? 'pk' : c.fk ? 'fk' : ''}>{c.pk ? '키' : c.fk ? '↗' : ''}</i>
+          <span className={c.notnull || c.pk ? 'must' : ''}>{c.name}</span>
+          <small>{c.type}</small>
+          {dots(c.name)}
+        </div>
+      ))}
+      <button className="ed-node-add nodrag" onClick={() => onAdd(id)} aria-label={`${table.name}에 칸 추가`}>+ 칸</button>
+    </div>
+  );
+}
+export default memo(TableNode);

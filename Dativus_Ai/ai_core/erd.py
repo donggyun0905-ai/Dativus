@@ -369,10 +369,20 @@ def _title(query: str) -> str:
     return f"{t[:24]} ERD" if t else "ERD"
 
 
+def source(erd: dict, query: str) -> str:
+    """편집 화면에서 열 SQL. 붙여 넣은 것이면 원래 글 그대로, 말로 부탁한 것이면 초안."""
+    if not has_ddl(query):
+        return to_sql(erd)
+    if fences := re.findall(r"```[ \t]*\w*[ \t]*\n([\s\S]*?)```", query):
+        return "\n\n".join(f.strip() for f in fences if has_ddl(f))[:200_000]
+    text = query[_DDL_RE.search(query).start():]
+    return text[:max(text.rfind(";"), text.rfind(")")) + 1][:200_000]
+
+
 def dashboard(erd: dict, query: str, issues: list[dict] = ()) -> dict:
     title = _title(query)
     return {"title": title, "description": "", "charts": [{"id": "erd", "chartType": "erd", "title": title, "data": [],
-                                                           "tables": erd["tables"], "relations": erd["relations"], "issues": list(issues)}]}
+                                                           "tables": erd["tables"], "relations": erd["relations"], "issues": list(issues), "sql": source(erd, query) if erd["tables"] else ""}]}
 
 
 def _say(name: str, label: str) -> str:

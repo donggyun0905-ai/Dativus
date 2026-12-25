@@ -1220,6 +1220,7 @@ async def memory_day(req: DayActivityRequest, request: Request):
 from ai_core import helper as _helper
 from ai_core import guide as _guide
 from ai_core import sql_writer as _sql_writer
+from database import erd_store as _erd_store
 from ai_core import helper_lab as _helper_lab
 
 _helper_lab.start()   # 뒤에서 도우미 초안을 시험한다 (개인 모드에서만)
@@ -1307,6 +1308,64 @@ async def training_export(token_payload: dict = Depends(verify_token)):
     from fastapi.responses import Response
     text = await asyncio.to_thread(_helper.export_training, _helper_user(token_payload))
     return Response(text, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
+
+# ERD 편집 화면 (dativus-frontend/src/pages/ErdEditorPage.jsx). 원본은 SQL 글, layout은 표의 자리
+class ErdSpot(BaseModel):
+    x: float = Field(ge=-1e6, le=1e6)
+    y: float = Field(ge=-1e6, le=1e6)
+
+
+class ErdDoc(BaseModel):
+    title: str = Field("새 ERD", max_length=80)
+    sql: str = Field("", max_length=200_000)
+    layout: dict[str, ErdSpot] = Field(default_factory=dict, max_length=400)
+
+    def spots(self) -> dict:
+        return {k[:80]: v.model_dump() for k, v in self.layout.items()}
+
+
+class ErdSave(ErdDoc):
+    version: int = Field(ge=1)
+
+
+@app.get("/api/v1/assistant/erds")
+async def erd_list(token_payload: dict = Depends(verify_token)):
+    return {"items": await asyncio.to_thread(_erd_store.listing, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/erds")
+@limiter.limit("30/minute")
+async def erd_create(request: Request, body: ErdDoc, token_payload: dict = Depends(verify_token)):
+    try:
+        return await asyncio.to_thread(_erd_store.create, _helper_user(token_payload), body.title.strip() or "새 ERD", body.sql, body.spots())
+    except _erd_store.Full:
+        raise HTTPException(status_code=409, detail=f"ERD는 {_erd_store.MAX_DOCS}개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
+
+
+@app.get("/api/v1/assistant/erds/{doc_id}")
+async def erd_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    if not (doc := await asyncio.to_thread(_erd_store.get, _helper_user(token_payload), str(doc_id))):
+        raise HTTPException(status_code=404, detail="없는 ERD예요.")
+    return doc
+
+
+@app.put("/api/v1/assistant/erds/{doc_id}")
+async def erd_save(doc_id: uuid.UUID, body: ErdSave, token_payload: dict = Depends(verify_token)):
+    from fastapi.responses import JSONResponse
+    doc = await asyncio.to_thread(_erd_store.save, _helper_user(token_payload), str(doc_id), body.title.strip() or "새 ERD", body.sql, body.spots(), body.version)
+    if not doc:
+        raise HTTPException(status_code=404, detail="없는 ERD예요.")
+    if "conflict" in doc:
+        return JSONResponse({"detail": "다른 창에서 먼저 고쳤어요.", "now": doc["conflict"]}, status_code=409)
+    return doc
+
+
+@app.delete("/api/v1/assistant/erds/{doc_id}")
+async def erd_delete(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_erd_store.remove, _helper_user(token_payload), str(doc_id)):
+        raise HTTPException(status_code=404, detail="없는 ERD예요.")
+    return {"status": "ok"}
 
 
 # 데스크톱 Dati와 할 일 맞추기 (dativus-desktop/src/engine/todosync.js)
