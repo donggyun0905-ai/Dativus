@@ -8,7 +8,7 @@ import Failed from './Failed';
 /** 숫자가 이상할 때 어디서 바뀌었는지 */
 export default function Where({ ddl, table, date, sums, lab, incidents, day, ask, ready }) {
   const [id, setId] = useState(incidents.some(i => i.id === 'segment') ? 'segment' : ''), [metric, setMetric] = useState(''), now = incidents.find(i => i.id === id), sql = useMemo(() => whereSql(ddl, table, date, metric), [ddl, table, date, metric]);
-  const steps = useMemo(() => (sql ? lab(now ? [now] : [], [day], [{ sql }]) : null), [lab, now, day, sql]), out = useRun(steps, ask, ready);
+  const steps = useMemo(() => (sql ? lab(now ? [now] : [], [day], [{ sql }], true) : null), [lab, now, day, sql]), out = useRun(steps, ask, ready);
   if (!sql) return <p>종류나 지역처럼 나눠 볼 칸이 없어서, 어디서 바뀌었는지 나눠 볼 수 없어요.</p>;
   return (
     <>

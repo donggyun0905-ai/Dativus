@@ -5,7 +5,7 @@ import { DDL } from './gymData.js';
 import { openErd, openShop, tryMany } from './gymRun.js';
 import { toDbtTests, toQualityDag, toQualityFiles, toRunner } from './qualityCode.js';
 import { incidentsFor, labSetup, labSteps } from './qualityLab.js';
-import { EMPTY, OWN_SQL, against, badOwn, checksOf, datesOf, labOthers, planOf, readHistory, sourcesOf, withTable } from './qualityPlan.js';
+import { EMPTY, OWN_SQL, against, badOwn, bothOf, checksOf, datesOf, hurtBy, labOthers, planOf, readHistory, sourcesOf, withTable } from './qualityPlan.js';
 import { withDay } from './quality.js';
 
 const DAY = '2026-12-25';
@@ -51,3 +51,10 @@ test('사고 실험실: 이미 비어 있는 칸(자기 표를 가리키는 칸)
   const ddl = 'CREATE TABLE staff (id BIGINT PRIMARY KEY, manager_id BIGINT REFERENCES staff(id), phone TEXT, hired_at TIMESTAMP NOT NULL);'; assert.match(incidentsFor(ddl, 'staff').find(i => i.id === 'blank').sql, /SET phone = NULL/);
   assert.equal(incidentsFor(ddl.replace(', phone TEXT', ''), 'staff').some(i => i.id === 'blank'), false);
 });
+test('묶어서 겹치지 않나: 번호가 새로 매겨져도 찾는다', async () => {
+  const c = { ...bothOf(DDL, 'orders', '', ['user_id', 'ordered_at']), on: true }, db = await PGlite.create(); await openShop(db); const setup = labSetup(DDL, 'orders'), i = { sql: "INSERT INTO orders SELECT (x.id + 900000), (ARRAY[x.user_id])[1], x.status, x.ordered_at FROM orders x WHERE x.ordered_at >= :'day'::date" };
+  const cols = (await tryMany(db, [...setup.map(s => withDay(s, DAY)), { ask: 'SELECT * FROM orders LIMIT 1' }])).results[0].cols; i.sql = `INSERT INTO orders SELECT ${cols.map(n => (n === 'id' ? 'id + 900000' : n)).join(', ')} FROM orders WHERE ordered_at >= :'day'::date`;
+  const go = async (x) => { const r = await tryMany(db, labSteps(setup, x, [c, { sql: c.rows }], [DAY], DAY, true)); assert.ifError(r.error?.raw); return r.results; }; assert.equal((await go(null))[0].rows[0][1], true); const bad = await go(i); assert.equal(bad[0].rows[0][1], false); assert.ok(bad[1].count > 1); await db.close();
+});
+test('ERD에 없는 원본과 견주기, 이상한 이름은 막는다', () => { assert.ok(against(DDL, 'orders', '', 'src_orders|created').sql.includes('FROM src_orders WHERE created')); assert.equal(against(DDL, 'orders', '', 'a; DROP TABLE x|d'), null); assert.equal(labOthers(DDL, 'orders', [{ with: 'src_orders|created' }]).length, 1); });
+test('함께 틀리는 파이프라인: 건너서도 찾고, 물고 있어도 끝난다', () => { const P = (id, reads, saves) => ({ id, title: id, reads, saves }); assert.deepEqual(hurtBy([P('a', ['orders'], ['daily']), P('b', ['daily'], ['monthly']), P('c', ['monthly'], ['daily']), P('d', ['users'], ['x'])], 'orders').map(x => x.id), ['a', 'b', 'c']); });

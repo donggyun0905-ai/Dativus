@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import ResultTable from '../gym/ResultTable';
 import useRun from '../../hooks/useRun';
 import Failed from './Failed';
 
@@ -9,12 +10,19 @@ const newCase = (list, tries, last) => {
   return { pick, what: mix([pick, ...wrong]), todo: mix([pick, ...wrong]) };
 };
 
-function Alarms({ out, checks, hide }) {
+/** 틀린 줄을 직접 본다 */
+function Rows({ load }) {
+  const [got, setGot] = useState(null);
+  if (!got) return <button onClick={() => load().then(setGot)}>틀린 줄 보기</button>;
+  return got.error ? <p>{got.error.raw}</p> : <div className="dq-rows"><ResultTable {...got.results[0]} rows={got.results[0].rows.slice(0, 5)} /></div>;
+}
+
+function Alarms({ out, checks, hide, rowsOf }) {
   const rows = out.results.map((r, i) => ({ c: checks[i], ok: r.rows[0][1], said: r.rows[0][2] })), bad = rows.filter(r => !r.ok);
   return (
     <>
       <div className={`gym-verdict ${bad.length ? 'no' : 'ok'}`} role="status"><b>{bad.length ? `검사 ${rows.length}개 가운데 ${bad.length}개가 울렸어요` : '아무 검사도 울리지 않았어요'}</b>{!bad.length && !hide && <p>켜 둔 검사로는 이 사고를 못 찾아요. “검사 고르기”에서 꺼 둔 것을 켜 보세요.</p>}</div>
-      <ul className="dq-alarms">{[...bad, ...rows.filter(r => r.ok)].map(r => <li key={r.c.id} className={r.ok ? 'ok' : 'bad'}><i role="img" aria-label={r.ok ? '괜찮음' : '울림'}>{r.ok ? '✓' : '!'}</i><b>{r.c.title}</b><span>{r.said}</span>{!r.ok && r.c.stop && <em>뒤의 작업을 멈춤</em>}</li>)}</ul>
+      <ul className="dq-alarms">{[...bad, ...rows.filter(r => r.ok)].map(r => <li key={r.c.id} className={r.ok ? 'ok' : 'bad'}><i role="img" aria-label={r.ok ? '괜찮음' : '울림'}>{r.ok ? '✓' : '!'}</i><b>{r.c.title}</b><span>{r.said}</span>{!r.ok && r.c.stop && <em>뒤의 작업을 멈춤</em>}{!r.ok && !hide && rowsOf && r.c.rows && !/돌리지 못/.test(r.said) && <Rows load={() => rowsOf(r.c)} />}</li>)}</ul>
     </>
   );
 }
@@ -55,7 +63,7 @@ export default function Lab({ lab, incidents, checks, all, day, ask, ready, trie
       <div className="dq-story"><p><b>흔한 원인</b> {now.cause}</p><p><b>먼저 할 일</b> {now.first}</p></div>
       {!on.length && <p>켜 둔 검사가 없어요. “검사 고르기”에서 하나 이상 켜 주세요.</p>}
       {on.length > 0 && !out && <p>사고를 내고 검사를 돌리는 중…</p>}{out?.error && <Failed out={out} checks={on} />}
-      {out?.results && <Alarms out={out} checks={on} />}
+      {out?.results && <Alarms key={now.id} out={out} checks={on} rowsOf={c => ask('many', { steps: lab([now], [day], [{ sql: c.rows }], true) })} />}
     </>
   );
 }

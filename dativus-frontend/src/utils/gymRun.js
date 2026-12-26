@@ -39,7 +39,7 @@ export async function tryRun(db, sql) {
   try { return { result: forView(await runOn(db, 'shown', sql)) }; } catch (e) { return { error: told(e, sql) }; }
 }
 
-/** 준비(표 만들기·채우기)를 한 뒤 여러 물음에 답하고 모두 되돌린다. → {results: [결과]} 또는 {error}. steps: [SQL] 또는 {ask: SQL} */
+/** 준비(표 만들기·채우기)를 한 뒤 여러 물음에 답하고 모두 되돌린다. → {results: [결과]} 또는 {error}. steps: [SQL] 또는 {ask: SQL, soft?: 틀려도 이어서} */
 export async function tryMany(db, steps) {
   const results = [];
   await db.exec('BEGIN');
@@ -47,7 +47,8 @@ export async function tryMany(db, steps) {
     await db.exec('SET LOCAL search_path TO shown, public');
     for (const s of steps) {
       const sql = typeof s === 'string' ? s : s.ask;
-      try { const all = await db.exec(sql, AS_TEXT); if (typeof s !== 'string') { const last = all.filter(r => r.fields?.length).at(-1); results.push({ cols: last.fields.map(f => f.name), rows: last.rows, count: last.rows.length }); } } catch (e) { return { error: told(e, sql), sql }; }
+      if (s.soft) await db.exec('SAVEPOINT soft');
+      try { const all = await db.exec(sql, AS_TEXT); if (typeof s !== 'string') { const last = all.filter(r => r.fields?.length).at(-1); results.push({ cols: last.fields.map(f => f.name), rows: last.rows, count: last.rows.length }); } } catch (e) { if (!s.soft) return { error: told(e, sql), sql }; await db.exec('ROLLBACK TO soft'); results.push({ cols: ['value', 'ok', 'said'], rows: [[null, false, `검사를 돌리지 못했어요: ${e.message}`]], count: 1 }); }
     }
     return { results: results.map(forView) };
   } finally { await db.exec('ROLLBACK'); }

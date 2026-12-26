@@ -47,3 +47,12 @@
 .dq-pick { display: flex; align-items: center; gap: 7px; margin: 10px 0; }
 .dq-pick select { max-width: 100%; }
 @media (max-width: 700px) { .dq-checks li { grid-template-columns: 1fr; } .dq-checks li > p { grid-column: 1; } .dq-alarms li { grid-template-columns: 20px minmax(0, 1fr); } .dq-alarms li span, .dq-alarms li em { grid-column: 2; } }
+.dq-cols { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 9px 0; padding: 8px 12px; border: 1px solid #dfe3ea; border-radius: 7px; }
+.dq-cols label { display: flex; align-items: center; gap: 5px; }
+.dq-own .dq-cols input { width: auto; }
+.dq-alarms li > button { grid-column: 3 / -1; justify-self: start; }
+@media (max-width: 700px) { .dq-alarms li > button { grid-column: 2; } }
+.dq-alarms .dq-rows { grid-column: 1 / -1; min-width: 0; color: #1e293b; }
+.dq-alarms .dq-rows .gym-table { background: #fff; }
+.mart-why .dq-hurt li { flex-direction: column; gap: 2px; align-items: flex-start; }
+.mart-why .dq-hurt span { color: #55607a; font-size: 12px; }
