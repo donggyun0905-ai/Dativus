@@ -34,7 +34,7 @@ export function SparkView({ r }) {
         <div className="st-sums"><div><span>걸린 시간</span><b>{sec(r.time)}</b></div><div className={r.idle > 0.3 ? 'bad' : ''}><span>코어가 논 시간</span><b>{Math.round(r.idle * 100)}%</b></div><div><span>주고받은 양</span><b>{amount(r.shuffled + r.sent)}</b></div><div className={r.files > 1000 ? 'bad' : 'ok'}><span>저장된 파일</span><b>{r.files.toLocaleString()}개</b></div><div className={r.spill ? 'bad' : ''}><span>디스크로 넘친 양</span><b>{r.spill ? amount(r.spill) : '없음'}</b></div></div>
         <Lanes r={r} />
         <div className="gym-table"><table><thead><tr><th>단계</th><th>조각</th><th>가운데 조각</th><th>가장 오래 걸린 조각</th><th>단계 시간</th></tr></thead><tbody>{r.stages.map((s, k) => <tr key={s.id} className={s.most > s.mid * 3 ? 'st-off' : ''}><td><i className={`bd-key bd-s${k}`} />{s.name}</td><td className="num">{s.tasks.length.toLocaleString()}</td><td className="num">{sec(s.mid)}</td><td className="num">{sec(s.most)}</td><td className="num">{sec(s.end)}</td></tr>)}</tbody></table></div>
-        <p className="bd-note">{r.kind === 'broadcast' ? `회원 표 ${r.job.small}MB를 모든 일꾼에게 나눠 줬어요. 주문은 움직이지 않았어요.` : '주문과 회원을 같은 회원끼리 모으느라 서로 주고받았어요.'} {r.notes.join(' ')} 저장된 파일 하나는 {r.size < 1 ? '1MB도 안 돼요' : `${r.size.toFixed(0)}MB쯤이에요`}.</p></>}
+        <p className="bd-note">{r.kind === 'broadcast' ? `회원 표 ${r.job.small}MB를 모든 일꾼에게 나눠 줬어요. 잇는 동안 주문은 움직이지 않았어요.` : '주문과 회원을 같은 회원끼리 모으느라 서로 주고받았어요.'}{r.job.write === 'day' && ' 저장하기 전에 날짜끼리 모으느라 주문을 한 번 더 주고받았어요.'} {r.notes.join(' ')} 저장된 파일 하나는 {r.size < 1 ? '1MB도 안 돼요' : `${r.size.toFixed(0)}MB쯤이에요`}.</p></>}
     </>
   );
 }
