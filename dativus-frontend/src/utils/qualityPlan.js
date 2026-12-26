@@ -1,11 +1,13 @@
 // 데이터 지킴이의 계획: 처음 추천에서 무엇을 바꿨나만 저장한다. 그래서 ERD에 칸이 늘면 새 검사가 저절로 따라온다 (순수 함수)
 import { isTime, keysOf, readForGym } from './gymErd.js';
 import { look, typeIn } from './mart.js';
-import { propose, tablesOf } from './quality.js';
+import { readers } from './pipeFlow.js';
+import { propose, tablesOf, together } from './quality.js';
+import { whereSql } from './qualityLab.js';
 
 export const EMPTY = { at: '06:30', after: '', tables: {} };
 const DAY = ":'day'::date";
-const entry = (doc, table) => ({ date: '', on: {}, stop: {}, own: [], ...doc.tables[table] });
+const entry = (doc, table) => ({ date: '', on: {}, stop: {}, band: {}, own: [], ...doc.tables[table] });
 export const withTable = (doc, table, change) => ({ ...doc, tables: { ...doc.tables, [table]: { ...entry(doc, table), ...change } } });
 
 /** 처음에는 가장 중요해 보이는 표 하나만 켜 둔다 */
@@ -13,11 +15,11 @@ export const usedIn = (doc, table, tables) => doc.tables[table]?.use ?? (table =
 /** 이 표의 검사 모두: 추천한 것 + 직접 만든 것. on과 stop은 고른 대로 */
 export function checksOf(ddl, doc, table) {
   const e = entry(doc, table);
-  return [...propose(ddl, table, e.date).map(c => ({ ...c, on: e.on[c.id] ?? c.on, stop: e.stop[c.id] ?? c.stop })), ...e.own.map(o => ({ ...o, kind: 'own', own: true, column: '', on: e.on[o.id] ?? true, stop: e.stop[o.id] ?? o.stop, why: o.with ? `${o.with}에 있는 만큼 들어왔는지 날마다 견줘요. 다시 채울 때 빠지거나 겹친 것을 바로 알아요.` : '직접 만든 검사예요.' }))];
+  return [...propose(ddl, table, e.date, e.band || {}).map(c => ({ ...c, on: e.on[c.id] ?? c.on, stop: e.stop[c.id] ?? c.stop })), ...e.own.map(o => ({ ...o, kind: 'own', own: true, column: '', on: e.on[o.id] ?? true, stop: e.stop[o.id] ?? o.stop, why: o.id.startsWith('both:') ? '번호를 자동으로 매기면 다시 넣을 때마다 새 번호가 생겨요. 그래서 번호는 안 겹치는데 내용이 겹친 것을 찾아요.' : o.with ? `${o.with.split('|')[0]}에 있는 만큼 들어왔는지 날마다 견줘요. 다시 채울 때 빠지거나 겹친 것을 바로 알아요.` : '직접 만든 검사예요.' }))];
 }
 /** 코드로 만들 계획 */
 export function planOf(ddl, doc) {
-  const all = tablesOf(ddl), tables = all.filter(t => usedIn(doc, t.table, all)).map(t => ({ table: t.table, says: t.says, checks: checksOf(ddl, doc, t.table).filter(c => c.on) })).filter(t => t.checks.length);
+  const all = tablesOf(ddl), tables = all.filter(t => usedIn(doc, t.table, all)).map(t => ({ table: t.table, says: t.says, checks: checksOf(ddl, doc, t.table).filter(c => c.on).map(c => { const where = c.kind === 'volume' || c.kind === 'sum' ? whereSql(ddl, t.table, doc.tables[t.table]?.date || '', c.column) : null; return where ? { ...c, where } : c; }) })).filter(t => t.checks.length);
   return { at: doc.at, after: tables.some(t => t.table === doc.after) ? doc.after : '', tables };
 }
 
@@ -31,15 +33,31 @@ export function sourcesOf(ddl, table) {
   const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), up = new Set(t ? keysOf(doc, t).map(k => k.to.name) : []);
   return tablesOf(ddl).filter(x => x.table !== table && !up.has(x.table));
 }
-/** 원본 표와 그날의 줄 수가 같은가 */
+const NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u, quoted = (n) => (/^[a-z_][a-z0-9_]*$/.test(n) ? n : `"${n}"`);
+/** 견줄 원본. ERD의 표 이름이거나, ERD에 없으면 “표|날짜 칸” → [표, 날짜 칸] (SQL에 적을 모양) */
+function sourceAt(doc, other) {
+  const [name, day] = other.split('|'); if (day) return NAME.test(name) && NAME.test(day) ? [quoted(name), quoted(day)] : null;
+  const t = doc.tables.find(x => x.name === name), l = t && look(doc, t); return l?.when ? [t.tok.text, l.when.tok.text] : null;
+}
+/** 원본 표와 그날의 줄 수가 같은가. 이름이 이상하면 null */
 export function against(ddl, table, date, other) {
-  const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), o = doc.tables.find(x => x.name === other), raw = (x) => x.tok.text, d = t.columns.map(c => c.col).find(c => c.name === date) || look(doc, t).when, od = look(doc, o).when, of = (T, D) => `(SELECT COUNT(*) FROM ${raw(T)} WHERE ${raw(D)} >= ${DAY} AND ${raw(D)} < ${DAY} + 1)`;
-  return { id: `same:${other}`.slice(0, 80), title: `${other}와 줄 수가 같은가`.slice(0, 120), with: other, stop: true, sql: `WITH x AS (\n  SELECT ${of(t, d)} AS mine,\n    ${of(o, od)} AS theirs\n)\nSELECT mine - theirs AS value, mine = theirs AS ok, '${other.replaceAll("'", "''")} ' || theirs || '줄, 여기 ' || mine || '줄' AS said\nFROM x` };
+  const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), src = sourceAt(doc, other), d = (t.columns.map(c => c.col).find(c => c.name === date) || look(doc, t).when).tok.text, of = (T, D) => `(SELECT COUNT(*) FROM ${T} WHERE ${D} >= ${DAY} AND ${D} < ${DAY} + 1)`, name = other.split('|')[0];
+  return src && { id: `same:${name}`.slice(0, 80), title: `${name}와 줄 수가 같은가`.slice(0, 120), with: other, stop: true, sql: `WITH x AS (\n  SELECT ${of(t.tok.text, d)} AS mine,\n    ${of(...src)} AS theirs\n)\nSELECT mine - theirs AS value, mine = theirs AS ok, '${name.replaceAll("'", "''")} ' || theirs || '줄, 여기 ' || mine || '줄' AS said\nFROM x` };
 }
 /** 실험실에서 견줄 원본: 사고가 나기 전의 사본과 줄 수가 같게 만든다 */
 export function labOthers(ddl, table, checks) {
-  const doc = readForGym(ddl), at = (n) => { const t = doc.tables.find(x => x.name === n), l = t && look(doc, t); return l?.when && [t.tok.text, l.when.tok.text]; }, me = at(table);
-  return [...new Set(checks.map(c => c.with).filter(Boolean))].map(at).filter(Boolean).map(([T, d]) => `CREATE TABLE lab.${T} AS SELECT ${me[1]} AS ${d} FROM lab.${me[0]}`);
+  const doc = readForGym(ddl), me = sourceAt(doc, table);
+  return [...new Set(checks.map(c => c.with).filter(Boolean))].map(o => sourceAt(doc, o)).filter(Boolean).map(([T, d]) => `CREATE TABLE lab.${T} AS SELECT ${me[1]} AS ${d} FROM lab.${me[0]}`);
+}
+/** 여러 칸을 묶어 겹치지 않나 */
+export function bothOf(ddl, table, date, cols) {
+  const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), all = t.columns.map(c => c.col), d = (all.find(c => c.name === date) || look(doc, t).when).tok.text;
+  return { id: `both:${cols.join('+')}`.slice(0, 80), title: `${cols.join(' + ')}: 묶어서 겹치지 않나`.slice(0, 120), with: '', stop: true, ...together(t.tok.text, d, cols.map(n => all.find(c => c.name === n).tok.text)) };
+}
+export const columnsOf = (ddl, table) => { const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), l = look(doc, t); return t.columns.map(c => c.col).filter(c => c !== l.pk).map(c => c.name); };
+/** 이 표가 틀리면 함께 틀리는 파이프라인들. items는 파이프라인 흐름(/pipes/flow) */
+export function hurtBy(items, table) {
+  const out = [], line = readers(items, { id: '', saves: [table] }); while (line.length) { const x = line.shift(); if (out.includes(x)) continue; out.push(x); line.push(...readers(items, x)); } return out;
 }
 export const OWN_SQL = (ddl, table, date) => { const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), d = (t.columns.map(c => c.col).find(c => c.name === date) || look(doc, t).when).tok.text; return `-- value, ok, said 세 칸을 한 줄로 돌려주세요. ok가 거짓이면 알려요.\n-- :'day' 자리에 검사할 날이 들어가요.\nSELECT COUNT(*) AS value,\n  COUNT(*) > 0 AS ok,\n  '그날 ' || COUNT(*) || '줄' AS said\nFROM ${t.tok.text}\nWHERE ${d} >= ${DAY} AND ${d} < ${DAY} + 1`; };
 /** 직접 만든 검사가 돌려준 것이 맞는 모양인가 → '' 이나 고칠 말 */

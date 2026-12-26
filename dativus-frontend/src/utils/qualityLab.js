@@ -46,12 +46,13 @@ export const INCIDENTS = [
   { id: 'segment', title: '한 종류만 끊겼다', cause: '여러 곳에서 모으는데 한 곳의 연결만 끊겼어요. 전체로 보면 조금 줄어든 것처럼 보여요.', first: '“원인 찾기”로 어느 쪽이 줄었는지 보세요. 끊긴 곳만 다시 가져오면 돼요.', sql: p => p.kinds[0] && `DELETE FROM ${p.T} WHERE ${on(p.d)} AND ${raw(p.kinds[0])}::text = (SELECT ${raw(p.kinds[0])}::text FROM ${p.T} GROUP BY 1 HAVING COUNT(*) < (SELECT COUNT(*) * 0.8 FROM ${p.T}) ORDER BY COUNT(*) DESC LIMIT 1)` },
   { id: 'shift', title: '시각이 아홉 시간 밀렸다', cause: '한국 시각으로 바꾸는 일을 두 번 했어요. 저녁 기록이 다음 날로 넘어가요.', first: '원본의 한 줄과 시각을 견주세요. 시간대는 한 곳에서만 바꾸세요.', sql: p => (/^DATE/i.test(typeIn(p.doc, p.at)) ? null : `UPDATE ${p.T} SET ${p.d} = ${p.d} + INTERVAL '9 hours' WHERE ${on(p.d)}`) },
   { id: 'negative', title: '금액이 뒤집혔다', cause: '환불을 음수로 넣기 시작했거나, 빼는 차례가 바뀌었어요.', first: '음수인 줄이 모두 환불인지 보세요. 환불이라면 다른 칸이나 다른 표로 나누세요.', sql: p => p.money && `UPDATE ${p.T} SET ${raw(p.money)} = -1 * ${raw(p.money)} WHERE ${on(p.d)} AND random() < 0.25 AND ${raw(p.money)} > 0` },
+  { id: 'renamed', title: '원본이 칸 이름을 바꿨다', cause: '서비스를 고치면서 이름을 정리했는데, 데이터를 쓰는 쪽에는 알리지 않았어요.', first: '새 이름과 짝을 맞추고, 작업의 칸 이름을 바꾸세요. 칸을 없애거나 바꿀 때 미리 알려 달라고 원본 담당자와 약속해 두세요.', sql: p => { const c = p.blank || p.kinds[0]; return c && `ALTER TABLE ${p.T} RENAME COLUMN ${raw(c)} TO ${raw(c).replace(/^"?(.*?)"?$/, '"$1_new"')}`; } },
   { id: 'gap', title: '나흘 전이 비어 있다', cause: '그날 작업이 실패했는데 아무도 몰랐고, 다음 날부터는 잘 돌았어요.', first: '그날만 다시 채우세요. 오늘 것만 보는 검사로는 찾을 수 없어요.', sql: p => `DELETE FROM ${p.T} WHERE ${p.d} >= :'day'::date - 4 AND ${p.d} < :'day'::date - 3` },
 ];
 export const incidentsFor = (ddl, table, date) => { const p = parts(ddl, table, date); return p ? INCIDENTS.map(i => ({ ...i, sql: i.sql(p) })).filter(i => i.sql) : []; };
 
 /** 검사들을 며칠 치 돌릴 차례. days: [날] → steps (tryMany에 넣는다). 결과는 날 × 검사 순 */
-export const labSteps = (setup, incident, checks, days, day) => [...setup.map(s => withDay(s, day)), ...(incident ? [withDay(incident.sql, day)] : []), ...days.flatMap(d => checks.map(c => ({ ask: withDay(c.sql, d, `${new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)} 06:00`) })))];
+export const labSteps = (setup, incident, checks, days, day, hard) => [...setup.map(s => withDay(s, day)), ...(incident ? [withDay(incident.sql, day)] : []), ...days.flatMap(d => checks.map(c => ({ ask: withDay(c.sql, d, `${new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)} 06:00`), soft: !hard })))];
 export const lastDays = (day, n) => Array.from({ length: n }, (_, i) => new Date(Date.parse(day) - (n - 1 - i) * 86400000).toISOString().slice(0, 10));
 
 /** 어디서 줄었나(늘었나): 나눠 볼 수 있는 칸마다 오늘과 평소를 견주어, 전체의 변화보다 더 크게 바뀐 것부터. metric: '' 이면 건수 */
@@ -73,18 +74,18 @@ export function whereSql(ddl, table, date = '', metric = '') {
 ), t AS (
   SELECT *, SUM(today) OVER (PARTITION BY dim) AS all_now, SUM(usual) OVER (PARTITION BY dim) AS all_was FROM x
 )
-SELECT dim AS "나눠 본 것", val AS "값", ROUND(today) AS "오늘", ROUND(usual) AS "평소", ROUND(today - usual) AS "차이",
+SELECT dim AS "나눠 본 것", val AS "값", ROUND(today) AS "오늘", ROUND(usual) AS "평소", ROUND(today - usual) AS "차이", ROUND(100 * usual / all_was) AS "원래 몫 %",
   ROUND(100 * (today - usual) / NULLIF(all_now - all_was, 0)) AS "전체 변화의 몇 %"
 FROM t
 WHERE all_was > 0
 ORDER BY ABS(today - usual * all_now / all_was) DESC, usual DESC
 LIMIT 12`;
 }
-/** 원인 찾기 결과를 한마디로 */
+/** 원인 찾기 결과를 한마디로. 원래 큰 쪽은 두루 줄어도 많이 준 것처럼 보이므로 원래 몫과 견준다 */
 export function tellWhere(rows) {
   if (!rows.length) return '견줄 기록이 없어요.';
-  const [dim, val, now, was, diff, part] = rows[0], p = Number(part), total = p ? Number(diff) / p * 100 : 0;
+  const [dim, val, now, was, diff, share, part] = rows[0], p = Number(part), total = p ? Number(diff) / p * 100 : 0;
   if (Math.abs(total) < 0.1 * Math.abs(Number(was)) && Math.abs(Number(diff)) < 0.3 * Number(was)) return '평소와 크게 다른 곳이 없어요.';
-  return p >= 60 && Number(was) > 0 && Math.abs(Number(diff)) >= 0.4 * Number(was) ? `${total < 0 ? '줄어든' : '늘어난'} 것의 ${Math.min(p, 100)}%가 ${dim} “${val}”에서 나왔어요 (평소 ${Number(was).toLocaleString()} → 오늘 ${Number(now).toLocaleString()}). 여기부터 보세요.` : '한 곳에 몰려 있지 않고 두루 바뀌었어요. 특정한 곳보다 작업 전체(늦게 돌았나, 두 번 돌았나)를 먼저 의심하세요.';
+  return p >= 60 && p >= Number(share) + 0.4 * (100 - Number(share)) && Number(was) > 0 && Math.abs(Number(diff)) >= 0.4 * Number(was) ? `${total < 0 ? '줄어든' : '늘어난'} 것의 ${Math.min(p, 100)}%가 ${dim} “${val}”에서 나왔어요 (평소 ${Number(was).toLocaleString()} → 오늘 ${Number(now).toLocaleString()}). 여기부터 보세요.` : '한 곳에 몰려 있지 않고 두루 바뀌었어요. 특정한 곳보다 작업 전체(늦게 돌았나, 두 번 돌았나)를 먼저 의심하세요.';
 }
 export { propose };

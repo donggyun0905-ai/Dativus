@@ -20,7 +20,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 import uuid
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from ai_core import cards as _cards
 from ai_core.router import langgraph_app, RECURSION_LIMIT
 from ai_core.nodes import pop_pending_logs
@@ -1356,6 +1356,7 @@ class DqOwn(BaseModel):
     id: str = Field(min_length=1, max_length=80)
     title: str = Field(min_length=1, max_length=120)
     sql: str = Field(min_length=1, max_length=20_000)
+    rows: str = Field("", max_length=20_000)
     with_: str = Field("", alias="with", max_length=200)
     stop: bool = False
 
@@ -1365,6 +1366,7 @@ class DqTable(BaseModel):
     date: str = Field("", max_length=200)
     on: dict[str, bool] = Field(default_factory=dict, max_length=200)
     stop: dict[str, bool] = Field(default_factory=dict, max_length=200)
+    band: dict[str, Literal["narrow", "normal", "wide"]] = Field(default_factory=dict, max_length=200)
     own: list[DqOwn] = Field(default_factory=list, max_length=30)
 
 
