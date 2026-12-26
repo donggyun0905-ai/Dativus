@@ -31,4 +31,9 @@ test('이력을 남기면 지난 매출이 그대로, 덮어쓰면 함께 바뀐
   assert.equal(d.col, 'city'); assert.deepEqual(keep[2].rows, keep[1].rows); assert.notDeepEqual(over[2].rows, over[1].rows); assert.equal(over[2].rows[0][1], over[1].rows[0][1]);
   assert.equal(keep[3].count, 2); assert.equal(over[3].count, 1);
 });
+test('합친 표의 번호는 남는다: 이름을 빼도 강사별로 볼 수 있다', async () => {
+  const ddl = `CREATE TABLE teachers (id INT PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE courses (id INT PRIMARY KEY, teacher_id INT NOT NULL REFERENCES teachers(id), title TEXT NOT NULL);\nCREATE TABLE members (id INT PRIMARY KEY);\nCREATE TABLE enrollments (id INT PRIMARY KEY, member_id INT REFERENCES members(id), course_id INT REFERENCES courses(id), paid_amount INT, enrolled_at TIMESTAMP);`;
+  const m = design(ddl, 'enrollments'), d = m.dims.find(x => x.table === 'dim_course');
+  assert.deepEqual(d.cols.map(c => c.n), ['title', 'teacher_id']); assert.deepEqual(d.dropped, ['teacher.name']);
+});
 test('펼칠지 따로 둘지 고를 수 있다', () => { const m = design(DDL, 'order_items', { roles: { orders: 'dim' } }); assert.deepEqual(m.dims.map(d => d.table), ['dim_order', 'dim_product']); });
