@@ -20,7 +20,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
-from ai_core import erd, sql_ask, sql_plan, sql_review as sr
+from ai_core import erd, sql_ask, sql_label, sql_plan, sql_review as sr
 
 _SQL = re.compile(r"\bSQL\b|쿼리|\bquery\b|(?:select|셀렉트)\s*문", re.I | re.A)
 _MAKE = re.compile(r"짜\s*줘|짜\s*줄|짜\s*봐|짜\s*주|작성|만들어|써\s*줘|써\s*줄|뽑아\s*줘|구해\s*줘|부탁|필요해|알려\s*줘")
@@ -479,6 +479,7 @@ def _mixed_states(tree, ddl: str) -> str:
 # ── 이어 붙이기 ───────────────────────────────────────────────
 
 def _judge(query: str, sql: str, ddl: str, span) -> dict:
+    sql = sql_label.quote(sql, ddl)
     fixed, done = repair(sql, ddl)
     out = run(fixed, ddl, span)
     if done and out["ok"] is False and run(sql, ddl, span)["ok"]:      # 고치다 깨뜨렸으면 되돌린다
@@ -508,6 +509,7 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
     db = sql_plan.read(ddl) if ddl else None
     if fill is None or db is None:
         return None
+    query = sql_label.join(query, db)
     db, kind = sql_plan.focus(query, db), sql_plan.intent(query)
     sql, skip = None, ""
     for _ in range(2):
@@ -528,13 +530,13 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
 def _asked(query: str, ddl: str, span, fill) -> dict | None:
     """질문의 모양을 코드가 읽어 조립한 것 (sql_ask.py). 다 못 읽었으면 None."""
     db = sql_plan.read(ddl) if ddl else None
-    made = sql_ask.build(query, db, span, fill) if db else None
+    made = sql_ask.build(sql_label.join(query, db), db, span, fill) if db else None
     if not made:
         return None
     got = _judge(query, made.sql, ddl, span)
     if got["run"]["ok"] is False or not sr.parse(made.sql)[0]:
         return None
-    return {**got, "sql": made.sql, "done": [], "wrong": [], "reading": made.reading, "told": made.notes, "how": "모양", "unmet": made.left}
+    return {**got, "sql": sql_label.quote(made.sql, ddl), "done": [], "wrong": [], "reading": made.reading, "told": made.notes, "how": "모양", "unmet": made.left}
 
 
 def write(query: str, ask: Callable[[str, str], str], earlier: str = "", today: dt.date | None = None, fill: Callable[[str, str, dict], str] | None = None) -> dict:

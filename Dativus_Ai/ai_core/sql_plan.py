@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-from ai_core import erd
+from ai_core import erd, sql_label
 
 NONE = "없음"
 _TIME = re.compile(r"TIMESTAMP|DATE")
@@ -21,6 +21,8 @@ class Db(NamedTuple):
     keys: dict[str, str]                     # 표 → 기본 키
     links: dict[tuple[str, str], str]        # (자식 표, 칸) → 부모 표
     notes: dict[tuple[str, str], str] = {}   # (표, 칸) → 설명·정해진 값 (HOLD / SOLD)
+    labels: dict[str, str] = {}              # ERD에 적힌 우리말 이름(붙여 씀) → 표
+    tags: dict[str, list[tuple[str, str]]] = {}      # 우리말 이름 → [(표, 칸)]
 
     def up(self, table: str) -> list[tuple[str, str]]:
         """이 표가 가리키는 [(칸, 부모)]"""
@@ -39,7 +41,7 @@ def read(ddl: str) -> Db | None:
                 links[(t, c)] = to
     links = {k: p for k, p in links.items() if keys[p]}
     notes = {(t["name"], c["name"]): f"{c.get('note', '')} {c.get('type', '') if (c.get('type') or '').startswith('ENUM') else ''}" for t in e["tables"] for c in t["columns"]}
-    return Db(cols, keys, links, notes) if cols and any(keys.values()) else None
+    return Db(cols, keys, links, notes, *sql_label.labels(ddl, e)) if cols and any(keys.values()) else None
 
 
 # 흔한 낱말은 모델에게 묻지 않고 표 이름과 맞춘다. 표 이름의 마지막 낱말만 본다 (member_device는 회원이 아니다)
@@ -55,7 +57,9 @@ _STATE = {"확정": r"CONFIRM", "취소": r"CANCEL", "완료": r"COMPLET|DONE|FI
 
 
 def known(word: str, db: Db) -> str:
-    """이 낱말이 가리키는 표. 딱 하나로 정해질 때만."""
+    """이 낱말이 가리키는 표. 딱 하나로 정해질 때만. ERD에 적힌 이름이 먼저다"""
+    if word in db.labels:
+        return db.labels[word]
     for en in _WORD.get(word, "").split():
         hit = [t for t in db.cols if re.fullmatch(rf"(?:tbl_|t_)?{en}", erd._singular(erd.snake(t)))]
         if len(hit) == 1:
@@ -67,7 +71,7 @@ def mentioned(q: str, db: Db) -> list[str]:
     """부탁에 나온 낱말 가운데 표가 하나로 정해지는 것들 (나온 순서대로)."""
     out = []
     for token in re.findall(r"[가-힣]+", q.split("\n테이블")[0]):
-        word = next((w for w in sorted(_WORD, key=len, reverse=True) if token.startswith(w)), "")
+        word = next((w for w in sorted({*_WORD, *db.labels}, key=len, reverse=True) if token.startswith(w)), "")
         if word and (t := known(word, db)):
             out.append(t)
     return list(dict.fromkeys(out))
@@ -86,7 +90,7 @@ def focus(q: str, db: Db) -> Db:
         keep |= {t for (t, _), p in db.links.items() if p in seeds} | {p for (t, _), p in db.links.items() if t in seeds}
     said = q.split("\n테이블")[0].lower()
     keep |= {t for t in db.cols if re.search(rf"\b{re.escape(t.lower())}\b", said, re.A)}
-    return Db({t: c for t, c in db.cols.items() if t in keep}, {t: k for t, k in db.keys.items() if t in keep}, {k: p for k, p in db.links.items() if k[0] in keep and p in keep}, {k: n for k, n in db.notes.items() if k[0] in keep})
+    return Db({t: c for t, c in db.cols.items() if t in keep}, {t: k for t, k in db.keys.items() if t in keep}, {k: p for k, p in db.links.items() if k[0] in keep and p in keep}, {k: n for k, n in db.notes.items() if k[0] in keep}, {x: t for x, t in db.labels.items() if t in keep}, {x: l for x, ts in db.tags.items() if (l := [k for k in ts if k[0] in keep])})
 
 
 def states(q: str) -> list[tuple[str, str]]:
