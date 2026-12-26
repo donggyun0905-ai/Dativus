@@ -1,0 +1,14 @@
+// 분석용 표 설계를 큰 ERD에서: node marts.mjs <파일 …>. 만들고 채운 뒤 원본과 줄 수·합계·물음의 답이 같은지 진짜 PostgreSQL에서 본다
+import fs from 'node:fs'; import path from 'node:path'; import { PGlite } from '@electric-sql/pglite'; import { cannot, forGym } from '../../src/utils/gymErd.js'; import { openErd, tryMany } from '../../src/utils/gymRun.js'; import { compare } from '../../src/utils/gymGrade.js'; import { changeDemo, checksSql, compareSql, design, factsOf, withDay } from '../../src/utils/mart.js';
+const DAY = '2026-12-26';
+for (const f of process.argv.slice(2)) { const raw = fs.readFileSync(f, 'utf8'), sql = f.endsWith('.json') ? JSON.parse(raw).sql : raw, id = path.basename(f).slice(0, 24); if (cannot(sql)) continue;
+  try { const { ddl } = forGym(sql), db = new PGlite(), { missed } = await openErd(db, ddl, DAY), lost = new Set(missed.map(m => m.table.toLowerCase())), facts = factsOf(ddl).filter(x => !lost.has(x.table.toLowerCase())).slice(0, 4); let n = 0, slow = 0;
+    if (!facts.length) console.log(`없음 ${id}`);
+    for (const x of facts) { const t = Date.now(), m = design(ddl, x.table), say = (k, w) => console.log(`${k} ${id} ${x.table}: ${String(w).replace(/\s+/g, ' ').slice(0, 260)}`); slow = Math.max(slow, Date.now() - t); n++; if (m.why) { say('못함', m.why); continue; }
+      const c = compareSql(m), checks = checksSql(m), count = { ask: `SELECT COUNT(*) FROM ${m.fact.table}` }, r = await tryMany(db, [m.ddl, withDay(m.fill, DAY), count, ...checks.map(k => ({ ask: k.sql })), ...(c ? [{ ask: c.before }, { ask: c.after }] : []), ...(m.daily ? [withDay(m.daily, DAY), withDay(m.daily, DAY), count] : [])]);
+      if (r.error) { say('오류', `${r.error.raw} ← ${r.sql}`); continue; }
+      checks.forEach((k, i) => { const [a, b] = r.results[1 + i].rows[0]; if (Math.abs(Number(a) - Number(b)) > 0.01) say('다름', `${k.what} 원본 ${a} 분석용 ${b}`); });
+      if (c) { const [a, b] = r.results.slice(1 + checks.length, 3 + checks.length), norm = q => ({ ...q, rows: q.rows.map(w => w.map(v => (v === '모름' ? null : v))) }); if (!compare(norm(b), norm(a), false).ok) say('답 다름', `${c.ask} ${compare(norm(b), norm(a), false).why}`); if (!a.count) say('빈 답', c.ask); } else say('물음 없음', '');
+      if (m.daily && String(r.results.at(-1).rows[0][0]) !== String(r.results[0].rows[0][0])) say('두 번 돌리면 다름', '');
+      const d = m.dims.map(y => changeDemo(ddl, x.table, {}, y.table, DAY)).find(Boolean); if (d) for (const k of ['keep', 'over']) { const q = await tryMany(db, d[k]); if (q.error) { say(`이력 ${k} 오류`, `${q.error.raw} ← ${q.sql}`); continue; } const same = JSON.stringify(q.results[2].rows) === JSON.stringify(q.results[1].rows); if (q.results[1].count && same !== (k === 'keep')) say(`이력 ${k} 다름`, JSON.stringify([q.results[1].rows, q.results[2].rows, q.results[3].rows])); } }
+    console.log(`끝 ${n} ${slow}ms`); await db.close(); } catch (e) { console.log(`터짐 ${id} ${e.stack?.slice(0, 300)}`); } if (global.gc) global.gc(); }

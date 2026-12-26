@@ -1,0 +1,36 @@
+.mart .gym-list { width: auto; }
+.ed-page.mart .gym-list button { padding: 9px 8px; }
+.ed-page.mart .gym-list button[aria-current] { font-weight: 400; }
+.mart .gym-list b { overflow-wrap: anywhere; }
+.mart .gym-list em { margin-left: 7px; padding: 1px 7px; border-radius: 9px; background: #dcfce7; color: #14532d; font-style: normal; font-size: 11px; }
+.mart .gym-list small { display: block; margin-top: 2px; color: #55607a; line-height: 1.45; overflow-wrap: anywhere; }
+.mart-tabs { display: flex; flex-wrap: wrap; padding: 0 10px; border-bottom: 1px solid #dfe3ea; }
+.ed-page .mart-tabs button { padding: 12px 11px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #55607a; }
+.ed-page .mart-tabs button[aria-selected="true"] { border-bottom-color: #4338ca; color: #1e293b; font-weight: 700; }
+.mart .gym-out { padding: 16px 18px; }
+.mart-star { overflow: auto; }
+.mart-star svg { display: block; max-width: 100%; height: auto; min-width: 640px; margin: 0 auto; }
+.mart-code { border: 1px solid #e5e9f0; border-radius: 7px; overflow: auto; }
+.mart .mart-code pre { margin: 0; font-size: 12.5px; white-space: pre; }
+.mart-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 10px; }
+.mart-ask h2 { margin: 0; font-size: 16px; }
+.mart-ask label { color: #55607a; }
+.mart-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; margin: 12px 0; }
+.mart-two section { min-width: 0; }
+.mart-two h3 { font-size: 14px; }
+.mart-two h3 span { margin-left: 6px; font-weight: 400; color: #55607a; }
+.mart-two .mart-code { margin: 8px 0; }
+.mart-two .gym-table { max-height: none; }
+.gym-out .mart-small { margin: 12px 0 0; color: #55607a; font-size: 12.5px; }
+.mart-why h2 { margin: 18px 0 8px; font-size: 13px; color: #55607a; }
+.mart-why h2:first-child { margin-top: 0; }
+.mart-why p { margin: 0; line-height: 1.55; }
+.mart-why ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.mart-why li { display: flex; gap: 9px; margin-bottom: 13px; }
+.mart-why li i { flex: none; align-self: flex-start; padding: 2px 7px; border-radius: 6px; background: #e0e7ff; color: #312e81; font-style: normal; font-size: 11.5px; }
+.mart-why li i.warn { background: #ffedd5; color: #7c2d12; }
+.mart-why li b { font-weight: 600; overflow-wrap: anywhere; }
+.mart-why li p { color: #475569; }
+.mart-why label { display: flex; align-items: center; gap: 7px; padding: 4px 0; overflow-wrap: anywhere; }
+.mart-why label input { flex: none; }
+.mart-empty { padding: 30px 20px; }

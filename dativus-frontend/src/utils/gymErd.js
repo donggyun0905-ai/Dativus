@@ -1,8 +1,9 @@
 // 내 ERD로 연습하기: CREATE TABLE을 읽어 표를 만들고 예시 줄을 채우고, 표의 모양에 맞는 문제를 낸다.
 import { bare, dialectOf, findColumn, findTable, onlyCode, readDdl, same } from './ddlRead.js';
 
+const rawName = (tok) => tok.text;
 const q = (v) => (v === null ? 'NULL' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
-const rawName = (tok) => tok.text, isInt = (type) => /^(?:BIG|SMALL|TINY|MEDIUM)?INT(?:EGER|2|4|8)?\b|SERIAL/i.test(type), isNum = (type) => isInt(type) || /^(?:DEC|NUM|FLOAT|DOUBLE|REAL|MONEY)/i.test(type), isTime = (type) => /^(?:DATE|TIMESTAMP)/i.test(type), isText = (type) => /^(?:VAR)?CHAR|^CHARACTER|^TEXT/i.test(type);
+export const isInt = (type) => /^(?:BIG|SMALL|TINY|MEDIUM)?INT(?:EGER|2|4|8)?\b|SERIAL/i.test(type), isNum = (type) => isInt(type) || /^(?:DEC|NUM|FLOAT|DOUBLE|REAL|MONEY)/i.test(type), isTime = (type) => /^(?:DATE|TIMESTAMP)/i.test(type), isText = (type) => /^(?:VAR)?CHAR|^CHARACTER|^TEXT/i.test(type);
 
 /** 스키마 이름을 뗀다 (자료를 두 벌 만들려면 이름이 자유로워야 한다) */
 function unqualified(ddl) {
@@ -68,7 +69,7 @@ export function forGym(source) {
 export const readForGym = (ddl) => unqualified(ddl).doc;
 
 /** 외래 키들: {cols: [내 칸], to: 표, refs: [저쪽 칸]} */
-function keysOf(doc, t) {
+export function keysOf(doc, t) {
   const out = [], add = (cols, ref) => {
     const to = ref && findTable(doc, ref.table);
     if (!to) return;
@@ -96,7 +97,7 @@ function rangeOf(doc, t, col) {
 }
 
 /** CREATE DOMAIN으로 이름 붙인 종류 → 원래 종류 */
-function baseOf(doc, type) {
+export function baseOf(doc, type) {
   const d = doc.others.find(o => o.toks[1]?.up === 'DOMAIN' && o.toks[2] && same(bare(o.toks[2].text), bare(type.trim())));
   if (!d) return type;
   const from = d.toks[3]?.up === 'AS' ? 4 : 3, open = d.toks[from + 1]?.text === '(' ? d.toks.findIndex((x, i) => i > from && x.text === ')') : from;
@@ -114,9 +115,9 @@ function inOrder(doc) {
 }
 
 /** 정해진 값들: CHECK (칸 IN (…)), ENUM, "대기, 완료" 같은 설명, DEFAULT */
-function choices(doc, t, col, strict) {
+export function choices(doc, t, col, strict) {
   const type = col.type || doc.sql.slice(col.typeS, col.typeE), made = doc.others.find(o => o.toks[0].up === 'CREATE' && o.toks[1]?.up === 'TYPE' && o.toks.some(x => x.up === 'ENUM') && same(bare(o.toks[2].text), bare(type.trim())));
-  if (/^ENUM/i.test(type)) return [...type.matchAll(/'((?:[^']|'')*)'/g)].map(m => m[1].replaceAll("''", "'"));
+  if (/^ENUM/i.test(type)) { const l = [...type.matchAll(/'((?:[^']|'')*)'|"([^"]*)"/g)].map(m => m[2] ?? m[1].replaceAll("''", "'")); return l.length ? l : null; }
   if (made) return made.toks.filter(x => x.kind === 'string').map(x => x.text.slice(1, -1));
   for (const toks of [...t.items.map(i => i.toks), ...doc.alters.filter(a => same(a.table, t.name)).flatMap(a => a.adds.map(x => x.toks))]) {
     for (let i = 0; i < toks.length; i++) {
@@ -138,7 +139,7 @@ function choices(doc, t, col, strict) {
 
 const LAST = '김이박최정강조윤장임', FIRST = ['하나', '두리', '세찬', '나래', '다온', '마루', '바다', '지우'], CITY = ['서울', '부산', '대구', '인천'], WORDS = ['봄', '여름', '가을', '겨울', '바람', '구름', '햇살', '별'];
 
-const sizeOf = (type) => Number(/\(\s*(\d+)/.exec(type)?.[1]) || (/^(?:N?CHAR|CHARACTER)$/i.test(type.trim()) ? 1 : 0);
+export const sizeOf = (type) => Number(/\(\s*(\d+)/.exec(type)?.[1]) || (/^(?:N?CHAR|CHARACTER)$/i.test(type.trim()) ? 1 : 0);
 const within = (c, v, R) => (!c.range || c.only || typeof v !== 'number' || (v >= c.range[0] && (c.range[1] === null || v <= c.range[1])) ? v : c.range[1] === null ? c.range[0] + R(100) : c.range[0] + R(Math.floor(c.range[1] - c.range[0]) + 1));
 /** 한 칸의 값 하나. n: 몇 번째 줄(1부터), only: 겹치면 안 되나 */
 function valueOf(type, col, n, only, R, today) {
