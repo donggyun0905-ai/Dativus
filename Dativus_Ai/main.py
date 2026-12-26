@@ -1348,6 +1348,51 @@ async def gym_review(request: Request, body: GymReview, token_payload: dict = De
     return {"items": [f._asdict() for f in (await asyncio.to_thread(sql_review.review, body.sql, body.ddl))[:3]]}
 
 
+# 데이터 지킴이 (dativus-frontend/src/pages/QualityPage.jsx). 고른 검사를 저장만 한다. 검사 SQL은 서버에서 돌리지 않는다
+from database import dq_store as _dq_store
+
+
+class DqOwn(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=120)
+    sql: str = Field(min_length=1, max_length=20_000)
+    with_: str = Field("", alias="with", max_length=200)
+    stop: bool = False
+
+
+class DqTable(BaseModel):
+    use: bool | None = None  # 안 정했으면 화면이 추천대로 정한다
+    date: str = Field("", max_length=200)
+    on: dict[str, bool] = Field(default_factory=dict, max_length=200)
+    stop: dict[str, bool] = Field(default_factory=dict, max_length=200)
+    own: list[DqOwn] = Field(default_factory=list, max_length=30)
+
+
+class DqPlan(BaseModel):
+    at: str = Field("06:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    after: str = Field("", max_length=200)
+    tables: dict[str, DqTable] = Field(default_factory=dict, max_length=500)
+
+
+@app.get("/api/v1/assistant/dq/{source}")
+async def dq_get(source: str, token_payload: dict = Depends(verify_token)):
+    return {"doc": await asyncio.to_thread(_dq_store.get, _helper_user(token_payload), source[:100])}
+
+
+@app.put("/api/v1/assistant/dq/{source}")
+@limiter.limit("120/minute")
+async def dq_keep(request: Request, source: str, body: DqPlan, token_payload: dict = Depends(verify_token)):
+    doc = body.model_dump(by_alias=True)
+    text = json.dumps(doc, ensure_ascii=False)
+    if "\\u0000" in text or "\x00" in source or len(source) > 100:
+        raise HTTPException(status_code=422, detail="읽을 수 없는 글자가 있어요.")
+    if len(text) > 400_000:
+        raise HTTPException(status_code=413, detail="검사가 너무 많아요. 직접 만든 검사를 줄여 주세요.")
+    if not await asyncio.to_thread(_dq_store.keep, _helper_user(token_payload), source, doc):
+        raise HTTPException(status_code=409, detail="저장할 수 있는 수를 넘었어요.")
+    return {"status": "ok"}
+
+
 # 파이프라인 그리기 (dativus-frontend/src/pages/PipeEditorPage.jsx). 저장만 한다. 코드는 화면이 만들고, 서버는 그 코드를 돌리지 않는다
 from ai_core.pipe_doc import Doc as _PipeShape
 from database import pipe_store as _pipe_store

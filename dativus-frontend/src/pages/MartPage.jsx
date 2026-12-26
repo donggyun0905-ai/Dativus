@@ -6,6 +6,7 @@ import { createErd, getErd, listErds } from '../api/erdDocs';
 import ResultTable from '../components/gym/ResultTable';
 import StarPicture from '../components/mart/StarPicture';
 import useGymDb from '../hooks/useGymDb';
+import useRun from '../hooks/useRun';
 import { DDL } from '../utils/gymData';
 import { cannot, forGym } from '../utils/gymErd';
 import { compare } from '../utils/gymGrade';
@@ -81,12 +82,6 @@ function Change({ ddl, mart, opts, ask, ready }) {
 }
 
 const download = (name, files) => { const url = URL.createObjectURL(new Blob([zip(files)], { type: 'application/zip' })), a = document.createElement('a'); a.href = url; a.download = `${name}.zip`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
-/** 여러 단계를 돌려 결과를 받는다. key가 바뀌면 앞 결과는 버린다 */
-function useRun(steps, ask, ready) {
-  const [out, setOut] = useState(null);
-  useEffect(() => { if (!ready || !steps) return undefined; let on = true; ask('many', { steps }).then(r => on && setOut({ steps, ...r })); return () => { on = false; }; }, [steps, ask, ready]);
-  return out?.steps === steps ? out : null;
-}
 const Failed = ({ error }) => <div className="gym-verdict no"><b>돌려 보지 못했어요</b><p>{error.say}</p><pre>{error.raw}</pre></div>;
 
 /** 기록 표 여러 개가 같은 설명 표를 나눠 쓰게 */
@@ -185,6 +180,8 @@ export default function MartPage() {
           <ul>{mart.notes.map(n => <li key={n.text}><i className={n.kind === '조심' ? 'warn' : ''}>{n.kind}</i><div><b>{n.text.replaceAll('`', '')}</b><p>{n.why.replaceAll('`', '')}</p></div></li>)}</ul>
           {Object.entries(mart.roles).some(([, r]) => r.can) && <><h2>기록 안에 펼치기</h2>{Object.entries(mart.roles).filter(([, r]) => r.can).map(([t, r]) => <label key={t}><input type="checkbox" checked={r.role === 'fold'} onChange={e => setRoles({ ...roles, [t]: e.target.checked ? 'fold' : 'dim' })} /> {t}</label>)}</>}
           {mart.dims.length > 0 && <><h2>바뀐 이력 남기기</h2>{mart.dims.map(d => <label key={d.table}><input type="checkbox" checked={d.history} onChange={e => setHistory(e.target.checked ? [...history, d.table] : history.filter(x => x !== d.table))} /> {d.table}</label>)}</>}
+          <h2>채운 뒤에는</h2>
+          <p>날마다 제대로 들어왔는지 봐야 해요. <button onClick={() => navigate(`/quality${id ? `?erd=${id}` : ''}`)}>데이터 지킴이 열기</button></p>
           <h2>직접 그린 설계도 봐 드려요</h2>
           <p>ERD에서 표 이름을 fact_와 dim_으로 시작하면, 점검이 분석용 규칙으로 바뀌어 더하면 틀리는 숫자나 빠진 날짜를 짚어 줘요.</p>
         </aside>

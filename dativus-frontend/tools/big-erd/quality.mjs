@@ -1,0 +1,11 @@
+// 데이터 지킴이를 큰 ERD에서: 멀쩡한 7일에 울리지 않나, 사고마다 하나라도 울리나. node quality.mjs <파일 …>
+import fs from 'node:fs'; import path from 'node:path'; import { PGlite } from '@electric-sql/pglite'; import { cannot, forGym } from '../../src/utils/gymErd.js'; import { openErd, tryMany } from '../../src/utils/gymRun.js'; import { propose, tablesOf, withDay } from '../../src/utils/quality.js'; import { incidentsFor, labSetup, labSteps, lastDays, whereSql } from '../../src/utils/qualityLab.js';
+const DAY = '2026-12-25';
+for (const f of process.argv.slice(2)) { const raw = fs.readFileSync(f, 'utf8'), sql = f.endsWith('.json') ? JSON.parse(raw).sql : raw, id = path.basename(f).slice(0, 24); if (cannot(sql)) continue;
+  try { const { ddl } = forGym(sql), db = new PGlite(), { missed } = await openErd(db, ddl, '2026-12-26'), lost = new Set(missed.map(m => m.table.toLowerCase())), tables = tablesOf(ddl).filter(t => !lost.has(t.table.toLowerCase())).slice(0, 3); let inc = 0, ok = 0, day = 0, rang = 0, n = 0;
+    for (const t of tables) { const say = (k, w) => console.log(`${k} ${id} ${t.table}: ${String(w).replace(/\s+/g, ' ').slice(0, 300)}`), setup = labSetup(ddl, t.table), checks = propose(ddl, t.table), days = lastDays(DAY, 7), c = await tryMany(db, labSteps(setup, null, checks, days, DAY)); n++;
+      if (c.error) { say('오류', `${c.error.raw} ← ${c.sql.slice(0, 500)}`); continue; }
+      day += days.length * checks.length; c.results.forEach((r, i) => { if (r.rows[0][1] !== true) { rang++; say('헛울림', `${checks[i % checks.length].id} ${r.rows[0][2]}`); } });
+      for (const i of incidentsFor(ddl, t.table)) { const r = await tryMany(db, labSteps(setup, i, checks, [DAY], DAY)); inc++; if (r.error) { say(`사고 ${i.id} 오류`, `${r.error.raw} ← ${r.sql.slice(0, 200)}`); continue; } if (r.results.some(x => x.rows[0][1] !== true)) ok++; else say(`놓침 ${i.id}`, r.results.map(x => x.rows[0][2]).join(' / ')); }
+      const w = whereSql(ddl, t.table); if (w) { const r = await tryMany(db, [...setup.map(s => withDay(s, DAY)), { ask: withDay(w, DAY) }]); if (r.error) say('원인 오류', `${r.error.raw}`); } }
+    console.log(`끝 ${n} ${day} ${rang} ${inc} ${ok}`); await db.close(); } catch (e) { console.log(`터짐 ${id} ${e.stack?.slice(0, 300)}`); } if (global.gc) global.gc(); }

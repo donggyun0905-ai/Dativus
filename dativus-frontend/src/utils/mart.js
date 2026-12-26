@@ -3,23 +3,24 @@
 import { bare } from './ddlRead.js';
 import { baseOf, choices, isNum, isText, isTime, keysOf, readForGym, sizeOf } from './gymErd.js';
 
-const snake = (s) => s.replace(/(?<=[a-z0-9])(?=[A-Z])/g, '_').toLowerCase(), name = (x) => x.tok.text;
+export const snake = (s) => s.replace(/(?<=[a-z0-9])(?=[A-Z])/g, '_').toLowerCase(), name = (x) => x.tok.text;
 const one = (n) => { const s = snake(n).replace(/^(?:tb|tbl|t)_/, ''); return /(?:ss|us|is|series|news)$/.test(s) ? s : /ies$/.test(s) && !/(?:mov|cook)ies$/.test(s) ? s.slice(0, -3) + 'y' : /(?:x|ch|sh|ss)es$/.test(s) ? s.slice(0, -2) : s.replace(/s$/, ''); };
 const plain = (n) => { const s = n.toLowerCase(); return /^[a-z_][a-z0-9_]*$/.test(s) ? s : `"${s.replaceAll('"', '')}"`; };
 const PEOPLE = /user|member|customer|client|employee|staff|student|patient|person|people|teacher|doctor|author|guest|agent|회원|고객|직원|학생|사용자/i;
 const PRIVATE = /e?mail|phone|mobile|tel$|address|birth|password|passwd|ssn|resident|token|secret|이메일|전화|휴대폰|주소|생일|비밀번호|주민/i;
 const LONG = /content|body|memo|message|descr|comment|reason|note$|url|image|photo|question|answer|내용|설명/i, AUDIT = /^(?:updated|modified|deleted)_?(?:at|on|date)?$|version$/i;
-const NOT_ADD = /unit|rate|ratio|score|rating|percent|balance|stock|level|age$|avg|average|temperature|value$|단가|잔액|재고|점수|비율/i, ADD = /amount|price|total|fee|cost|qty|quantity|count|minutes|hours|pay$|salary|budget|discount|points?$|revenue|sales|bytes|kills|금액|수량|요금|비용|매출/i;
+export const NOT_ADD = /unit|rate|ratio|score|rating|percent|balance|stock|level|age$|avg|average|temperature|value$|단가|잔액|재고|점수|비율/i;
+export const ADD = /amount|price|total|fee|cost|qty|quantity|count|minutes|hours|pay$|salary|budget|discount|points?$|revenue|sales|bytes|kills|금액|수량|요금|비용|매출/i;
 const LATE = /end|return|deliver|cancel|expire|due|until|arriv|close|finish/i;
 
 export const typeIn = (doc, c) => baseOf(doc, doc.sql.slice(c.typeS, c.typeE)).replace(/\s+/g, ' ');
 const stored = (type) => (/^SMALLSERIAL/i.test(type) ? 'SMALLINT' : /^BIGSERIAL/i.test(type) ? 'BIGINT' : /^SERIAL/i.test(type) ? 'INTEGER' : type);
 /** 받침을 보고 고른다: j('주문', '은는') → 주문은 */
 const j = (w, pair) => { const c = w.replace(/[`)\]]+$/, '').charCodeAt(w.replace(/[`)\]]+$/, '').length - 1); return w + (c >= 0xac00 && c <= 0xd7a3 ? ((c - 0xac00) % 28 ? pair[0] : pair[1]) : `${pair[0]}(${pair[1]})`); };
-const calls = (t) => (t.note ? t.note.split(/[:(,.]/)[0].trim().slice(0, 20) : '') || one(t.name);
+export const calls = (t) => (t.note ? t.note.split(/[:(,.]/)[0].trim().slice(0, 20) : '') || one(t.name);
 
 /** 표 하나를 분석하는 눈으로 본 것 */
-function look(doc, t) {
+export function look(doc, t) {
   const keys = keysOf(doc, t).filter(k => k.cols.length === 1 && k.refs.length === 1), linked = new Set(keys.map(k => k.cols[0].name)), pks = t.columns.filter(c => c.col.pk).map(c => c.col), cols = t.columns.map(c => c.col).filter(c => !linked.has(c.name) && !(c.pk && pks.length === 1));
   const ups = keys.filter(k => k.to !== t), times = cols.filter(c => isTime(typeIn(doc, c)) && !AUDIT.test(snake(c.name)));
   const when = [...times].sort((a, b) => LATE.test(a.name) - LATE.test(b.name) || /^DATE/i.test(typeIn(doc, a)) - /^DATE/i.test(typeIn(doc, b)))[0] || null;
