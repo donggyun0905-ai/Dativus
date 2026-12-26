@@ -60,7 +60,7 @@ export function design(ddl, table, opts = {}) {
     const l = L(x), out = [], dropped = [], lookups = [{ t: x, a: 's', join: '' }], names = new Set();
     const take = (own, lx, prefix) => { for (const c of lx.cols) {
       const type = typeIn(doc, c), low = snake(c.name);
-      if (PRIVATE.test(low) || (PEOPLE.test(lx.t.name) && /^(?:(?:full|real|first|last|user|nick)_?)?name$|이름/i.test(low))) { dropped.push(c.name); continue; }
+      if (PRIVATE.test(low) || (PEOPLE.test(lx.t.name) && /^(?:(?:full|real|first|last|user|nick)_?)?name$|이름/i.test(low))) { dropped.push(prefix ? `${prefix}.${c.name}` : c.name); continue; }
       if (AUDIT.test(low) || LONG.test(low) || /JSON|BYTEA|XML|TSVECTOR|\[|\bARRAY\b/i.test(type)) continue;
       let n = plain(prefix && !low.startsWith(prefix) ? `${prefix}_${low}` : low);
       while (names.has(n)) n = plain(`${bare(n)}_2`);
@@ -68,7 +68,10 @@ export function design(ddl, table, opts = {}) {
     } };
     const key = `${one(x.name)}_key`, natural = plain(`${one(x.name)}_id`); names.add(key); names.add(natural); for (const n of ['valid_from', 'valid_to', 'is_current']) names.add(n);
     take('s', l, '');
-    const trail = (lx, a, been) => { for (const u of lx.ups) if (!been.has(u.to) && been.size < 6 && !(isEvent(L(u.to)))) { const b = `s${lookups.length}`; lookups.push({ t: u.to, a: b, join: `LEFT JOIN ${name(u.to)} ${b} ON ${b}.${name(u.refs[0])} = ${a}.${name(u.cols[0])}`, via: u }); take(b, L(u.to), one(u.to.name)); trail(L(u.to), b, new Set([...been, u.to])); } };
+    const trail = (lx, a, been) => { for (const u of lx.ups) if (!been.has(u.to) && been.size < 6 && !(isEvent(L(u.to)))) { const b = `s${lookups.length}`; lookups.push({ t: u.to, a: b, join: `LEFT JOIN ${name(u.to)} ${b} ON ${b}.${name(u.refs[0])} = ${a}.${name(u.cols[0])}`, via: u });
+      const said = snake(u.cols[0].name), n = plain(/_(?:id|no|code)$/.test(said) ? said : `${said}_id`);      // 합친 표의 번호는 남긴다: 이름을 개인정보로 뺐어도 강사별로 나눠 볼 수 있게
+      if (!names.has(n)) { names.add(n); out.push({ n, type: stored(typeIn(doc, u.cols[0])), sql: `${a}.${name(u.cols[0])}`, note: `${calls(u.to)} 번호`, text: false, size: 0, set: null, from: lx.t, col: u.cols[0] }); }
+      take(b, L(u.to), one(u.to.name)); trail(L(u.to), b, new Set([...been, u.to])); } };
     trail(l, 's', new Set([x]));
     d = { t: x, table: fresh(`dim_${one(x.name)}`), key, natural, id: l.pk, idType: stored(typeIn(doc, l.pk)), cols: out, lookups, says: calls(x), folded: lookups.slice(1).map(y => y.t.name), dropped, history: false };
     d.history = (opts.history || []).includes(d.table);
