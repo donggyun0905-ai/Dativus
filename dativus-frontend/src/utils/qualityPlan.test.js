@@ -33,7 +33,7 @@ test('날짜 칸을 바꾸면 그 칸으로 검사한다', async () => {
 });
 test('코드: 파이썬 글자를 깨뜨리지 않고, 비밀값을 적지 않는다', () => {
   const plan = { at: '07:05', after: '', tables: [{ table: 'a"b', checks: [{ id: 'own:1', title: "It's \"x\"", why: 'w', stop: true, sql: "SELECT '\\d\"\"\"' AS value, true AS ok, :'day' AS said" }] }] }, code = toRunner(plan);
-  assert.ok(code.includes('\\\\d\\"\\"\\"')); assert.ok(code.includes('SET TRANSACTION READ ONLY')); assert.ok(!/https?:\/\//.test(code)); assert.match(toQualityDag(plan, DAY), /"5 7 \* \* \*"/); assert.match(toQualityDag({ ...plan, after: 'orders' }, DAY), /\[Asset\("orders"\)\]/);
+  assert.ok(code.includes('\\\\d\\"\\"\\"')); assert.ok(code.includes('SET TRANSACTION READ ONLY')); assert.ok(!/https?:\/\//.test(code)); assert.ok(code.includes('접속하지 못해서') && code.includes('검사를 돌리지 않았어요')); assert.match(toQualityDag(plan, DAY), /"5 7 \* \* \*"/); assert.match(toQualityDag({ ...plan, after: 'orders' }, DAY), /\[Asset\("orders"\)\]/);
 });
 test('dbt: 한글 칸이라 이름이 같아져도 파일이 겹치지 않는다', () => {
   const c = (id) => ({ id, title: id, why: '', stop: false, sql: `SELECT 1 AS value, :'now'::timestamp > :'day'::date AS ok, '' AS said` }), l = toDbtTests({ tables: [{ table: '주문', checks: [c('blank:이름'), c('blank:주소')] }] });
@@ -42,4 +42,8 @@ test('dbt: 한글 칸이라 이름이 같아져도 파일이 겹치지 않는다
 test('기록 파일 읽기', () => {
   assert.throws(() => readHistory('x'), /JSON/); assert.throws(() => readHistory('{"rows":[]}'), /기록 파일이 아니/); assert.throws(() => readHistory('null'), /기록 파일이 아니/);
   assert.deepEqual(readHistory(JSON.stringify({ kind: 'dq_history', rows: [{ day: DAY, table: 'a', id: 'x', title: 't', value: null, ok: false, said: 's' }, { day: 'bad' }, null] })), [{ day: DAY, table: 'a', id: 'x', title: 't', value: null, ok: false, said: 's' }]); assert.ok(withDay(":'day'", DAY) === `'${DAY}'`);
+});
+test('사고 실험실: 이미 비어 있는 칸(자기 표를 가리키는 칸)을 비우는 사고는 내지 않는다', () => {
+  const ddl = 'CREATE TABLE staff (id BIGINT PRIMARY KEY, manager_id BIGINT REFERENCES staff(id), phone TEXT, hired_at TIMESTAMP NOT NULL);'; assert.match(incidentsFor(ddl, 'staff').find(i => i.id === 'blank').sql, /SET phone = NULL/);
+  assert.equal(incidentsFor(ddl.replace(', phone TEXT', ''), 'staff').some(i => i.id === 'blank'), false);
 });

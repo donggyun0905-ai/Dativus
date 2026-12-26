@@ -74,14 +74,20 @@ def look(db, check, day, now):
 
 def run(day, url=None, alert=True, now=None):
     day, now = date.fromisoformat(str(day)[:10]), now or datetime.now(TZ).replace(tzinfo=None)
-    db = psycopg2.connect((url or os.environ["DATABASE_URL"]).replace("+psycopg2", ""), options=f"-c timezone={TZ.key}")
+    try:
+        db = psycopg2.connect((url or os.environ["DATABASE_URL"]).replace("+psycopg2", ""), options=f"-c timezone={TZ.key}", connect_timeout=15)
+    except psycopg2.OperationalError:  # 오류 글에는 주소와 사용자 이름이 들어 있어서 옮기지 않는다
+        if alert:
+            tell(f"**데이터 지킴이 · {day}**\\n🛑 데이터베이스에 접속하지 못해서 아무것도 검사하지 못했어요")
+        raise
     try:
         with db, db.cursor() as cur:
             cur.execute(KEEP)
         results = [(c, *look(db, c, day, now)) for c in CHECKS]
         with db, db.cursor() as cur:
-            cur.execute("SELECT table_name, check_id FROM dq_results WHERE day = %s AND NOT ok", (day,))
-            told = set(cur.fetchall())  # 같은 날을 다시 볼 때 같은 말을 또 하지 않게
+            cur.execute("SELECT table_name, check_id, ok FROM dq_results WHERE day = %s", (day,))
+            seen = cur.fetchall()
+            told = {(t, i) for t, i, ok in seen if not ok}  # 같은 날을 다시 볼 때 같은 말을 또 하지 않게
             for c, value, ok, said in results:
                 cur.execute("INSERT INTO dq_results (day, table_name, check_id, title, value, ok, said) VALUES (%s, %s, %s, %s, %s, %s, %s) "
                             "ON CONFLICT (day, table_name, check_id) DO UPDATE SET title = EXCLUDED.title, value = EXCLUDED.value, ok = EXCLUDED.ok, said = EXCLUDED.said, ran_at = now()", (day, c["table"], c["id"], c["title"], value, ok, said))
@@ -102,7 +108,9 @@ def run(day, url=None, alert=True, now=None):
         elif days > 1 or key in told:
             back.append(c)
     news = [b for b in bad if not b[3]]
-    if alert and (news or back):
+    last = max((d for l in past.values() for d, _ in l), default=None)
+    idle = (day - last).days - 1 if last and not seen else 0  # 지킴이가 멈춰 있던 날
+    if alert and (news or back or idle):
         lines = [f"**데이터 지킴이 · {day}**"]
         same = {}  # 표가 통째로 없을 때 같은 말을 여덟 번 하지 않게 묶는다
         for b in sorted(news, key=lambda b: not b[0]["stop"]):
@@ -110,7 +118,13 @@ def run(day, url=None, alert=True, now=None):
         for (c, said, days, _), *more in same.values():
             lines.append(f"{'🛑' if c['stop'] else '⚠️'} {c['table']} · {c['title']}" + (f" 외 {len(more)}개" if more else "") + f"\\n\\u3000{said}" + (f" ({days}일째)" if days > 1 else ""))
         lines += [f"✅ {c['table']} · {c['title']} — 다시 괜찮아요" for c in back]
-        tell("\\n".join(lines))
+        if idle:
+            lines.append(f"⏸️ 그 앞 {idle}일은 검사를 돌리지 않았어요. {last + timedelta(days=1)}부터 다시 봐 주세요")
+        cut = 0
+        while len("\\n".join(lines)) > 1800 and len(lines) > 2:
+            lines.pop()
+            cut += 1
+        tell("\\n".join(lines + ([f"…외 {cut}개. 모두 dq_results 표에 있어요"] if cut else [])))
     elif alert:
         print(f"{day}: 검사 {len(results)}개, 틀린 것 {len(bad)}개", flush=True)
     if stops := [c for c, *_ in bad if c["stop"]]:

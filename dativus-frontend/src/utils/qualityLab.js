@@ -10,9 +10,9 @@ const KIND = /(?:^|_)(?:method|channel|platform|category|type|kind|city|region|g
 function parts(ddl, table, date) {
   const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), l = t && look(doc, t);
   if (!l?.when) return null;
-  const cols = t.columns.map(c => c.col), at = cols.find(c => c.name === date) || l.when, links = keysOf(doc, t).filter(k => k.cols.length === 1 && k.to !== t), linked = new Set(links.map(k => k.cols[0].name));
+  const cols = t.columns.map(c => c.col), at = cols.find(c => c.name === date) || l.when, links = keysOf(doc, t).filter(k => k.cols.length === 1 && k.to !== t), linked = new Set(links.map(k => k.cols[0].name)), own = new Set(keysOf(doc, t).filter(k => k.to === t).flatMap(k => k.cols.map(c => c.name)));      // 자기 표를 가리키는 칸은 예시에서 늘 비어 있다
   const kinds = cols.filter(c => !linked.has(c.name) && !c.pk && !isNum(typeIn(doc, c)) && (choices(doc, t, c) || KIND.test(snake(c.name))));
-  return { doc, t, l, cols, at, links, T: raw(t), d: raw(at), pk: l.pk, money: l.nums.find(c => ADD.test(snake(c.name)) && !NOT_ADD.test(snake(c.name))) || null, kinds, blank: cols.find(c => !c.notnull && !c.pk && c !== at && !/^(?:updated|deleted|modified|cancel|return|end|finish|memo|note)/i.test(snake(c.name))) || null };
+  return { doc, t, l, cols, at, links, T: raw(t), d: raw(at), pk: l.pk, money: l.nums.find(c => ADD.test(snake(c.name)) && !NOT_ADD.test(snake(c.name))) || null, kinds, blank: cols.find(c => !own.has(c.name) && !c.notnull && !c.pk && c !== at && !/^(?:updated|deleted|modified|cancel|return|end|finish|memo|note)/i.test(snake(c.name))) || null };
 }
 
 /** 사본을 만든다: 요일마다 다르고 조금씩 흔들리는 하루 120건쯤 */
