@@ -1310,6 +1310,44 @@ async def training_export(token_payload: dict = Depends(verify_token)):
     return Response(text, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
+# SQL 연습장 (dativus-frontend/src/pages/SqlGymPage.jsx). SQL은 브라우저 안의 PostgreSQL에서 돈다. 서버는 그 SQL을 돌리지 않고, 읽어서 점검하고 기록만 한다
+from database import gym_store as _gym_store
+
+
+class GymTry(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    sql: str = Field(max_length=20_000)
+    ok: bool
+    peeked: bool = False
+
+
+class GymReview(BaseModel):
+    sql: str = Field(max_length=20_000)
+    ddl: str = Field("", max_length=200_000)
+
+
+@app.get("/api/v1/assistant/gym")
+async def gym_list(token_payload: dict = Depends(verify_token)):
+    return {"items": await asyncio.to_thread(_gym_store.listing, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/gym")
+@limiter.limit("120/minute")
+async def gym_keep(request: Request, body: GymTry, token_payload: dict = Depends(verify_token)):
+    if "\x00" in body.id + body.sql:
+        raise HTTPException(status_code=422, detail="읽을 수 없는 글자가 있어요.")
+    await asyncio.to_thread(_gym_store.keep, _helper_user(token_payload), body.id, body.sql, body.ok, body.peeked)
+    return {"status": "ok"}
+
+
+@app.post("/api/v1/assistant/gym/review")
+@limiter.limit("120/minute")
+async def gym_review(request: Request, body: GymReview, token_payload: dict = Depends(verify_token)):
+    """SQL 점검. 모델 없이 규칙만 본다."""
+    from ai_core import sql_review
+    return {"items": [f._asdict() for f in (await asyncio.to_thread(sql_review.review, body.sql, body.ddl))[:3]]}
+
+
 # 파이프라인 그리기 (dativus-frontend/src/pages/PipeEditorPage.jsx). 저장만 한다. 코드는 화면이 만들고, 서버는 그 코드를 돌리지 않는다
 from ai_core.pipe_doc import Doc as _PipeShape
 from database import pipe_store as _pipe_store

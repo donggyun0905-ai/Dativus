@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Compartment, EditorState, StateEffect, StateField, Annotation } from '@codemirror/state';
 import { Decoration, EditorView, keymap, lineNumbers, drawSelection, highlightActiveLine, placeholder } from '@codemirror/view';
-import { defaultKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { sql, PostgreSQL, MySQL } from '@codemirror/lang-sql';
 import { HighlightStyle, syntaxHighlighting, bracketMatching } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -29,25 +29,26 @@ const colors = HighlightStyle.define([
   { tag: t.keyword, color: '#4338ca', fontWeight: '600' }, { tag: t.typeName, color: '#0f766e' }, { tag: t.string, color: '#b45309' }, { tag: t.comment, color: '#6b7280', fontStyle: 'italic' }, { tag: t.number, color: '#b45309' },
 ]);
 
-/** SQL 글. 원본은 밖에 있고, 여기서 친 것은 onChange로 알린다 */
-export default function SqlPane({ value, dialect, mark, locked, onChange, onCursor, onUndo, onRedo }) {
+/** SQL 글. 원본은 밖에 있고, 여기서 친 것은 onChange로 알린다. onUndo가 없으면 되돌리기를 스스로 한다. onRun: Ctrl+Enter */
+export default function SqlPane({ value, dialect, mark, locked, onChange, onCursor, onUndo, onRedo, onRun, hint }) {
   const host = useRef(null), view = useRef(null), calls = useRef({}), lock = useRef(new Compartment());
-  useEffect(() => { calls.current = { onChange, onCursor, onUndo, onRedo }; });
+  useEffect(() => { calls.current = { onChange, onCursor, onUndo, onRedo, onRun }; });
 
   useEffect(() => {
-    const own = (name) => () => { calls.current[name](); return true; };
+    const own = (name) => () => { calls.current[name]?.(); return true; };
     view.current = new EditorView({
       parent: host.current,
       state: EditorState.create({
         doc: value,
         extensions: [
           lock.current.of(EditorState.readOnly.of(false)), lineNumbers(), drawSelection(), highlightActiveLine(), bracketMatching(), markField, syntaxHighlighting(colors), sql({ dialect: dialect === 'mysql' ? MySQL : PostgreSQL }),
-          keymap.of([{ key: 'Mod-z', run: own('onUndo') }, { key: 'Mod-y', run: own('onRedo') }, { key: 'Mod-Shift-z', run: own('onRedo') }, ...defaultKeymap]),
-          placeholder('CREATE TABLE …을 여기에 붙여 넣거나, 그림에서 “+ 표”를 누르세요'),
+          ...(onUndo ? [] : [history()]),
+          keymap.of([...(onRun ? [{ key: 'Mod-Enter', run: own('onRun') }] : []), ...(onUndo ? [{ key: 'Mod-z', run: own('onUndo') }, { key: 'Mod-y', run: own('onRedo') }, { key: 'Mod-Shift-z', run: own('onRedo') }] : historyKeymap), ...defaultKeymap]),
+          placeholder(hint || 'CREATE TABLE …을 여기에 붙여 넣거나, 그림에서 “+ 표”를 누르세요'),
           EditorView.contentAttributes.of({ 'aria-label': 'SQL', spellcheck: 'false' }),
           EditorView.updateListener.of(u => {
             if (u.docChanged && !u.transactions.some(tr => tr.annotation(outside))) calls.current.onChange(u.state.doc.toString());
-            else if (u.selectionSet && u.view.hasFocus) calls.current.onCursor(u.state.selection.main.head);
+            else if (u.selectionSet && u.view.hasFocus) calls.current.onCursor?.(u.state.selection.main.head);
           }),
         ],
       }),

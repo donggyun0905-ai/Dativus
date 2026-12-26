@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: { exclude: ['@electric-sql/pglite'] },   // 미리 묶으면 wasm 파일 자리를 잃는다 (SQL 연습장)
+  worker: { format: 'es' },
   server: {
     allowedHosts: true,
     proxy: {
