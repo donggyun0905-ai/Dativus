@@ -241,14 +241,32 @@ for p in Path("/proc").glob("[0-9]*/cmdline"):
         print("죽임:", p.parent.name, flush=True)
         os.kill(int(p.parent.name), 9)
 `;
-export const LAG = `"""얼마나 밀렸나.  python lag.py   (5초마다. ALERT_LAG보다 밀리면 끝에 ! 를 붙인다)"""
+export const LAG = `"""얼마나 밀렸나.  python lag.py   (5초마다. ALERT_LAG보다 30초 넘게 밀려 있으면 ALERT_WEBHOOK으로 한 번 알린다)"""
+import json
 import os
 import time
+import urllib.request
 
 from confluent_kafka import Consumer, TopicPartition
 
 GROUP, LIMIT = os.environ.get("GROUP", "sales"), int(os.environ.get("ALERT_LAG", "500"))
 c = Consumer({"bootstrap.servers": os.environ.get("KAFKA", "localhost:19092"), "group.id": GROUP, "enable.auto.commit": False})
+
+
+def tell(text):
+    """디스코드나 슬랙으로. 주소는 비밀값이라 기록에 남기지 않는다"""
+    print(text, flush=True)
+    url = os.environ.get("ALERT_WEBHOOK")
+    if not url:
+        return
+    body = {"text": text} if "slack.com" in url else {"content": text, "allowed_mentions": {"parse": []}}
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "lag-watch/1.0"}), timeout=10)
+    except Exception as e:
+        print("알림을 보내지 못했어요:", type(e).__name__, flush=True)
+
+
+since, told = None, False
 while True:
     parts = [TopicPartition("orders", p) for p in c.list_topics("orders", 10).topics["orders"].partitions]
     lags = []
@@ -256,7 +274,64 @@ while True:
         low, high = c.get_watermark_offsets(p, 10)
         lags.append(high - (p.offset if p.offset >= 0 else low))
     print(time.strftime("%H:%M:%S"), "밀린 것", sum(lags), lags, "!" if sum(lags) > LIMIT else "", flush=True)
+    if sum(lags) > LIMIT:  # 잠깐 몰린 것에는 울리지 않는다
+        since = since or time.time()
+        if not told and time.time() - since >= 30:
+            told = True
+            tell(f"⚠️ 주문 처리가 밀리고 있어요: {sum(lags)}건 {lags}")
+    else:
+        if told:
+            tell("✅ 주문 처리가 다시 따라잡았어요")
+        since, told = None, False
     time.sleep(5)
+`;
+export const REDRIVE = `"""따로 모은 메시지를 보고, 고쳐서 다시 넣는다.
+  python redrive.py          무엇이 쌓였나 보기만
+  python redrive.py --send   fix()로 고친 것을 orders에 다시 넣기 (고치지 못한 것은 남는다)"""
+import json
+import os
+import sys
+
+from confluent_kafka import Consumer, Producer, TopicPartition
+
+SERVER, SEND = os.environ.get("KAFKA", "localhost:19092"), "--send" in sys.argv
+
+
+def fix(event):
+    """여기를 고치세요. 고칠 수 없으면 None. 예: 새 앱이 amount를 price라는 이름으로 보냈다"""
+    if "amount" not in event and "price" in event:
+        event["amount"] = event.pop("price")
+    return event if "amount" in event else None
+
+
+c = Consumer({"bootstrap.servers": SERVER, "group.id": "redrive", "enable.auto.commit": False, "auto.offset.reset": "earliest"})
+out = Producer({"bootstrap.servers": SERVER, "enable.idempotence": True, "partitioner": "murmur2_random"})
+low, high = c.get_watermark_offsets(TopicPartition("orders.dlq", 0), 10)
+at = c.committed([TopicPartition("orders.dlq", 0)], 10)[0].offset
+at = max(at, low)
+c.assign([TopicPartition("orders.dlq", 0, at)])
+sent = left = 0
+while at < high and (m := c.poll(10)):
+    if m.error():
+        raise RuntimeError(m.error())
+    at, why = m.offset() + 1, dict(m.headers() or [])
+    try:
+        event = fix(json.loads(m.value()))
+    except ValueError:
+        event = None
+    print("고침 " if event else "못 고침", why.get("why", b"").decode(), "처음 자리", why.get("from", b"").decode(), m.value()[:200], flush=True)
+    if SEND and event:
+        out.produce("orders", key=m.key(), value=json.dumps(event, ensure_ascii=False))
+        sent += 1
+    elif SEND:
+        out.produce("orders.dlq", key=m.key(), value=m.value(), headers=m.headers())  # 잃지 않게 뒤에 다시 둔다
+        left += 1
+if SEND:
+    if out.flush(30):
+        sys.exit("다 보내지 못했어요. 다시 해 주세요 (이미 간 것은 받는 쪽이 번호로 걸러요)")
+    c.commit(offsets=[TopicPartition("orders.dlq", 0, at)], asynchronous=False)
+print(f"다시 넣음 {sent}개, 남음 {left}개" if SEND else "보기만 했어요. 넣으려면 --send", flush=True)
+c.close()
 `;
 const README = (c) => `# 주문 실시간 처리 (연습)
 
@@ -274,11 +349,21 @@ ${c.sink === 'tx' ? '' : '    docker compose exec consumer python lag.py        
 
     SELECT event_id, COUNT(*) FROM sales GROUP BY 1 HAVING COUNT(*) > 1;
 
-${c.sink === 'tx' ? '읽은 곳을 Kafka가 아니라 우리 DB(read_upto)에 적으므로, 밀린 양을 Kafka 쪽 도구로 보면 늘 틀리게 나옵니다. read_upto와 견주세요.\n\n' : ''}실제 서비스와 다른 점: 브로커가 한 대라 그 한 대가 죽으면 끝입니다. 실제로는 3대에 복사본 3개, min.insync.replicas=2로 씁니다. 비밀번호도 연습용입니다.
+${c.sink === 'tx' ? '읽은 곳을 Kafka가 아니라 우리 DB(read_upto)에 적으므로, 밀린 양을 Kafka 쪽 도구로 보면 늘 틀리게 나옵니다. read_upto와 견주세요.\n\n' : ''}## 처음부터 다시 처리하기
+
+계산이 틀렸던 것을 알았을 때, 보관 중인 이벤트로 표를 새로 만듭니다. Kafka를 쓰는 큰 까닭입니다.
+
+    docker compose stop consumer
+${c.sink === 'tx' ? '' : `${c.named ? `    sleep ${c.session + 3}      # 이름표가 있으면 꺼도 한동안 자리를 지켜 준다. 비워질 때까지 기다린다\n` : ''}    docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group sales --topic orders --reset-offsets --to-earliest --execute\n`}    docker compose exec db psql -U postgres shop -c "TRUNCATE sales, order_state${c.sink === 'append' ? '' : ', handled'}${c.sink === 'tx' ? ', read_upto' : ''}"
+    docker compose start consumer
+${c.sink === 'tx' ? '' : '\n되감기에서 “inactive” 오류가 나면 표를 비우지 말고, 잠시 뒤 되감기부터 다시 하세요.\n'}
+${c.bad === 'dlq' ? '## 따로 모은 메시지\n\n    docker compose run --rm producer python redrive.py           # 보기\n    docker compose run --rm producer python redrive.py --send    # fix()로 고쳐 다시 넣기\n\n쌓이면 알림이 가게 해 두세요. 아무도 안 보는 따로 모으기는 버리기와 같습니다.\n\n' : ''}## 실제 서비스와 다른 점
+
+브로커가 한 대라 그 한 대가 죽으면 끝입니다. 실제로는 3대에 복사본 3개, min.insync.replicas=2로 씁니다. 비밀번호도 연습용입니다.
 
 끄기: \`docker compose --profile send down -v\` (쌓인 자료도 지워집니다)
 `;
 export function toStreamFiles(input) {
   const c = { ...START, ...input };
-  return [{ name: 'compose.yml', text: toCompose(c) }, { name: 'consumer.py', text: toConsumer(c) }, { name: 'producer.py', text: toProducer(c) }, { name: 'tables.sql', text: TABLES(c) }, { name: 'crash.py', text: CRASH }, ...(c.sink === 'tx' ? [] : [{ name: 'lag.py', text: LAG }]), { name: 'Dockerfile', text: 'FROM python:3.12-slim\nWORKDIR /app\nRUN pip install --no-cache-dir confluent-kafka==2.12.1 psycopg2-binary==2.9.11\nCOPY *.py ./\n' }, { name: 'README.md', text: README(c) }];
+  return [{ name: 'compose.yml', text: toCompose(c) }, { name: 'consumer.py', text: toConsumer(c) }, { name: 'producer.py', text: toProducer(c) }, { name: 'tables.sql', text: TABLES(c) }, { name: 'crash.py', text: CRASH }, ...(c.sink === 'tx' ? [] : [{ name: 'lag.py', text: LAG }]), ...(c.bad === 'dlq' ? [{ name: 'redrive.py', text: REDRIVE }] : []), { name: 'Dockerfile', text: 'FROM python:3.12-slim\nWORKDIR /app\nRUN pip install --no-cache-dir confluent-kafka==2.12.1 psycopg2-binary==2.9.11\nCOPY *.py ./\n' }, { name: 'README.md', text: README(c) }];
 }
