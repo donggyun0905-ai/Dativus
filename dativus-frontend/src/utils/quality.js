@@ -1,5 +1,5 @@
 // 데이터 지킴이: 표를 보고 필요한 검사를 고르고, 검사 SQL을 만든다 (순수 함수, 모델 없음).
-// 검사 SQL은 모두 한 줄을 돌려준다: value(잰 값), ok(괜찮은가), said(사람이 읽을 말). :'day'에 처리한 날이 들어간다.
+// 검사 SQL은 모두 한 줄을 돌려준다: value(잰 값), ok(괜찮은가), said(사람이 읽을 말). :'day'에 처리한 날, :'now'에 검사하는 때가 들어간다.
 import { choices, isNum, isTime, keysOf, readForGym } from './gymErd.js';
 import { ADD, NOT_ADD, calls, look, snake, typeIn } from './mart.js';
 
@@ -48,7 +48,7 @@ const SQL = {
   values: ({ t, d, c, set }) => `SELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, COALESCE('처음 보는 값: ' || STRING_AGG(DISTINCT LEFT(${c}::text, 30), ', '), '아는 값만 있어요') AS said\nFROM ${t} WHERE ${on(d)} AND ${c} IS NOT NULL\n  AND ${set ? `${c}::text NOT IN (${set.map(v => `'${String(v).replaceAll("'", "''")}'`).join(', ')})` : `${c}::text NOT IN (SELECT p.${c}::text FROM ${t} p WHERE p.${d} >= ${DAY} - 28 AND p.${d} < ${DAY} AND p.${c} IS NOT NULL)\n  AND EXISTS (SELECT 1 FROM ${t} p WHERE p.${d} >= ${DAY} - 28 AND p.${d} < ${DAY} - 14)`}`,
   share: ({ t, d, c }) => `WITH x AS (\n  SELECT COALESCE(${c}::text, '(빈 값)') AS k, COUNT(*) FILTER (WHERE ${on(d)}) AS a, COUNT(*) FILTER (WHERE ${before(d)}) AS b FROM ${t} WHERE ${d} >= ${DAY} - 28 AND ${d} < ${DAY} + 1 GROUP BY 1\n), y AS (\n  SELECT k, a::numeric / NULLIF(SUM(a) OVER (), 0) AS now, b::numeric / NULLIF(SUM(b) OVER (), 0) AS was, SUM(a) OVER () AS n FROM x\n), z AS (  -- 우연히 흔들리는 폭의 다섯 배, 적어도 10%p\n  SELECT *, ABS(now - was) AS moved, GREATEST(0.1, 5 * SQRT(was * (1 - was) / n)) AS tol, now = 0 AND was * n >= 12 AS gone FROM y WHERE n >= 30 AND was IS NOT NULL\n)\nSELECT COALESCE(ROUND(100 * MAX(moved), 1), 0) AS value, COALESCE(BOOL_AND(moved <= tol AND NOT gone), true) AS ok,\n  COALESCE((SELECT k || ' ' || ROUND(100 * was) || '% → ' || ROUND(100 * now) || '%' FROM z ORDER BY gone DESC, moved / tol DESC LIMIT 1), '견줄 만큼 많지 않아요') AS said\nFROM z`,
   negative: ({ t, d, c }) => `SELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, CASE WHEN COUNT(*) = 0 THEN '음수가 없어요' ELSE '음수가 ' || COUNT(*) || '줄 있어요. 가장 작은 값 ' || MIN(${c}) END AS said\nFROM ${t} WHERE ${on(d)} AND ${c} < 0`,
-  future: ({ t, d }) => `SELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, CASE WHEN COUNT(*) = 0 THEN '앞날의 기록이 없어요' ELSE '검사하는 때(다음 날 아침 6시)보다 뒤의 기록이 ' || COUNT(*) || '줄 있어요' END AS said\nFROM ${t} WHERE ${d} >= ${DAY} + INTERVAL '30 hours'`,
+  future: ({ t, d }) => `SELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, CASE WHEN COUNT(*) = 0 THEN '앞날의 기록이 없어요' ELSE '검사하는 때보다 뒤의 기록이 ' || COUNT(*) || '줄 있어요' END AS said\nFROM ${t} WHERE ${d} > :'now'::timestamp`,
   orphan: ({ t, d, c, p, pk }) => `SELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, CASE WHEN COUNT(*) = 0 THEN '모두 짝이 있어요' ELSE '${p}에 없는 번호가 ' || COUNT(*) || '줄 있어요' END AS said\nFROM ${t} WHERE ${on(d)} AND ${c} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${p} p WHERE p.${pk} = ${t}.${c})`,
   gap: ({ t, d }) => `WITH days AS (\n  SELECT g::date AS d FROM GENERATE_SERIES(${DAY} - 14, ${DAY} - 1, INTERVAL '1 day') g\n), had AS (\n  SELECT DISTINCT ${d}::date AS d FROM ${t} WHERE ${d} >= ${DAY} - 42 AND ${d} < ${DAY}\n), miss AS (  -- 다른 주의 같은 요일에는 두 번 넘게 있었는데 그날만 없는 것\n  SELECT days.d FROM days WHERE days.d NOT IN (SELECT d FROM had) AND (SELECT COUNT(*) FROM had h WHERE EXTRACT(DOW FROM h.d) = EXTRACT(DOW FROM days.d)) >= 3\n)\nSELECT COUNT(*) AS value, COUNT(*) = 0 AS ok, COALESCE('빠진 날: ' || STRING_AGG(d::text, ', ' ORDER BY d), '빠진 날이 없어요') AS said\nFROM miss`,
 };
@@ -77,4 +77,5 @@ export function propose(ddl, table, date = '') {
   [...links].slice(0, 3).forEach(([, k]) => add('orphan', '주의', k.cols[0], { p: raw(k.to), pk: raw(k.refs[0]) }, false));      // DB가 외래 키로 막고 있으면 없어도 된다
   return out;
 }
-export const withDay = (sql, day) => sql.replaceAll(":'day'", `'${day}'`);
+/** now: 검사하는 때. 안 적으면 다음 날 아침 6시 */
+export const withDay = (sql, day, now = `${new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)} 06:00`) => sql.replaceAll(":'day'", `'${day}'`).replaceAll(":'now'", `'${now}'`);

@@ -661,6 +661,7 @@ export default function Sidebar({
         <button className="sb-training" onClick={() => navigate('/erd')}>ERD 그리기</button>
         <button className="sb-training" onClick={() => navigate('/pipes')}>파이프라인 그리기</button>
         <button className="sb-training" onClick={() => navigate('/marts')}>분석용 표 만들기</button>
+        <button className="sb-training" onClick={() => navigate('/quality')}>데이터 지킴이</button>
         <button className="sb-training" onClick={() => navigate('/sql')}>SQL 연습장</button>
         <button className="sb-training" onClick={() => navigate('/training')}>학습 자료 고르기</button>
         <button
