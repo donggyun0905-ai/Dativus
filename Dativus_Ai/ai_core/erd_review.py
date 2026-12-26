@@ -91,7 +91,8 @@ def review(erd: dict) -> list[Finding]:
 
         # 주문 하나에 상품 하나
         goods = _goods(erd, name)
-        if _ORDER.match(low) and goods and not any(_goods(erd, c) for c in children[name]):
+        basket = re.search(r"cart|basket|장바구니", low) and len(fks[name]) > 1      # 장바구니는 한 줄이 상품 하나다
+        if _ORDER.match(low) and not basket and goods and not any(_goods(erd, c) for c in children[name]):
             g = goods["to"]
             add("위험", name, goods["column"], f"주문 한 건에 {g} 하나만 담을 수 있어요", "손님이 두 가지를 한 번에 사면 주문이 두 건으로 쪼개지고, 배송비나 할인을 어디에 붙일지 애매해져요.",
                 f"CREATE TABLE order_items (\n  order_id BIGINT NOT NULL REFERENCES {name}(id),\n  {goods['column']} BIGINT NOT NULL REFERENCES {g}(id),\n  quantity INT NOT NULL,\n  unit_price DECIMAL(12,2) NOT NULL,\n  PRIMARY KEY (order_id, {goods['column']})\n);",
@@ -103,7 +104,7 @@ def review(erd: dict) -> list[Finding]:
 
         # 다대다 연결 테이블의 중복
         others = [c for c in cols if not c.get("pk") and c["name"].lower() not in ref and not _DATEY.search(snake(c["name"]))]
-        if len(fks[name]) == 2 and len(others) <= 1 and not children[name] and not _TRACE.search(low) and not any(r["column"].lower().endswith("_code") for r in fks[name]) and not _ORDER.match(low) and not _BOOKING.search(low):
+        if len(fks[name]) == 2 and len(others) <= 1 and not children[name] and not _TRACE.search(low) and not any(r["column"].lower().endswith("_code") for r in fks[name]) and not _ORDER.match(low) and not _BOOKING.search(low) and not re.search(r"repl(?:y|ies)$|answers?$|comments?$|messages?$|notes?$|답변|댓글", low):
             pair = [r["column"] for r in fks[name]]
             if pks and not _guarded(t, pair) and fks[name][0]["to"] != fks[name][1]["to"]:
                 add("주의", name, pair[0], f"같은 {pair[0]}·{pair[1]} 짝이 두 번 들어갈 수 있어요", "버튼을 두 번 누르거나 재시도하면 같은 연결이 두 줄 생겨서, 조인한 합계가 두 배로 나와요.",
@@ -111,7 +112,7 @@ def review(erd: dict) -> list[Finding]:
 
         # 예약 겹침
         if (slot := _booking_slot(erd, t)) and not _guarded(t, slot):
-            if _day_only(t, slot):
+            if not erd.get("oracle") and _day_only(t, slot):       # 오라클의 DATE에는 시각도 들어 있다
                 add("주의", name, slot[1], f"예약 날짜(`{slot[1]}`)만 있고 몇 시인지가 없어요", "같은 날 오전 예약과 오후 예약을 구별하지 못하고, 같은 시각에 두 번 예약되는 것도 막을 수 없어요.",
                     f"{slot[1]} TIMESTAMP", f"시각까지 적은 뒤 {slot[0]}와 짝지어 UNIQUE를 걸면 겹침을 막을 수 있어요. 하루에 한 건만 받는 예약이면 지금 칸 그대로 UNIQUE ({', '.join(slot)})를 걸면 돼요.")
             else:

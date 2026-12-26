@@ -69,7 +69,7 @@ def folded(db: Db | None, sql: str) -> Db | None:
     if not db or "`" in sql:
         return db
     low = lambda n: n if f'"{n}"' in sql else n.lower()
-    return Db({low(t): {low(c): ty for c, ty in cs.items()} for t, cs in db.cols.items()}, {low(t): low(k) for t, k in db.keys.items()}, {(low(t), low(c)): low(p) for (t, c), p in db.links.items()}, {(low(t), low(c)): n for (t, c), n in db.notes.items()})
+    return Db({low(t): {low(c): ty for c, ty in cs.items()} for t, cs in db.cols.items()}, {low(t): low(k) for t, k in db.keys.items()}, {(low(t), low(c)): low(p) for (t, c), p in db.links.items()}, {(low(t), low(c)): n for (t, c), n in db.notes.items()}, {x: low(t) for x, t in db.labels.items()}, {x: [(low(t), low(c)) for t, c in l] for x, l in db.tags.items()})
 
 
 class _Say:

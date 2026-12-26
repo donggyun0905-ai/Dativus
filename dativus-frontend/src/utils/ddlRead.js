@@ -1,8 +1,9 @@
 // SQL(CREATE TABLE …)을 읽는다. 어느 글자에서 어느 글자까지가 무엇인지 함께 기억해서, 그림에서 고친 것을 그 자리에만 반영할 수 있게 한다.
 // 모르는 문장(트리거, INSERT …)은 건드리지 않고 그대로 둔다. 고치는 쪽은 ddlEdit.js.
 
+// MySQL의 DELIMITER $$ … DELIMITER ; (프로시저)도 통째로 설명으로 본다
 // 줄 맨 앞의 REM(오라클 도구)과 \로 시작하는 줄(psql 명령)도 설명으로 본다
-const TOKEN = /(--[^\n]*|(?<=^|\n)[ \t]*(?:REM(?:ARK)?(?=\s)|\\)[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?|\$(\w*)\$[\s\S]*?(?:\$\3\$|$))|("(?:[^"]|"")*"?|`[^`]*`?|\[[A-Za-z_][^\]\n]*\])|([\p{L}_][\p{L}\p{N}_$]*)|(\d[\w.]*)|([^\s])/gu;
+const TOKEN = /(--[^\n]*|(?<=^|\n)[ \t]*(?:DELIMITER|delimiter)[ \t]+(?!;)\S[\s\S]*?(?:\n[ \t]*(?:DELIMITER|delimiter)[ \t]+;[^\n]*|$)|(?<=^|\n)[ \t]*(?:DELIMITER|delimiter)[ \t]+;[^\n]*|(?<=^|\n)[ \t]*#[^\n]*|(?<=^|\n)[ \t]*(?:REM(?:ARK)?(?=\s)|\\)[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?|\$(\w*)\$[\s\S]*?(?:\$\3\$|$))|("(?:[^"]|"")*"?|`[^`]*`?|\[[A-Za-z_][^\]\n]*\])|([\p{L}_][\p{L}\p{N}_$]*)|(\d[\w.]*)|([^\s])/gu;
 
 /** 글 → 낱말들. kind: comment | string | name(따옴표 친 이름) | word | num | punct */
 export function tokenize(sql) {
@@ -17,7 +18,7 @@ export function tokenize(sql) {
 export const bare = (text) => (/^["`[]/.test(text) ? text.slice(1, -1).replaceAll('""', '"') : text);
 export const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isName = (t) => t && (t.kind === 'word' || t.kind === 'name');
-const TYPES = /^(?:BIG|SMALL|TINY|MEDIUM)?INT(?:EGER|2|4|8)?$|^(?:BIG|SMALL)?SERIAL$|^N?(?:VAR)?CHAR2?$|^CHARACTER$|^(?:TINY|MEDIUM|LONG|N)?TEXT$|^DEC(?:IMAL)?$|^NUM(?:ERIC|BER)$|^FLOAT[48]?$|^DOUBLE$|^REAL$|^BOOL(?:EAN)?$|^BIT$|^DATE(?:TIME2?)?$|^TIME(?:STAMP|TZ|STAMPTZ)?$|^UUID$|^JSONB?$|^(?:TINY|MEDIUM|LONG)?BLOB$|^BYTEA$|^(?:VAR)?BINARY$|^ENUM$|^SET$|^MONEY$|^INET$|^CLOB$|^XML$|^YEAR$|^UNIQUEIDENTIFIER$|^INTERVAL$/;
+const TYPES = /^(?:BIG|SMALL|TINY|MEDIUM)?INT(?:EGER|2|4|8)?$|^(?:BIG|SMALL)?SERIAL$|^N?(?:VAR)?CHAR2?$|^CHARACTER$|^(?:TINY|MEDIUM|LONG|N)?TEXT$|^DEC(?:IMAL)?$|^NUM(?:ERIC|BER)$|^FLOAT[48]?$|^DOUBLE$|^REAL$|^BOOL(?:EAN)?$|^BIT$|^DATE(?:TIME2?)?$|^TIME(?:STAMP|TZ|STAMPTZ)?$|^UUID$|^JSONB?$|^(?:TINY|MEDIUM|LONG)?BLOB$|^BYTEA$|^(?:VAR)?BINARY$|^ENUM$|^SET$|^MONEY$|^INET$|^CLOB$|^XML$|^TSVECTOR$|^VECTOR$|^YEAR$|^UNIQUEIDENTIFIER$|^INTERVAL$/;
 const TYPE_MORE = new Set(['PRECISION', 'VARYING', 'UNSIGNED', 'SIGNED', 'ZEROFILL', 'WITH', 'WITHOUT', 'TIME', 'ZONE', 'LOCAL', 'ARRAY']);
 const COLUMN_WORDS = new Set(['CONSTRAINT', 'PRIMARY', 'NOT', 'NULL', 'UNIQUE', 'REFERENCES', 'CHECK', 'DEFAULT', 'GENERATED', 'COLLATE', 'COMMENT', 'AUTO_INCREMENT', 'AUTOINCREMENT', 'IDENTITY', 'ON', 'KEY', 'FOREIGN', 'CHARACTER', 'CHARSET', 'AS', 'STORED', 'VIRTUAL', 'INVISIBLE', 'VISIBLE', 'ENCODE', 'COMPRESSION', 'STORAGE', 'DEFERRABLE', 'INITIALLY', 'MATCH', 'ENABLE', 'DISABLE']);
 
@@ -93,7 +94,7 @@ function looksLikeConstraint(toks) {
   if (a.up === 'CONSTRAINT' || a.up === 'EXCLUDE' || a.up === 'LIKE') return true;
   if (a.up === 'PRIMARY' || a.up === 'FOREIGN') return b?.up === 'KEY';
   if (a.up === 'UNIQUE' || a.up === 'CHECK') return b?.text === '(' || b?.up === 'KEY' || b?.up === 'INDEX' || (isName(b) && c?.text === '(' && !TYPES.test(b.up));
-  if (['KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'].includes(a.up)) return b?.text === '(' || (isName(b) && !TYPES.test(b.up));
+  if (['KEY', 'INDEX', 'FULLTEXT', 'SPATIAL'].includes(a.up)) return b?.text === '(' || (isName(b) && (!TYPES.test(b.up) || (c?.text === '(' && isName(toks[3]))));      // KEY uuid (uuid)는 인덱스, key varchar(20)은 칸
   return false;
 }
 
@@ -147,7 +148,8 @@ function statements(all) {
   let cur = [], depth = 0;
   const flush = () => { if (cur.length) out.push(cur); cur = []; };
   for (const t of toks) {
-    if (!depth && cur.length && cur[0].up === 'CREATE' && t.up === 'CREATE' && cur.at(-1).text === ')') flush();
+    if (!cur.length && t.text === '/') continue;             // 오라클 스크립트에서 앞 문장을 돌리라는 표시
+    if (!depth && cur.length && cur[0].up === 'CREATE' && t.up === 'CREATE' && (cur.at(-1).text === ')' || cur[1]?.up === 'SCHEMA')) flush();
     cur.push(t);
     if (t.text === '(') depth++;
     else if (t.text === ')') depth = Math.max(0, depth - 1);
@@ -312,7 +314,10 @@ function mainColumn(cols, ref) {
   return (cols.find(c => c.name.toLowerCase().includes(stem)) || cols[0])?.name;
 }
 
+/** 설명과 글자 값을 뺀 글. 설명에 적힌 `tinyint`를 보고 DB를 잘못 짐작하지 않게 */
+export const onlyCode = (sql) => sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, ' ');
 /** MySQL이면 'mysql'. 표시가 없으면 PostgreSQL로 본다 */
-export function dialectOf(sql) {
+export function dialectOf(source) {
+  const sql = onlyCode(source);
   return /`|\bAUTO_INCREMENT\b|\bENGINE\s*=|\b(?:TINY|MEDIUM)INT\b|\bUNSIGNED\b/i.test(sql) ? 'mysql' : 'postgres';
 }

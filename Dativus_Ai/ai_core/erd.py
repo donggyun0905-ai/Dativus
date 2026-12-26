@@ -43,7 +43,7 @@ _REF_RE = re.compile(rf"\bREFERENCES\s+{_QNAME}\s*(?:\(([^)]+)\))?", re.I)
 _ALTER_RE = re.compile(rf"ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?{_QNAME}\s+([^;]*)", re.I)
 _UNIQUE_INDEX_RE = re.compile(rf"CREATE\s+UNIQUE\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:{_NAME}\s+)?ON\s+{_QNAME}\s*(?:USING\s+\w+\s*)?\(([^()]+)\)", re.I)
 _INDEX_RE = re.compile(rf"CREATE\s+(?:UNIQUE\s+)?(?:(?:NON)?CLUSTERED\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?:{_NAME}\s+)?ON\s+(?:ONLY\s+)?{_QNAME}\s*(?:USING\s+\w+\s*)?\((.+?)\)\s*(;|$|WHERE[^;]*|INCLUDE|WITH|TABLESPACE|\n)", re.I | re.S)
-_CONSTRAINT_RE = re.compile(rf"^(?:CONSTRAINT\s+{_NAME}\s+)?(PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|KEY|INDEX|FULLTEXT|SPATIAL|EXCLUDE|LIKE)\b", re.I)
+_CONSTRAINT_RE = re.compile(rf"^(?:CONSTRAINT\s+{_NAME}\s+)?(PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|KEY(?!\s+(?:N?VARCHAR2?|N?CHAR|TEXT|(?:BIG|SMALL|TINY)?INT|INTEGER|NUMBER|NUMERIC)\b\s*(?:\(\s*\d|NOT|NULL|DEFAULT|$))|INDEX|FULLTEXT|SPATIAL|EXCLUDE|LIKE)\b", re.I)
 
 
 def _bare(name: str) -> str:
@@ -191,6 +191,7 @@ def parse_ddl(sql: str) -> dict:
                 t["plain"] += [] if part or re.match(r"CREATE\s+UNIQUE", m.group(0), re.I) else [t["indexes"][-1]]
     done = _finish(tables, rels)
     done["dropped"] = max(0, len(_CREATE_RE.findall(sql)) - MAX_TABLES)
+    done["oracle"] = bool(re.search(r"\bN?VARCHAR2\b|\bNUMBER\s*\(|\bSYSDATE\b", sql, re.I))
     done["mysql"] = bool(re.search(r"\bENGINE\s*=\s*InnoDB|AUTO_INCREMENT|`", sql, re.I))
     done["postgres"] = bool(re.search(r"\b(?:BIG)?SERIAL\b|\bJSONB\b|gen_random_uuid|uuid_generate|\bTIMESTAMPTZ\b|USING\s+btree|\bCREATE\s+TYPE\b", sql, re.I))
     return done

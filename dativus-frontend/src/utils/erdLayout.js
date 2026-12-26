@@ -1,7 +1,8 @@
 // ERD 자리 잡기 (순수 함수). 가리켜지는 테이블(부모)이 왼쪽, 가리키는 테이블(자식)이 오른쪽.
 export const BOX_W = 210, HEAD_H = 34, ROW_H = 21, GAP_X = 78, GAP_Y = 26, PAD = 20;
 const LANE = 9;
-const PER_COLUMN = 6;   // 한 줄에 이보다 많으면 옆 줄로 나눈다 (관계 없는 테이블이 많을 때)
+const PER_COLUMN = 6;   // 표가 아주 많으면 더 길게 쌓는다: 옆으로만 길면 전체를 볼 때 글씨가 너무 작아진다
+// 한 줄에 이보다 많으면 옆 줄로 나눈다 (관계 없는 테이블이 많을 때)
 
 export const boxHeight = (t) => HEAD_H + t.columns.length * ROW_H + 8;
 
@@ -22,7 +23,7 @@ function depths(tables, relations) {
 
 export function layoutErd(tables, relations) {
   const { memo, parents } = depths(tables, relations);
-  const layers = [];
+  const layers = [], tall = Math.max(PER_COLUMN, Math.round(Math.sqrt(tables.length * 1.5)));
   for (const t of tables) (layers[memo.get(t.name)] ||= []).push(t);
   const boxes = {};
   let x = PAD, height = 0;
@@ -33,9 +34,9 @@ export function layoutErd(tables, relations) {
       return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
     };
     const sorted = layer.map((t, i) => [t, mid(t), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(a => a[0]);
-    for (let i = 0; i < sorted.length; i += PER_COLUMN) {
+    for (let i = 0; i < sorted.length; i += tall) {
       let y = PAD;
-      for (const t of sorted.slice(i, i + PER_COLUMN)) {
+      for (const t of sorted.slice(i, i + tall)) {
         boxes[t.name] = { x, y, w: BOX_W, h: boxHeight(t) };
         y += boxHeight(t) + GAP_Y;
       }

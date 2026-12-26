@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { grade, openErd, openShop, tryRun } from './gymRun.js';
-import { cannot, erdProblems, forGym } from './gymErd.js';
+import { cannot, erdProblems, forGym, readForGym } from './gymErd.js';
 import { PROBLEMS } from './gymProblems.js';
 
 const TODAY = '2026-12-26';
@@ -28,6 +28,23 @@ test('까다로운 ERD도 표와 줄이 다 생기고, 낸 문제의 정답이 �
   for (const p of list) { const g = await grade(db, p.answer, p); assert.equal(g.verdict?.ok, true, p.id + JSON.stringify(g.error || g.verdict)); if (p.id !== 'none:enrollments.course_id') assert.ok(g.result.count > 0, p.id + ' 정답이 비었다'); }
   const zero = list.find(p => p.id.startsWith('zero')), bad = await grade(db, zero.answer.replace('LEFT JOIN', 'JOIN'), zero);
   assert.equal(bad.verdict.ok, false);
+});
+test('실제 프로그램의 ERD에서 걸렸던 것들', async () => {
+  const sql = `CREATE SCHEMA hr
+  CREATE TABLE staff (id SERIAL PRIMARY KEY, flag CHAR NOT NULL, status CHAR(1) NOT NULL DEFAULT '0', level INT NOT NULL CHECK (level BETWEEN 0 AND 2), photo BYTEA UNIQUE, doc TSVECTOR NOT NULL, ref uuid NOT NULL DEFAULT uuid_generate_v4())
+  CREATE TABLE work (id INT PRIMARY KEY, staff_id INT NOT NULL REFERENCES staff(id), start_at TIMESTAMP NOT NULL, end_at TIMESTAMP, CHECK (end_at >= start_at));
+CREATE SEQUENCE hr.pay_seq;
+CREATE DOMAIN money_t AS NUMERIC(8,2) NOT NULL;
+CREATE TABLE hr.pay (id BIGINT PRIMARY KEY DEFAULT nextval('hr.pay_seq'::regclass), amount money_t, staff_id INT REFERENCES hr.staff(id));`;
+  const db = new PGlite(), r = await openErd(db, sql, TODAY);
+  assert.deepEqual([r.missed, r.loose], [[], []]);
+  assert.ok((await tryRun(db, 'SELECT * FROM work')).result.count > 50);
+});
+test('화면이 놓치던 표: 오라클의 /, 프로시저, # 설명', () => {
+  const names = (s) => readForGym(s).tables.map(t => t.name);
+  assert.deepEqual(names('CREATE TABLE a (id INT);\nBEGIN x(1); END;\n/\nCREATE TABLE b (id INT);\n/\nCREATE TABLE c (id INT);'), ['a', 'b', 'c']);
+  assert.deepEqual(names('CREATE TABLE a (id INT);\nDELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; END $$\nDELIMITER ;\n# 다음\nCREATE TABLE b (`key` INT, KEY uuid (id));'), ['a', 'b']);
+  assert.deepEqual(readForGym('CREATE TABLE b (id INT, KEY uuid (id));').tables[0].columns.length, 1);
 });
 test('못 넣은 표는 까닭과 함께 말한다', async () => {
   const { missed } = await openErd(new PGlite(), "CREATE TABLE a (id INT PRIMARY KEY, code TEXT NOT NULL CHECK (code ~ '^[A-Z]{3}$'));\nCREATE TABLE b (id INT, x geometry);\nCREATE TABLE c (id INT PRIMARY KEY);", TODAY);

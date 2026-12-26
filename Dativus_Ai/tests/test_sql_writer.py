@@ -1,4 +1,5 @@
 """SQL 짜기: 모델은 빈칸만 고르고(여기서는 흉내) 조립·고치기·돌려 보기는 코드가 한다."""
+import re
 import datetime as dt
 import json
 
@@ -178,14 +179,14 @@ def test_common_words_and_states_are_matched_by_code():
     assert form["properties"]["무엇별"]["enum"] == ["route"]
     said = sp.wanted(q)[0][0]
     got = w.write(q, never, RAIL, today=DAY, fill=lambda *_: json.dumps({"무엇별": "route", f"1. {said}": "reservation.total_amount", "기간칸": "없음", "조건": []}, ensure_ascii=False))
-    assert "status = 'CONFIRMED'" in got["sql"] and "AS total_amount" in got["sql"]
+    assert "status = 'CONFIRMED'" in got["sql"] and "SUM(re.total_amount)" in got["sql"]
 
 
 def test_a_condition_left_out_is_said():
     ddl = RAIL.replace(" -- HOLD / CONFIRMED / CANCELED", "")
     q = "노선별 확정된 예약의 총 금액을 구하는 SQL 짜줘"
     got = w.write(q, never, ddl, today=DAY, fill=lambda *_: json.dumps({"무엇별": "route", f"1. {sp.wanted(q)[0][0]}": "reservation.total_amount", "기간칸": "없음", "조건": []}, ensure_ascii=False))
-    assert "“확정” 조건은 넣지 못했어요" in got["answer"]
+    assert re.search(r"“확정(?:된)?”(?: 조건은 넣지 못했어요|을\(를\) 반영하지 못했으니)", got["answer"])
 
 
 def test_big_designs_are_narrowed_to_what_was_asked():

@@ -11,7 +11,7 @@ from typing import Callable, NamedTuple
 
 from ai_core import pipe_say
 from ai_core.erd import _singular, snake
-from ai_core.sql_plan import Db, _aliases, known
+from ai_core.sql_plan import Db, _STATE as _MEANS, _aliases, known, states
 
 NONE = "없음"
 _UNIT = (("dow", r"요일\s*(?:별|마다)"), ("hour", r"시간\s*대?\s*(?:별|마다)"), ("quarter", r"분기\s*(?:별|마다)"), ("year", r"(?:연도?|년도?|해)\s*(?:별|마다)|매년"), ("week", r"(?<![가-힣])주\s*(?:별|마다)|매주|주간"), ("month", r"(?<![가-힣])(?:월|달)\s*(?:별|마다)|매월|매달"), ("day", r"(?:날짜|일자|(?<![가-힣])일)\s*(?:별|마다)|날마다|매일"))
@@ -20,6 +20,7 @@ _CMP = {"이상": ">=", "초과": ">", "이하": "<=", "미만": "<"}
 _COUNT = r"(?:건수|횟수|개수|인원|(?<![건횟개])수)"
 _NUMBER = {"하나": 1, "한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5}
 _PREV = r"(?:전\s*(월|달|일|주|년|분기)|지난\s*(달|주|해)|저번\s*(달|주)|(?<![가-힣])(어제|작년))\s*(?:에\s*)?(?:대비|보다|비교)"
+_ZERO = r"0(?:건|회|번|명|개)?\s*(?:으로|도|이라도)\s*(?:나오게|나오도록|보이게|표시되게|표시해서|세서|포함해서|해서)?"
 _UP = r"증감|증가|감소|성장|늘었|줄었|변화"
 _STATE = "|".join(sorted(pipe_say._VALUE, key=len, reverse=True))
 
@@ -39,7 +40,7 @@ class _Ask:
     def __init__(self, query: str, db: Db, span, fill: Callable | None):
         first = re.split(r"\n|[.?!](?:\s|$)", query)[0]
         self.whole, self.db, self.span, self.fill = query, db, span, fill
-        self.q = " ".join(re.sub(r"(?:을|를)?\s*(?:함께\s*|같이\s*|각각\s*|월마다\s*)?(?:구하는|구해|뽑는|뽑아\S*(?:\s*줄)?|보는|세는|찾는|계산하는|보여주는|알려주는)?\s*(?:SQL|쿼리|query)(?:문)?(?:을|를)?\s*(?:하나\s*)?(?:짜|작성|만들|써|부탁|알려|뽑).*$", lambda m: " 월마다" if "월마다" in m.group(0) else "", first, flags=re.I).split())
+        self.q = " ".join(re.sub(r"(?:을|를)?\s*(?:함께\s*|같이\s*|각각\s*|월마다\s*)?(?:구하는|구해|뽑는|뽑아\S*(?:\s*줄)?|보는|세는|찾는|계산하는|보여주는|알려주는)?\s*(?:SQL|쿼리|query)(?:문)?(?:을|를)?\s*(?:하나\s*|좀\s*|한번\s*)*(?:짜|작성|만들|써|부탁|알려|뽑|줘|주세요).*$", lambda m: " 월마다" if "월마다" in m.group(0) else "", first, flags=re.I).split())
         self.a, self.notes, self.second = _aliases(db), [], ""       # second: 요일별 시간대별처럼 때를 둘로 나눌 때
 
     # ── 표와 길 ──
@@ -56,11 +57,22 @@ class _Ask:
                     todo.append((p, [*path, (here, c, p)]))
         return None
 
+    def detour(self, start: str, goal: str, path: list) -> list | None:
+        """같은 길이의 다른 길이 있으면 그 길 (출석 → 수강 신청 → 강의, 출석 → 수업 → 강의)"""
+        todo = [(start, [])]
+        while todo:
+            here, went = todo.pop(0)
+            if here == goal and went != path:
+                return went
+            if len(went) < len(path):
+                todo += [(p, [*went, (here, c, p)]) for c, p in self.db.up(here) if p != start]
+        return None
+
     def above(self, t: str) -> list[str]:
         return sorted((x for x in self.db.cols if self.way(t, x) is not None), key=lambda x: len(self.way(t, x)))
 
     def noun(self, word: str) -> str:
-        w = re.sub(r"(?:들)?(?:을|를|이|가|은|는|의|에|와|과|랑|이랑|도)?$", "", word)
+        w = re.sub(r"(?:들)?(?:을|를|이|가|은|는|의|에|와|과|랑|이랑|도|만)?$", "", word)
         for x in (word, w, re.sub(r"(?:한|된|하는|되는|할|쓴|남긴|받은|들은|하지)$", "", w)):
             if t := next((t for t in self.db.cols if t.lower() == x.lower()), "") or known(x, self.db):
                 return t
@@ -78,9 +90,29 @@ class _Ask:
         for x in self.above(t):
             times = [c for c, ty in self.db.cols[x].items() if pipe_say._WHEN.match(ty) and not pipe_say._LATE.search(c)]
             if times and (x == t or self.db.up(x)):
-                named = [c for c in times if re.search(rf"\b{re.escape(c)}\b", self.whole, re.A)]
-                return x, (named or times)[0]
+                if named := [c for c in times if re.search(rf"\b{re.escape(c)}\b", self.whole, re.A)]:
+                    return x, named[0]
+                best = max(times, key=lambda c: self._fits(x, c))      # 같으면 먼저 적은 칸
+                if len(times) > 1:
+                    self.note(f"날짜는 `{best}` 기준이에요. {', '.join(f'`{c}`' for c in times if c != best)}(으)로 보려면 칸 이름을 말해 주세요.")
+                return x, best
         raise _Stop("때를 적은 칸이 없다")
+
+    def _fits(self, t: str, c: str) -> int:
+        """그 일이 일어난 때를 적은 칸 같은 정도: 이름표가 표 이름으로 시작한다(예약 → 예약 시각), 시각까지 적는다, 예정일이 아니다"""
+        mine = [x for x, own in self.db.labels.items() if own == t]
+        tag = next((x for x, l in self.db.tags.items() if (t, c) in l), "")
+        return 4 * any(tag.startswith(x[-2:]) or tag.startswith(x[:2]) for x in mine if tag) + 2 * bool(tag) + self.db.cols[t][c].startswith("TIMESTAMP") - 2 * bool(re.search(r"check_?(?:in|out)|start|due|open|expir|until|birth|visit|scheduled", snake(c)))
+
+    def note(self, text: str) -> None:
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def tagged(self, word: str, want: str = "") -> list[tuple[str, str]]:
+        """ERD에 그 이름으로 적힌 칸들. want="num"이면 숫자 칸만"""
+        w = re.sub(r"(?:을|를|이|가|은|는|의|에|와|과|랑|이랑|도)?$", "", word)
+        hits = self.db.tags.get(word) or self.db.tags.get(w) or []
+        return [(t, c) for t, c in hits if t in self.db.cols and (t, c) not in self.db.links and (want != "num" or pipe_say._NUM.match(self.db.cols[t][c]))]
 
     def col(self, t: str, c: str) -> str:
         return f"{self.a[t]}.{c}"
@@ -143,30 +175,51 @@ class _Ask:
         parts, out = [p for p in re.split(r"(?<=\S)(?:이랑|하고|와|과|랑)\s+|\s*,\s*|\s및\s", text) if p.strip()], []
         for part in parts:
             got = self._measures(part, text)
-            if not got and len(parts) > 1 and not re.search(r"비율|비중|퍼센트", part):
+            if not got and len(parts) > 1 and not re.search(r"비율|비중|퍼센트|" + _UP, part):
                 raise _Stop(part)
             out += [m for m in got if m not in out]
-        if re.search(r"[가-힣]+(?:비|료|요금)\s*(?:합계|총|평균|$)", re.sub(r"소비|준비|대비", " ", text)):
+        plain = " ".join(w for w in text.split() if not self.tagged(w, "num") and _JOSA.sub("", w) not in self.db.labels)
+        if re.search(r"[가-힣]+(?:비|료|요금)\s*(?:합계|총|평균|$)", re.sub(r"소비|준비|대비", " ", plain)):
             raise _Stop("따로 정한 금액")
         return out
 
     def _measures(self, text: str, whole: str) -> list[dict]:
         found: list[tuple[int, dict]] = []
         taken = text
+        for m in re.finditer(r"[가-힣A-Za-z_]+", text):              # ERD에 적힌 칸 이름을 그대로 말했다
+            if not (hits := self.tagged(m.group(0), "num")) or re.match(rf"\s*{_COUNT}", text[m.end():]):
+                continue
+            if len(hits) > 1:
+                hits = [h for h in hits if h[0] in self.nouns(self.q)]
+            if len(hits) != 1:
+                raise _Stop(f"{m.group(0)}이(가) 여러 표에 있다")
+            (t, c), near = hits[0], text[:m.start()][-6:] + " " + text[m.end():][:8]
+            fn = next((f for f, pat in (("avg", r"평균"), ("max", r"최고|최대|가장\s*(?:큰|높)"), ("min", r"최저|최소|가장\s*(?:작|낮)")) if re.search(pat, near)), "sum")
+            if fn == "sum" and not re.search(r"합|총|누적|비중|비율|대비|증감", self.q) and not pipe_say._MONEY.search(snake(c)):
+                raise _Stop("더할지 평균 낼지")
+            if fn == "sum" and re.search(r"unit|단가", snake(c) + m.group(0)):
+                self.note(f"`{c}`는 한 개의 값이라 그대로 더했어요. 매출을 보려면 수량과 곱해야 해요.")
+            found.append((m.start(), {"fn": fn, "t": t, "x": self.col(t, c), "as": f"{fn}_{snake(c)}"}))
+            taken = taken[:m.start()] + " " * len(m.group(0)) + taken[m.end():]
         for m in re.finditer(r"(?:판매량|판매\s*수량|판매\s*개수|(?:많이|적게|안)\s*팔(?:린|렸\S*))", text):
             found.append((m.start(), self.sold()))
             taken = taken.replace(m.group(0), " " * len(m.group(0)))
-        if m := re.search(r"별점|평점|점수", taken):
+        bare = " ".join(" " * len(w) if self.db.labels.get(_JOSA.sub("", w)) or w in self.db.labels else w for w in taken.split(" "))      # "시험 점수"가 표 이름이면 점수를 묻는 말이 아니다
+        if m := re.search(r"별점|평점|점수", bare):
             if not re.search(r"(?:별점|평점|점수)[이가은는]?\s*\d", taken):
                 found.append((m.start(), self.score()))
-        if m := re.search(r"매출|금액|총액|판매액|수익|결제액|객단가", taken):
+        if m := re.search(r"매출|금액|총액|판매액|수익|결제액|객단가", bare):
             found.append((m.start(), self.money()))
+        for x in [x for x in self.db.labels if x.endswith("수")]:          # "시험점수 건수"의 "점수"에서 끊기지 않게
+            if m := re.search(rf"(?<![가-힣]){re.escape(x)}\s*(?:건수|개수|횟수|수)(?=\s|$|[를을와과랑,이도로])", taken):
+                found.append((m.start(), self.count(x)))
+                taken = taken[:m.start()] + " " * len(m.group(0)) + taken[m.end():]
         for m in re.finditer(rf"((?:[가-힣A-Za-z_]+\s+){{0,2}}[가-힣A-Za-z_]+?)\s*{_COUNT}(?=\s|$|[를을와과랑,이도로])", taken):
             phrase = re.sub(r"^.*(?:별로?|마다|매출|금액|총액|평균|누적|상위|가장|이랑|하고|(?<=\S)(?:와|과|랑))(?=\s)", " ", m.group(1) + " ").strip()
             if phrase:
                 found.append((m.start(1), self.count(phrase)))
-        for m in re.finditer(r"([가-힣A-Za-z_]+?)(?:이|가|은|는)?\s*몇\s*(?:명|건|개|번|곳|편)", taken):
-            if self.noun(m.group(1)):
+        for m in re.finditer(r"([가-힣A-Za-z_]+)\s*몇\s*(?:명|건|개|번|곳|편)", taken):
+            if self.noun(m.group(1)):                # 조사는 noun이 뗀다 ("대전참가"의 "가"는 조사가 아니다)
                 found.append((m.start(), self.count(m.group(1))))
         if m := re.search(rf"(?:^|[와과랑,]\s*|이랑\s*){_COUNT}(?=\s|$|[를을와과랑,이도로])", taken.strip()):      # "매출이랑 건수": 무엇의 건수인지는 함께 센 것을 따른다
             about = [f["t"] for _, f in found] or [t for t in self.nouns(whole) if self.db.up(t)] or [m["t"] for p in re.split(r"(?:이랑|하고|와|과|랑)\s+", whole)[:-1] if re.search(r"매출|금액", p) for m in [self.money()]]
@@ -206,9 +259,9 @@ class _Ask:
                 kept.append(word)
                 before = word
                 continue
-            alone = self.noun(m.group(1)) or m.group(1) in pipe_say._COLS or not before or re.search(r"(?:[을를이가은는에로한된의서고만]|별로?|마다)$", before)
+            alone = self.noun(m.group(1)) or self.tagged(m.group(1)) or m.group(1) in pipe_say._COLS or not before or re.search(r"(?:[을를이가은는에로한된의서고만]|별로?|마다)$", before)
             others.append(m.group(1) if alone else f"{before} {m.group(1)}")
-            if before and self.noun(before) and kept and kept[-1] == before and not re.search(r"[을를이가은는]$", before):
+            if before and self.noun(before) and kept and kept[-1] == before and not re.search(r"[을를이가은는만도]$", before):
                 kept.pop()                       # "고객 도시별": 고객의 도시
                 others[-1] = f"{before} {m.group(1)}"
             before = ""
@@ -225,6 +278,11 @@ class _Ask:
                 return t, c
         if (t := self.noun(last)) and t in up:
             return t, ""
+        if tags := [h for h in self.tagged(last) if h[0] in up]:
+            tags = [h for h in tags if h[0] == base] or [h for h in tags if h[0] in self.nouns(self.q)] or tags
+            near = [h for h in tags if h[0] == next(x for x in up if any(h[0] == x for h in tags))]
+            if len(near) == 1:
+                return near[0]
         shape = pipe_say._COLS.get(last, "")
         hits = [(t, c) for t in up for c in self.db.cols[t] if shape and re.search(rf"(?:^|_)(?:{shape})$", snake(c)) and (t, c) not in self.db.links]
         if len(hits) == 1:
@@ -260,6 +318,31 @@ class _Ask:
         return {"day": f"DATE({x})", "dow": f"EXTRACT(DOW FROM {x})", "hour": f"EXTRACT(HOUR FROM {x})"}.get(unit, f"DATE_TRUNC('{unit}', {x})"), {"dow": "weekday"}.get(unit, unit)
 
     # ── 거르기 ──
+    def equals(self, text: str, chain: list[str]) -> list[tuple[str, str, str]]:
+        """"티켓 상태가 USED인", "status가 PAID인" → [(표, 칸, 값)]. 값은 적힌 그대로 (ERD에 적힌 값이 있으면 그 가운데 하나여야 한다)"""
+        out = []
+        for m in re.finditer(r"([가-힣A-Za-z_]+?)(?:이|가|은|는)\s+['\"]?([A-Za-z][A-Za-z0-9_]*|[가-힣]+)['\"]?인(?=\s)", text):
+            word, v = m.groups()
+            hits = [h for h in self.tagged(word) if h[0] in chain] or [(t, c) for t in chain for c in self.db.cols[t] if c.lower() == word.lower()]
+            if not hits:
+                continue
+            t, c = min(hits, key=lambda h: chain.index(h[0]))
+            told = self.db.notes.get((t, c), "")
+            if known_ := re.findall(rf"(?<![A-Za-z0-9_가-힣]){re.escape(v)}(?![A-Za-z0-9_가-힣])", told, re.I):
+                v = known_[0]
+            elif re.search(r"[A-Z]{2,}|[가-힣]+\s*[,/|]", told):
+                self.note(f"`{c}`에 적힌 값 가운데 `{v}`은(는) 없어요. 값을 확인해 주세요.")
+            out.append((t, c, v.replace("'", "''")))
+        for word, pat in states(text):             # "확정된 예약": 상태 칸에 적힌 값 가운데 그 뜻인 것
+            if re.search(rf"{word}\S*\s+(?:\S+\s+)?(?:빼|뺀|제외|말고)", text):
+                continue
+            for t in chain:
+                hits = {(c, v) for (own, c), told in self.db.notes.items() if own == t and re.search(r"status|state|상태", snake(c)) for v in re.findall(r"[A-Za-z_]+", told) if re.match(pat, v, re.I)}
+                if len(hits) == 1:
+                    out.append((t, *hits.pop()))
+                    break
+        return out
+
     def wheres(self, base: str, text: str) -> list[str]:
         out = []
         chain = self.above(base)
@@ -271,6 +354,11 @@ class _Ask:
             x, v = self.col(t, r["col"]), str(r["value"])
             lit = lambda y: y if pipe_say._NUM.match(self.db.cols[t][r["col"]]) and re.fullmatch(r"-?\d+(?:\.\d+)?", y) else "'" + y.replace("'", "''") + "'"
             out.append(f"{x} IN ({', '.join(lit(y.strip()) for y in v.split(','))})" if r["op"] == "in" else f"{x} IS DISTINCT FROM {lit(v)}" if r["op"] == "!=" else f"{x} {r['op']} {lit(v)}")
+        for t, c, v in self.equals(text, chain):
+            if any(self.col(t, c) in o for o in out):      # 위에서 이미 걸렀다
+                continue
+            self.need.add(t)
+            out.append(f"{self.col(t, c)} = '{v}'")
         self.notes += [n.replace("거르기 상자에서 고쳐 주세요", "SQL의 값을 고쳐 주세요").replace("거르기 상자로 넣어 주세요", "조건을 더 자세히 말해 주세요").replace("넣지 않았어요", "넣지 못했어요") for n in s.notes]
         if m := re.search(r"(?:별점|평점|점수)[이가은는]?\s*(\d+(?:\.\d+)?)\s*점?\s*(이상|초과|이하|미만)", text):
             sc = self.score()
@@ -302,6 +390,8 @@ class _Ask:
     def source(self, base: str, where: list[str], pad: str = "") -> str:
         have, lines = {base}, [f"FROM {base} {self.a[base]}"]
         for t in sorted(self.need, key=lambda x: len(self.way(base, x) or [])):
+            if (path := self.way(base, t)) and (other := self.detour(base, t, path)):
+                self.note(f"`{base}`에서 `{t}`(으)로 가는 길이 둘이에요. `{'`·`'.join(c for _, c, _ in path)}` 칸으로 이었어요. `{'`·`'.join(c for _, c, _ in other)}`로 이으면 결과가 다를 수 있어요.")
             for here, c, p in self.way(base, t) or []:
                 if p not in have:
                     have.add(p)
@@ -345,7 +435,7 @@ def _build(k: _Ask) -> Made | None:
 # 이 틀이 뜻을 알고 쓰는 말. 여기에도 없고 표 이름도 아닌 낱말은 SQL에 담기지 않은 것이다
 _KNOWN = re.compile(r"(?:총|전체|모든|각|각각|합계|합|평균|매출|금액|총액|판매액|수익|결제액|객단가|판매량|판매|판매된|수량|별점|평점|점수|건수|횟수|개수|인원|수|건|번|회|개|명|곳|위|등|씩|편|종류|과목|비율|비중|점유율|퍼센트|차지하는|누적|상위|하위|순위|순서|순|가장|제일|많이|많은|적은|큰|높은|낮은|작은|최고|최대|최저|최소|"
                     r"하나|한|두|세|네|다섯|이상|초과|이하|미만|빼고|뺀|제외|제외한|제외하고|말고|첫|첫번째|처음|최초|마지막|최근|최종|날|일|일자|일시|시각|날짜|중앙값|중간값|대비|보다|비교|증감|증감률|증감율|증가|증가율|감소|감소율|성장률|변화|얼마나|늘었는지|줄었는지|"
-                    r"요일|시간대|시간|분기|연도|년|월|달|주|하루|매일|매월|매주|매년|월마다|당|인당|명당|건당|개당|회당|하나당|어떤|어느|몇|명인지|건인지|개인지|개씩|있는지|팔렸는지|제일|새로|것|거|만|중|중에|중에서|가운데|그리고|함께|같이|목록|현황|통계|추이|자료|데이터|리스트|조회|표|결과|값|있는|적|적이|안|번도|기준|기준으로|기간|동안|팔린|팔리는|남긴|달린|들은|쓴|산|본|한|된|인|의|로|으로|에|에서|씩|하나씩|않은|듣는|받은|쓰는|이용한|사용한|보낸|올린|등록한|신청한|신청된|하지|구매한)")
+                    r"요일|시간대|시간|분기|연도|년|월|달|주|하루|매일|매월|매주|매년|월마다|당|인당|명당|건당|개당|회당|하나당|어떤|어느|몇|명인지|건인지|개인지|개씩|있는지|팔렸는지|제일|새로|것|거|만|중|중에|중에서|가운데|그리고|함께|같이|보고|싶어|싶어요|싶은데|좀|궁금해|목록|현황|통계|추이|자료|데이터|리스트|조회|표|결과|값|있는|적|적이|안|번도|기준|기준으로|기간|동안|팔린|팔리는|남긴|달린|들은|쓴|산|본|한|된|인|의|로|으로|에|에서|씩|하나씩|않은|듣는|받은|쓰는|이용한|사용한|보낸|올린|등록한|신청한|신청된|하지|구매한)")
 _JOSA = re.compile(r"(?:들)?(?:이랑|에서|에게|으로|부터|까지|을|를|이|가|은|는|의|에|와|과|랑|도|로|만|인)?$")
 
 
@@ -354,9 +444,11 @@ def _left(k: _Ask, sql: str) -> list[str]:
     if k.span:
         q = q.replace(k.span[0], " ")
     q = re.sub(_PREV, " ", q)
+    if "LEFT JOIN" in sql:
+        q = re.sub(_ZERO, " ", q)
     if re.search(r"빼지\s*말고", q):
         q = re.sub(r"\S+(?:\s+\S+)?\s+빼지\s*말고", " ", q)
-    for m in re.finditer(r"((?:\d[\d,]*\s*)?(?:(?:만|천|백)\s*)+|\d[\d,]*)\s*(원)?", q):      # 적은 숫자는 SQL 어딘가에 있어야 한다
+    for m in re.finditer(r"(\d[\d,]*\s*(?:(?:만|천|백)\s*)*|(?<![가-힣])(?:만|천|백)+(?=\s*원))\s*(원)?", q):      # 적은 숫자는 SQL 어딘가에 있어야 한다
         n = pipe_say._number(m.group(1))
         if not re.search(rf"(?<!\d){n}(?!\d)", low) and not re.match(r"\s*(?:건|명|인|개|회|곳)?\s*당", q[m.end():]) and not re.match(r"\s*(?:건|명|인|개|회|곳|사람)?\s*평균", q[m.end():]):
             out.append(m.group(0).strip())
@@ -373,6 +465,14 @@ def _left(k: _Ask, sql: str) -> list[str]:
         forms = {stem, _JOSA.sub("", stem), re.sub(r"(?:된|한|하는|되는|인|하지|율|률)$", "", stem)}
         if any(f and _KNOWN.fullmatch(f) for f in forms):
             continue
+        if re.search(r"\bper_|/ COUNT", sql) and any((t := k.noun(f)) and re.search(rf"\b{re.escape(t.lower())}\b|per_{re.escape(_singular(snake(t)))}\b", low) for f in forms):
+            continue
+        if (st := re.fullmatch(rf"({'|'.join(_MEANS)})(?:된|한|인|상태)?", stem)) and re.search(rf"= '\w*(?:{_MEANS[st.group(1)]})", sql, re.I):
+            continue
+        if stem in ("없는", "없던") and re.search(r"not exists|left join", low) or stem.endswith("인") and f"= '{stem[:-1].lower()}'" in low:
+            continue
+        if any(re.search(rf"\b{re.escape(k.db.labels[f].lower())}\b", low) for f in forms if f in k.db.labels):
+            continue
         if any(f in pipe_say._VALUE for f in forms) or re.fullmatch(rf"(?:{_STATE})(?:된|한|건|율|률)?", stem):
             if re.search(r"status|state|상태", low):
                 continue
@@ -381,6 +481,8 @@ def _left(k: _Ask, sql: str) -> list[str]:
         elif (t := k.noun(stem)) and re.search(rf"\b{re.escape(t.lower())}\b|{re.escape(_singular(snake(t)))}_id", low):
             continue
         elif stem in ("신규", "가입", "새", "새로") and re.search(r"COUNT\(\*\)", sql) and (own := next((t for t in k.db.cols if re.search(rf"FROM {re.escape(t)}\b", sql)), "")) and k.noun((tokens[i + 1:] or [""])[0]) in (own, ""):
+            continue
+        elif any(re.search(rf"\b{re.escape(c.lower())}\b", low) for f in forms for _, c in k.db.tags.get(f, [])):
             continue
         elif any(stem.lower() == c.lower() for cs in k.db.cols.values() for c in cs) and stem.lower() in low:
             continue
@@ -396,7 +498,7 @@ def _shape(k: _Ask) -> Made | None:
     if re.search(r"한\s*번도|하나도|적\s*(?:이\s*)?없는|안\s*팔린", q):
         return _never(k)
     if re.search(r"0(?:건|회|번|명|개)?\s*(?:으로|도|이라도)|없는\s*\S+(?:도|까지)", k.whole):
-        return None                               # 하나도 없는 쪽까지 0으로: sql_plan이 LEFT JOIN으로 한다
+        return _zero(k)                           # 하나도 없는 쪽까지 0으로. 여기서 못 읽으면 sql_plan이 LEFT JOIN으로 한다
     if re.search(r"없는\s*\S+|코호트|리텐션|재방문|이동\s*평균|연속|이내에?\s*다시|안에\s*다시|기준으로\s*나눠", q) or not all(db.keys.values()):
         return None
     k.need = set()
@@ -457,7 +559,7 @@ def _shape(k: _Ask) -> Made | None:
         cols = [*heads, (f"COUNT(*) FILTER (WHERE {cond[0]})", "matched"), ("COUNT(*)", "total"), (f"ROUND(100.0 * COUNT(*) FILTER (WHERE {cond[0]}) / COUNT(*), 1)", "rate_percent")]
         sort = _by(heads)
         if heads and (how := re.search(r"(높|많|낮|적)은", text)):
-            sort = re.sub(r"ORDER BY .*", f"ORDER BY rate_percent {'DESC' if how.group(1) in '높많' else 'ASC'}, {heads[0][1]}", sort) + (f"\nLIMIT {_top(text)}" if _top(text) else "")
+            sort = re.sub(r"ORDER BY .*", f"ORDER BY rate_percent {'DESC' if how.group(1) in '높많' else 'ASC'}, {_sort(heads[0])}", sort) + (f"\nLIMIT {_top(text)}" if _top(text) else "")
         return Made(f"SELECT\n  {tidy(cols)}\n{k.source(base, where)}" + sort, f"`{base}` 가운데 {word}의 비율(%)", k.notes)
 
     # N번 이상 한 회원 (목록·비율), 한 적 있는 회원 비율
@@ -517,7 +619,7 @@ def _shape(k: _Ask) -> Made | None:
             k.need |= {p[0] for p in path}
             where = k.wheres(base, rest)
             inner = f"  SELECT {fk}, {k.value(x, base)} AS {x['as']}\n  {k.source(base, where, '  ')}\n  GROUP BY {fk}"
-            if x["fn"] == "count" and k.is_dim(ent) and not db.up(ent):
+            if x["fn"] == "count" and k.is_dim(ent) and (not db.up(ent) or not where and len(path) == 1):
                 k.notes.append(f"`{base}`가 하나도 없는 `{ent}`도 0으로 넣어 평균 냈어요.")
                 return Made(f"SELECT ROUND(1.0 * (SELECT COUNT(*) {k.source(base, where).replace(chr(10), ' ')}) / COUNT(*), 2) AS avg_{x['as']}\nFROM {ent}", f"모든 `{ent}` 하나당 평균 `{base}` 수", k.notes)
             if not db.up(ent):
@@ -544,6 +646,15 @@ def _shape(k: _Ask) -> Made | None:
         for x in ms:
             if x["fn"] == "sum":
                 x |= {"fn": "max" if m.group(0) in ("최고", "최대") else "min", "as": "max_amount" if m.group(0) in ("최고", "최대") else "min_amount"}
+    if not ms and others and re.search(r"세는|세어|세\s*줘|셀\s|세고", k.whole):      # "취소된 주문만 회원별로 세는": 센다는 말만 있고 건수라는 말이 없다
+        about = [t for t in k.nouns(re.sub(r"\S+(?:이|가|은|는)\s+\S+인(?=\s)", " ", text)) if t not in {k.noun(w) for w in others}]
+        if len(about) == 1:
+            ms = [{"fn": "count", "t": about[0], "x": k.col(about[0], k.db.keys[about[0]]), "as": f"{_singular(snake(about[0]))}_count"}]
+    if not ms and ratio and others:              # "티켓 상태별 비율": 셀 것을 따로 말하지 않았으면 그 표의 줄 수
+        about = [t for t in k.nouns(text)] or list(dict.fromkeys(t for w in others for t, _ in k.tagged(w.split()[-1])))
+        if len(about) == 1:
+            t = about[0]
+            ms = [{"fn": "count", "t": t, "x": k.col(t, k.db.keys[t]), "as": f"{_singular(snake(t))}_count"}]
     if not ms:
         return None
     for m in ms:                                  # "수강생이 가장 많은 강의": 학생과 강의를 함께 가리키는 기록에서 센다
@@ -571,8 +682,6 @@ def _shape(k: _Ask) -> Made | None:
         others = [_word_of(k, text, last[-1])]
     heads = [k.unit(base, u) for u in (unit, k.second) if u] + [h for w in others for h in _head_of(k, base, w)]
     if ratio and not heads:
-        return None
-    if ratio and not re.search(rf"{_COUNT}|매출|금액|건", text):
         return None
     where = k.wheres(base, text)
     values = [(k.value(m, base), m["as"]) for m in ms]
@@ -614,9 +723,9 @@ def _shape(k: _Ask) -> Made | None:
     sized = re.search(r"큰|높은|많은|적은|낮은|작은|순위|순서|순(?:으로)?(?=\s|$)|상위|하위", text)
     if heads and (n or sized and not unit):
         way = "DESC" if want_max and not re.search(r"(?:적|낮|작)은\s*순", text) else "ASC"
-        sql += f"\nORDER BY {values[0][1]} {way}, {names[0]}"
+        sql += f"\nORDER BY {values[0][1]} {way}, {_sort(heads[0])}"
     elif heads:
-        sql += f"\nORDER BY {', '.join(names)}"
+        sql += f"\nORDER BY {', '.join(map(_sort, heads))}"
     if n and heads:
         sql += f"\nLIMIT {n}"
         how += f", 상위 {n}개"
@@ -641,6 +750,25 @@ def _never(k: _Ask) -> Made | None:
     return Made(f"SELECT {', '.join(x for x, _ in k.heads(ent, ''))}\nFROM {ent} {e}\nWHERE NOT EXISTS (\n  SELECT 1 FROM {act} {k.a[act]} WHERE {k.col(act, path[0][1])} = {e}.{k.db.keys[ent]}\n)\nORDER BY {e}.{k.db.keys[ent]}", f"`{act}`가 하나도 없는 `{ent}`", k.notes)
 
 
+def _zero(k: _Ask) -> Made | None:
+    """"댓글이 없는 회원도 0으로 나오게 회원별 댓글 수": 바로 이어진 두 표에서 건수 하나만"""
+    k.need = set()
+    q = re.sub(r"\S+(?:이|가)\s*(?:하나도\s*)?없는\s*\S+(?:\s\S+)?(?:도|까지)(?=\s)|" + _ZERO, " ", k.q)
+    left = [w for w in re.findall(r"[가-힣A-Za-z_]+", k.q) if w not in q.split()]
+    k.q, whole = " ".join(q.split()), k.q
+    unit, others, text = k.groups()
+    k.q, k.parts = whole, (unit, others)
+    ent = k.noun(others[0]) if len(others) == 1 else ""
+    ms = k.measures(text) if ent and not unit and not k.span else []
+    path = k.way(ms[0]["t"], ent) if len(ms) == 1 and ms[0]["fn"] == "count" else None
+    if not path or len(path) != 1 or any(t not in (ent, ms[0]["t"]) for w in left if (t := k.noun(w))):
+        return None
+    if re.search(rf"빼고|제외|말고|이상|이하|초과|미만|(?:{_STATE})(?:된|한)", k.q) or k.equals(text, k.above(ms[0]["t"])):
+        return None                               # 조건은 ON에 들어가야 해서 sql_plan에 맡긴다
+    act, heads = ms[0]["t"], k.heads(ent, "")
+    return Made(f"SELECT\n  {', '.join(x if x.split('.')[-1] == n else f'{x} AS {n}' for x, n in heads)},\n  COUNT({k.col(act, path[0][1])}) AS {ms[0]['as']}\nFROM {ent} {k.a[ent]}\nLEFT JOIN {act} {k.a[act]} ON {k.col(act, path[0][1])} = {k.a[ent]}.{k.db.keys[ent]}\nGROUP BY {', '.join(x for x, _ in heads)}\nORDER BY {k.a[ent]}.{k.db.keys[ent]}", f"모든 `{ent}`마다 `{act}` 수 (없으면 0)", k.notes)
+
+
 def _head_of(k: _Ask, base: str, word: str) -> list[tuple[str, str]]:
     t, c = k.key(base, word)
     k.need.add(t)
@@ -652,7 +780,12 @@ def _word_of(k: _Ask, text: str, table: str) -> str:
 
 
 def _by(heads: list[tuple[str, str]]) -> str:
-    return f"\nGROUP BY {', '.join(x for x, _ in heads)}\nORDER BY {', '.join(a for _, a in heads)}" if heads else ""
+    return f"\nGROUP BY {', '.join(x for x, _ in heads)}\nORDER BY {', '.join(map(_sort, heads))}" if heads else ""
+
+
+def _sort(head: tuple[str, str]) -> str:
+    """칸을 그대로 뽑았으면 표까지 적는다. 이은 표에 같은 이름의 칸이 또 있으면 어느 것인지 헷갈린다 (member_id)"""
+    return head[0] if re.fullmatch(r"\w+\.\w+", head[0]) else head[1]
 
 
 def _told(m: dict) -> str:

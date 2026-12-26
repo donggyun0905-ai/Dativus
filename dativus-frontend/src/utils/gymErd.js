@@ -1,5 +1,5 @@
 // 내 ERD로 연습하기: CREATE TABLE을 읽어 표를 만들고 예시 줄을 채우고, 표의 모양에 맞는 문제를 낸다.
-import { bare, dialectOf, findColumn, findTable, readDdl, same } from './ddlRead.js';
+import { bare, dialectOf, findColumn, findTable, onlyCode, readDdl, same } from './ddlRead.js';
 
 const q = (v) => (v === null ? 'NULL' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
 const rawName = (tok) => tok.text, isInt = (type) => /^(?:BIG|SMALL|TINY|MEDIUM)?INT(?:EGER|2|4|8)?\b|SERIAL/i.test(type), isNum = (type) => isInt(type) || /^(?:DEC|NUM|FLOAT|DOUBLE|REAL|MONEY)/i.test(type), isTime = (type) => /^(?:DATE|TIMESTAMP)/i.test(type), isText = (type) => /^(?:VAR)?CHAR|^CHARACTER|^TEXT/i.test(type);
@@ -7,8 +7,11 @@ const rawName = (tok) => tok.text, isInt = (type) => /^(?:BIG|SMALL|TINY|MEDIUM)
 /** 스키마 이름을 뗀다 (자료를 두 벌 만들려면 이름이 자유로워야 한다) */
 function unqualified(ddl) {
   const doc = readDdl(ddl), owners = new Set(doc.tables.filter(t => t.full < t.tok.s).map(t => bare(ddl.slice(t.full, t.tok.s).replace(/\.\s*$/, '').trim()).toLowerCase()));
+  for (const o of doc.others) if (o.toks[1]?.up === 'SCHEMA') { const n = o.toks.slice(2).find(x => !['IF', 'NOT', 'EXISTS'].includes(x.up)); if (n) owners.add(bare(n.text).toLowerCase()); }
   if (!owners.size) return { doc, ddl };
   const toks = doc.all.filter(t => t.kind !== 'comment'), cuts = toks.filter((t, i) => (t.kind === 'word' || t.kind === 'name') && toks[i + 1]?.text === '.' && owners.has(bare(t.text).toLowerCase()) && toks[i - 1]?.text !== '.').map(t => [t.s, toks[toks.indexOf(t) + 1].e]);
+  for (const t of toks) if (t.kind === 'string') { const m = /^'(?:"([^"]+)"|([\w$]+))\./.exec(t.text); if (m && owners.has((m[1] || m[2]).toLowerCase())) cuts.push([t.s + 1, t.s + m[0].length]); }      // nextval('public.a_id_seq')
+  cuts.sort((a, b) => a[0] - b[0]);
   const out = cuts.reverse().reduce((s, [a, b]) => s.slice(0, a) + s.slice(b), ddl);
   return { doc: readDdl(out), ddl: out };
 }
@@ -22,7 +25,8 @@ export function cannot(ddl) {
   return '';
 }
 const ORACLE = /\b(?:N?VARCHAR2|NUMBER|SYSDATE|SYSTIMESTAMP|CLOB)\b/i, SIMPLE = /^[a-z_][a-z0-9_]*$/, RESERVED = /^(?:user|order|group|table|select|from|where|check|default|desc|asc|limit|offset|end|case|to|in|is|not|and|or|all|any|both|column|constraint|primary|references|unique|using|when|with)$/;
-const quoted = (name) => { const low = name.toLowerCase(); return SIMPLE.test(low) && !RESERVED.test(low) ? low : `"${low.replaceAll('"', '""')}"`; };
+const RESERVED_MORE = /^(?:analyse|analyze|array|as|asymmetric|authorization|binary|cast|collate|collation|concurrently|create|cross|current_\w+|deferrable|distinct|do|else|except|false|fetch|for|foreign|freeze|full|grant|having|ilike|initially|inner|intersect|into|isnull|join|lateral|leading|left|like|localtime|localtimestamp|natural|notnull|null|on|only|outer|overlaps|placing|returning|right|session_user|similar|some|symmetric|tablesample|then|trailing|true|union|variadic|verbose|window)$/;
+const quoted = (name) => { const low = name.toLowerCase(); return SIMPLE.test(low) && !RESERVED.test(low) && !RESERVED_MORE.test(low) ? low : `"${low.replaceAll('"', '""')}"`; };
 /** MySQL·오라클의 종류 → PostgreSQL의 종류 */
 function pgType(type, oracle) {
   const t = type.trim(), [, p, sc] = /\(\s*(\d+)[^,)]*(?:,\s*(\d+))?/.exec(t) || [], is = (re) => re.test(t);
@@ -45,7 +49,7 @@ function pgType(type, oracle) {
 
 /** MySQL·오라클로 적은 것을 PostgreSQL로 옮긴다. 표·칸·키·정해진 값만 옮기고 나머지 조건은 뺀다. → {ddl, from} (옮길 것이 없으면 from은 '') */
 export function forGym(source) {
-  const oracle = ORACLE.test(source), from = oracle ? '오라클' : dialectOf(source) === 'mysql' ? 'MySQL' : '';
+  const oracle = ORACLE.test(onlyCode(source)), from = oracle ? '오라클' : dialectOf(source) === 'mysql' ? 'MySQL' : '';
   if (!from) return { ddl: source, from };
   const { doc } = unqualified(source), say = (note) => note.replace(/\s*\n\s*/g, ' ');
   const parts = doc.tables.map(t => {
@@ -75,6 +79,28 @@ function keysOf(doc, t) {
   for (const c of t.constraints) if (c.con.type === 'fk') add(c.con.cols.map(x => x.name), c.con.ref);
   for (const a of doc.alters) if (same(a.table, t.name)) for (const x of a.adds) if (x.con?.type === 'fk') add(x.con.cols.map(y => y.name), x.con.ref);
   return out;
+}
+
+/** CHECK (칸 BETWEEN 0 AND 2), CHECK (칸 >= 1 AND 칸 <= 5) → [작은 값, 큰 값]. 숫자 조건이 없으면 null */
+function rangeOf(doc, t, col) {
+  let lo = null, hi = null;
+  for (const toks of [...t.items.map(i => i.toks), ...doc.alters.filter(a => same(a.table, t.name)).flatMap(a => a.adds.map(x => x.toks))]) {
+    const k0 = toks.findIndex(x => x.up === 'CHECK');
+    for (let k = Math.max(k0, 0); k0 >= 0 && k < toks.length; k++) {
+      if (!same(bare(toks[k].text), col.name) || !['word', 'name'].includes(toks[k].kind)) continue;
+      const n = (i) => (toks[i]?.kind === 'num' ? Number(toks[i].text) : NaN), op = toks[k + 1]?.text, eq = toks[k + 2]?.text === '=', v = n(k + (eq ? 3 : 2));
+      if (toks[k + 1]?.up === 'BETWEEN' && Number.isFinite(n(k + 2)) && Number.isFinite(n(k + 4))) { lo = n(k + 2); hi = n(k + 4); } else if (op === '>' && Number.isFinite(v)) lo = eq ? v : v + 1; else if (op === '<' && Number.isFinite(v)) hi = eq ? v : v - 1;
+    }
+  }
+  return lo === null && hi === null ? null : [lo ?? Math.min(0, hi), hi ?? null];
+}
+
+/** CREATE DOMAIN으로 이름 붙인 종류 → 원래 종류 */
+function baseOf(doc, type) {
+  const d = doc.others.find(o => o.toks[1]?.up === 'DOMAIN' && o.toks[2] && same(bare(o.toks[2].text), bare(type.trim())));
+  if (!d) return type;
+  const from = d.toks[3]?.up === 'AS' ? 4 : 3, open = d.toks[from + 1]?.text === '(' ? d.toks.findIndex((x, i) => i > from && x.text === ')') : from;
+  return doc.sql.slice(d.toks[from].s, d.toks[open].e);
 }
 
 /** 부모 표가 앞에 오게 */
@@ -112,9 +138,11 @@ function choices(doc, t, col, strict) {
 
 const LAST = '김이박최정강조윤장임', FIRST = ['하나', '두리', '세찬', '나래', '다온', '마루', '바다', '지우'], CITY = ['서울', '부산', '대구', '인천'], WORDS = ['봄', '여름', '가을', '겨울', '바람', '구름', '햇살', '별'];
 
+const sizeOf = (type) => Number(/\(\s*(\d+)/.exec(type)?.[1]) || (/^(?:N?CHAR|CHARACTER)$/i.test(type.trim()) ? 1 : 0);
+const within = (c, v, R) => (!c.range || c.only || typeof v !== 'number' || (v >= c.range[0] && (c.range[1] === null || v <= c.range[1])) ? v : c.range[1] === null ? c.range[0] + R(100) : c.range[0] + R(Math.floor(c.range[1] - c.range[0]) + 1));
 /** 한 칸의 값 하나. n: 몇 번째 줄(1부터), only: 겹치면 안 되나 */
 function valueOf(type, col, n, only, R, today) {
-  const name = col.name.toLowerCase(), size = Number(/\(\s*(\d+)/.exec(type)?.[1]) || 0;
+  const name = col.name.toLowerCase(), size = sizeOf(type);
   if (/\]\s*$|\bARRAY\b/i.test(type)) return '{}';
   if (isInt(type)) return only ? n : /rating|score|star|평점|별점/.test(name) ? 1 + R(5) : /quantity|qty|count|stock|수량|개수/.test(name) ? 1 + R(9) : /price|amount|total|cost|fee|salary|가격|금액|요금/.test(name) ? (1 + R(60)) * 500 : /year/.test(name) ? 2023 + R(4) : /month/.test(name) ? 1 + R(12) : /age|나이/.test(name) ? 18 + R(45) : 1 + R(100);
   if (isNum(type)) { const scale = Number(/,\s*(\d+)/.exec(type)?.[1]) || 0, top = size ? 10 ** Math.min(size - scale, 9) - 1 : 1e9; return only ? n : Math.min(/price|amount|total|cost|fee|salary|가격|금액/.test(name) ? (1 + R(60)) * 500 : /rate|ratio|rating|score/.test(name) ? 1 + R(5) : 1 + R(100), top); }
@@ -123,10 +151,10 @@ function valueOf(type, col, n, only, R, today) {
   if (/^TIME/i.test(type)) return `${String(8 + R(12)).padStart(2, '0')}:${String(R(60)).padStart(2, '0')}`;
   if (/^UUID/i.test(type)) return `00000000-0000-4000-8000-${String(only ? n : 1 + R(1e6)).padStart(12, '0')}`;
   if (/^JSON/i.test(type)) return '{}';
-  if (/^BYTEA/i.test(type)) return '\\x00';
+  if (/^BYTEA/i.test(type)) return `\\x${(only ? n : 1 + R(200)).toString(16).padStart(4, '0')}`;
   if (/^INTERVAL/i.test(type)) return `${1 + R(5)} days`;
   if (/^(?:INET|CIDR)/i.test(type)) return `10.0.${n >> 8}.${n & 255}`;
-  if (!isText(type)) return null;
+  if (!isText(type)) return col.notnull ? (/^XML/i.test(type) ? '<a/>' : '가') : null;
   const word = WORDS[R(WORDS.length)];
   let s = /mail/.test(name) ? `user${n}@example.com` : /phone|mobile|tel|전화/.test(name) ? `010-${String(1000 + n)}-${String(1000 + R(9000))}` : /city|region|지역|도시/.test(name) ? CITY[R(4)] : /addr|주소/.test(name) ? `${CITY[R(4)]} ${1 + R(99)}번지` : /url|link|image|photo/.test(name) ? `https://example.com/${n}` : /(?:user|member|customer|author|nick|full|real)_?name|^nick|이름/.test(name) || (/^name$/.test(name) && col.person) ? LAST[R(LAST.length)] + FIRST[R(FIRST.length)] : /content|body|memo|comment|description|내용|설명/.test(name) ? `${word}에 쓴 글 ${n}` : `${word} ${n}`;
   if (only && !s.includes(String(n))) s += n;
@@ -140,7 +168,9 @@ export async function fillErd(db, source, seed, today) {
   let s = seed * 7919 + 17;
   const R = (n) => { s = (s * 1103515245 + 12345) % 2147483648; return Math.floor((s / 2147483648) * n); };
   // 적힌 차례와 상관없이 만들 수 있는 것부터
-  let todo = [...doc.tables.map(t => ({ s: t.s, e: t.e, table: t.name })), ...doc.alters, ...doc.indexes, ...doc.others.filter(o => o.toks[0].up === 'CREATE' && o.toks[1]?.up === 'TYPE')].sort((a, b) => a.s - b.s);
+  let todo = [...doc.tables.map(t => ({ s: t.s, e: t.e, table: t.name })), ...doc.alters, ...doc.indexes, ...doc.others.filter(o => o.toks[0].up === 'CREATE' && ['TYPE', 'DOMAIN', 'SEQUENCE'].includes(o.toks[1]?.up))].sort((a, b) => a.s - b.s);
+  // 확장 기능의 흔한 함수는 PostgreSQL에 있는 것으로 대신한다
+  await db.exec('CREATE OR REPLACE FUNCTION public.uuid_generate_v4() RETURNS uuid LANGUAGE sql AS $$ SELECT gen_random_uuid() $$; CREATE OR REPLACE FUNCTION public.uuid_generate_v1() RETURNS uuid LANGUAGE sql AS $$ SELECT gen_random_uuid() $$;');
   for (;;) {
     const again = [];
     for (const st of todo) { try { await db.exec(ddl.slice(st.s, st.e)); } catch (e) { again.push({ ...st, why: e.message }); } }
@@ -152,12 +182,14 @@ export async function fillErd(db, source, seed, today) {
     if (lost.has(t.name)) continue;
     const keys = keysOf(doc, t).filter(k => k.cols.length === k.refs.length && !lost.has(k.to.name)), pks = t.columns.filter(c => c.col.pk), full = rawName(t.tok), person = /user|member|customer|employee|student|author|회원|사용자/i.test(t.name);
     const parents = new Map();
-    for (const k of keys) if (k.to !== t) parents.set(k, (await db.query(`SELECT ${k.refs.map(r => rawName(r.tok)).join(', ')} FROM ${rawName(k.to.tok)}`, [], { rowMode: 'array', parsers: { 1082: v => v, 1114: v => v, 1184: v => v } })).rows);
-    const cols = t.columns.filter(c => !/\bAS\s*\(/i.test(ddl.slice(c.s, c.e))).map(({ col }) => ({ ...col, person, type: ddl.slice(col.typeS, col.typeE), only: (col.pk && pks.length === 1) || col.unique || col.uniqueElsewhere, set: choices(doc, t, col) }));
+    for (const k of keys) if (k.to !== t) parents.set(k, (await db.query(`SELECT ${k.refs.map(r => rawName(r.tok)).join(', ')} FROM ${rawName(k.to.tok)}`, [], { rowMode: 'array', parsers: { 17: v => v, 1082: v => v, 1114: v => v, 1184: v => v } })).rows);
+    const cols = t.columns.filter(c => !/\bAS\s*\(/i.test(ddl.slice(c.s, c.e))).map(({ col }) => ({ ...col, person, type: ddl.slice(col.typeS, col.typeE), only: (col.pk && pks.length === 1) || col.unique || col.uniqueElsewhere, set: choices(doc, t, col) })).map(c => ({ ...c, type: baseOf(doc, c.type), range: rangeOf(doc, t, c), set: c.set?.some(x => String(x).length > (sizeOf(c.type) || 1e9)) ? null : c.set }));
     const count = keys.some(k => k.to !== t) ? 60 + R(15) : 18 + R(6), quiet = 0.8;
     let put = 0, why = '';
     for (let n = 1; n <= count; n++) {
-      const row = new Map(cols.map(c => [c.name, c.set ? c.set[Math.floor((R(1000) / 1000) ** 1.5 * c.set.length)] : !c.notnull && !c.pk && !c.only && R(7) === 0 ? null : valueOf(c.type, c, n, c.only, R, today)]));
+      const row = new Map(cols.map(c => [c.name, c.set ? c.set[Math.floor((R(1000) / 1000) ** 1.5 * c.set.length)] : !c.notnull && !c.pk && !c.only && (R(7) === 0 || n === 5) ? null : within(c, valueOf(c.type, c, n, c.only, R, today), R)]));
+      const starts = cols.find(c => isTime(c.type) && /start|begin|from|시작/i.test(c.name)), ends = cols.find(c => isTime(c.type) && /end|finish|until|expire|return|종료|끝/i.test(c.name));
+      if (starts && ends && row.get(starts.name) && row.get(ends.name) && row.get(starts.name) > row.get(ends.name)) { const a = row.get(starts.name); row.set(starts.name, row.get(ends.name)); row.set(ends.name, a); }      // 끝이 시작보다 앞서지 않게
       const fixed = new Map();                               // 두 외래 키가 같은 칸을 나눠 쓰면 앞에서 고른 값에 맞는 부모만
       for (const k of keys) {
         const all = parents.get(k), tied = k.cols.map((c, i) => [i, c.name]).filter(([, c]) => fixed.has(c)), from = tied.length ? all.filter(r => tied.every(([i, c]) => String(r[i]) === String(fixed.get(c)))) : all, one = k.cols.length === 1 && cols.find(c => c.name === k.cols[0].name)?.only, free = k.cols.every(c => !c.notnull && !c.pk);
