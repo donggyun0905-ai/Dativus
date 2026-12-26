@@ -14,6 +14,7 @@ const ErdEditorPage = lazy(() => import('./pages/ErdEditorPage'));
 const PipeEditorPage = lazy(() => import('./pages/PipeEditorPage'));
 const PipeListPage = lazy(() => import('./pages/PipeListPage'));
 const SqlGymPage = lazy(() => import('./pages/SqlGymPage'));
+const MartQuizPage = lazy(() => import('./pages/MartQuizPage'));
 const MartPage = lazy(() => import('./pages/MartPage'));
 const ErdListPage = lazy(() => import('./pages/ErdListPage'));
 
@@ -48,6 +49,7 @@ function App() {
 
         <Route path="/pipes" element={<ProtectedRoute><Suspense fallback={null}><PipeListPage /></Suspense></ProtectedRoute>} />
         <Route path="/pipes/:id" element={<ProtectedRoute><Suspense fallback={null}><PipeEditorPage /></Suspense></ProtectedRoute>} />
+        <Route path="/marts/quiz" element={<ProtectedRoute><Suspense fallback={null}><MartQuizPage /></Suspense></ProtectedRoute>} />
         <Route path="/marts" element={<ProtectedRoute><Suspense fallback={null}><MartPage /></Suspense></ProtectedRoute>} />
         <Route path="/sql" element={<ProtectedRoute><Suspense fallback={null}><SqlGymPage /></Suspense></ProtectedRoute>} />
         <Route path="/erd" element={<ProtectedRoute><Suspense fallback={null}><ErdListPage /></Suspense></ProtectedRoute>} />

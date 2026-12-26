@@ -158,6 +158,12 @@ def _zones(m, f):
     return m.retype([(n, c["name"]) for n, c in m.columns() if re.fullmatch(r"TIMESTAMP(?:\(\d\))?(?:WITHOUTTIMEZONE)?", c["type"])], "TIMESTAMPTZ")
 
 
+def _to_dim(m, f):
+    stem = re.sub(r"_(?:key|sk)$", "", snake(f.column))
+    to = next((n for n in m.tables if snake(n) in (f"dim_{stem}", f"{stem}_dim", f"dim_{stem}s") and m.key(n)), "")
+    return ([{"op": "relation", "table": f.table, "column": f.column, "to": to}], f"{f.column}을 {to}에 이어요") if to else ([], "")
+
+
 def _reserved(m, f):
     return [{"op": "renameTable", "table": f.table, "name": f"{f.table}s"}] if f"{f.table}s".lower() not in {n.lower() for n in m.tables} else [], f"표 이름을 {f.table}s로 바꿔요"
 
@@ -166,6 +172,8 @@ HOW = (
     (r"^기본 키가 없어요", _no_key), (r"외래 키가 하나도 없어요|이어지는 것 같은데", _relations), (r"^가리키는 쪽과 타입이", _same_type), (r"^돈을 .*로 저장", _all_money(er._FLOAT)), (r"^금액을 글자로", _all_money(er._TEXTY)),
     (r"^날짜를 글자로", _dates), (r"^숫자를 글자로", _numbers), (r"^번호를 숫자로", _phones), (r"0 아래로 내려갈", _not_below_zero), (r"^비밀번호를 그대로", _password), (r"짝이 두 번 들어갈", _pair),
     (r"두 번 가입할|두 번 들어갈 수|지갑이 여러 개|가 두 개 생길|두 사람이 예약될", _from_fix), (r"동시에 빌릴", _open_one), (r"결제 승인이 두 번", _paid_once), (r"키가 겹치면", _key_scope), (r"^꼭 있어야 할 칸", _required),
+    (r"어느 표와도 이어져 있지 않아요$", _to_dim), (r"이 빌 수 있어요$", lambda m, f: ([{"op": "notnull", "table": f.table, "column": f.column}], f"{f.column}이 비지 않게 막아요. 비어 있는 줄에는 먼저 -1을 넣어야 해요")),
+    (r"^이력의 끝을", lambda m, f: ([{"op": "add", "table": f.table, "column": "valid_to", "type": "DATE"}, {"op": "add", "table": f.table, "column": "is_current", "type": "BOOLEAN"}], "언제까지 맞는 값인지 적을 칸 둘을 넣어요")),
     (r"^살 때의 가격이", lambda m, f: ([{"op": "add", "table": f.table, "column": "unit_price", "type": "DECIMAL(12,2) NOT NULL"}], "살 때의 가격을 적을 unit_price 칸을 넣어요")),
     (r"^잡아 둔 채로", lambda m, f: ([{"op": "add", "table": f.table, "column": "expires_at", "type": m.clock}], "언제까지 잡아 두는지 적을 expires_at 칸을 넣어요")),
     (r"^어느 표의 번호인지", lambda m, f: ([{"op": "add", "table": f.table, "column": "ref_type", "type": "VARCHAR(20)"}], "무엇의 번호인지 적을 ref_type 칸을 넣어요")),
