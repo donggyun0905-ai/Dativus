@@ -185,6 +185,6 @@
 .pf-map { overflow-x: auto; padding: 4px; background: #f6f7fa; border-radius: 10px; }
 .pf-map svg { display: block; }
 .ed-list ul.pf-issues { margin-top: 14px; }
-.ed-list .pf-issues li { display: flex; gap: 12px; align-items: flex-start; padding: 11px 0; }
+.ed-list .pf-issues li { display: flex; flex-wrap: nowrap; gap: 12px; align-items: flex-start; padding: 11px 0; }
 .pf-issues li > b { flex: none; width: 34px; }
 .pf-issues p { margin: 0 0 4px; }

@@ -1,6 +1,6 @@
 import { flowOf } from '../../utils/pipeFlow';
 
-const W = 210, H = 64, GX = 90, GY = 22, COLOR = { 위험: '#b91c1c', 주의: '#b45309', 제안: '#1d4ed8' };
+const W = 186, H = 64, GX = 46, GY = 22, COLOR = { 위험: '#b91c1c', 주의: '#b45309', 제안: '#1d4ed8' };
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s), when = (s) => ({ day: `매일 ${s?.at || '06:00'}`, week: `월요일 ${s?.at || '06:00'}`, none: '직접 돌릴 때만', after: '앞의 것이 끝나면' }[s?.every || 'day']);
 
 /** 파이프라인끼리의 흐름: 왼쪽이 채운 표를 오른쪽이 읽는다 */
@@ -17,7 +17,7 @@ export default function FlowMap({ items, onOpen, onFix, busy }) {
           {[...spot].map(([id, p]) => { const x = items.find(i => i.id === id); return (
             <g key={id} transform={`translate(${p.x} ${p.y})`} style={{ cursor: 'pointer' }} role="link" tabIndex={0} onClick={() => onOpen(id)} onKeyDown={e => e.key === 'Enter' && onOpen(id)}>
               <rect width={W} height={H} rx="9" fill="#fff" stroke={COLOR[bad.get(id)] || '#94a3b8'} strokeWidth={bad.has(id) ? 2 : 1.2} />
-              <text x="12" y="21" fontSize="13" fontWeight="700" fill="#1e293b">{cut(x.title, 24)}</text><text x="12" y="38" fontSize="11.5" fill="#55607a">{when(x.schedule)}</text><text x="12" y="54" fontSize="11.5" fill="#166534">{cut(x.saves.length ? `→ ${x.saves.join(', ')}` : '저장하는 표 없음', 32)}</text>
+              <text x="12" y="21" fontSize="13" fontWeight="700" fill="#1e293b">{cut(x.title, 20)}</text><text x="12" y="38" fontSize="11.5" fill="#55607a">{when(x.schedule)}</text><text x="12" y="54" fontSize="11.5" fill="#166534">{cut(x.saves.length ? `→ ${x.saves.join(', ')}` : '저장하는 표 없음', 28)}</text>
             </g>); })}
         </svg></div>)}
       {flow.issues.length > 0 && <ul className="pf-issues">{flow.issues.map(i => <li key={i.what + i.ids.join()}><b style={{ color: COLOR[i.level] }}>{i.level}</b><div><p><b>{i.what}</b></p><p>{i.when}</p>{i.fix && <button disabled={busy} onClick={() => onFix(i)}>{i.doing}</button>}</div></li>)}</ul>}
