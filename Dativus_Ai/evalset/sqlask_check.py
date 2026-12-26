@@ -117,15 +117,21 @@ def main() -> None:
         if c["sql"] != seen:
             fill_tables(cur, c["sql"])
             seen = c["sql"]
+            if c.get("after"):                         # 도시·분류를 사람이 쓰는 값으로 (서울, 한식)
+                cur.execute(c["after"])
         cur.execute(c["reference"])
         want, t = cur.fetchall(), time.time()
+        wants = [want]
+        for other in c.get("also", []):              # 뜻이 같은 다른 모양
+            cur.execute(other)
+            wants.append(cur.fetchall())
         got = w.write(c["query"], ask, c["sql"], today=dt.date.fromisoformat(c["today"]), fill=fill)
         try:
             cur.execute(got["sql"])
             rows, err = cur.fetchall(), ""
         except psycopg2.Error as e:
             rows, err = [], str(e).split("\n")[0]
-        right, told = same(rows, want, bool(re.search(r"LIMIT", c["reference"]))), bool(got["wrong"] or WARN.search(got["answer"]))
+        right, told = any(same(rows, x, bool(re.search(r"LIMIT", c["reference"]))) for x in wants), bool(got["wrong"] or WARN.search(got["answer"]))
         n += 1
         ok["맞음"] += right
         ok["조용히 틀림"] += not right and not told

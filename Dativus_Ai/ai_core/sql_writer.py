@@ -20,7 +20,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 
-from ai_core import erd, sql_ask, sql_label, sql_plan, sql_review as sr
+from ai_core import erd, sql_ask, sql_label, sql_plan, sql_review as sr, sql_shapes
 
 _SQL = re.compile(r"\bSQL\b|쿼리|\bquery\b|(?:select|셀렉트)\s*문", re.I | re.A)
 _MAKE = re.compile(r"짜\s*줘|짜\s*줄|짜\s*봐|짜\s*주|작성|만들어|써\s*줘|써\s*줄|뽑아\s*줘|구해\s*줘|부탁|필요해|알려\s*줘")
@@ -527,10 +527,12 @@ def _planned(query: str, ddl: str, span, fill) -> dict | None:
     return {**got, "plan": plan, "reading": sql_plan.reading(query, kind, plan)} if got["score"][:2] == (0, 0) and got["run"]["ok"] is not False else None
 
 
-def _asked(query: str, ddl: str, span, fill) -> dict | None:
+def _asked(query: str, ddl: str, span, fill, today=None) -> dict | None:
     """질문의 모양을 코드가 읽어 조립한 것 (sql_ask.py). 다 못 읽었으면 None."""
     db = sql_plan.read(ddl) if ddl else None
-    made = sql_ask.build(sql_label.join(query, db), db, span, fill) if db else None
+    joined = sql_label.join(query, db) if db else query
+    pair = sql_shapes.two_periods(joined, today or now())
+    made = sql_ask.build(joined, db, span, fill, pair) if db else None
     if not made:
         return None
     got = _judge(query, made.sql, ddl, span)
@@ -543,8 +545,8 @@ def write(query: str, ask: Callable[[str, str], str], earlier: str = "", today: 
     """{sql, answer, tries, …}. ask(system, user) → 모델의 글. fill(system, user, JSON 스키마) → 빈칸을 채운 JSON."""
     ddl, span = ddl_of(query, earlier), period(query, today or now())
     guess = "" if ddl or fill is None else _guess(query, fill)
-    if done := _asked(query, ddl or guess, span, fill):
-        return {**done, "tries": 0, "answer": answer(query, done, ddl, span, guess)}
+    if done := _asked(query, ddl or guess, span, fill, today):
+        return {**done, "tries": 0, "answer": answer(query, done, ddl, None if sql_shapes.two_periods(query, today or now()) else span, guess)}
     if done := _planned(query, ddl or guess, span, fill):
         done |= {"how": "빈칸", "unmet": sql_ask.unmet(query, done["sql"])}
         return {**done, "tries": 0, "answer": answer(query, done, ddl, span, guess)}
