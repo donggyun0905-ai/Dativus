@@ -161,3 +161,12 @@ def test_canvas_points_at_boxes_that_exist():
     for q in (GOOD.replace("postgres:16-alpine", "postgres").replace("restart: unless-stopped", "tty: true"), PROPS + "acks=0", CH.replace("(user_id, created_at, order_id)", "tuple()")):
         c = cr.dashboard(q)["charts"][0]
         assert {i["stage"] for i in c["issues"]} <= {s["name"] for s in c["stages"]}
+
+
+def test_clickhouse_날짜와_시각이_함께_있는_정렬():
+    """앞의 toDate(ts)는 뒤에 ts가 있으면 쓰이지 않는다 (25.8에서 잰 것)"""
+    from ai_core import clickhouse_review as cr
+    make = "CREATE TABLE e (ts DateTime('Asia/Seoul'), user_id UInt32) ENGINE = MergeTree ORDER BY ({})"
+    said = lambda order: any("쓰이지 않을" in f[2] for f in cr.review(make.format(order)))
+    assert said("toDate(ts), user_id, ts") and said("toStartOfHour(`ts`), ts")
+    assert not said("toDate(ts), user_id") and not said("user_id, ts") and not said("ts, toDate(ts)")

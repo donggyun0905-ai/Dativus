@@ -77,7 +77,10 @@ def review(sql: str) -> list[tuple]:
         elif _UNIQUE_ID.match(plain[0]) and engine in ("mergetree", "replicatedmergetree"):
             add("위험", "정렬 키가 조회에 도움이 안 돼요", f"맨 앞이 `{order[0]}`라 자료가 무작위로 흩어져요. '이 사용자의 지난주'를 찾아도 거의 모든 조각을 읽어요.", f"ORDER BY (user_id 같은 자주 거르는 칸, 시각, {order[0]})", "앞에는 WHERE에 늘 나오고 종류가 적은 칸, 뒤로 갈수록 종류가 많은 칸을 둬요.")
         elif len(plain) > 1 and _TIME.match(plain[0]):
-            add("주의", "시각이 맨 앞이면 뒤의 칸은 쓸모가 없어요", f"`{order[0]}`은 거의 다 다른 값이라, 그 뒤의 `{order[1]}`로 찾을 때는 순서가 도움이 안 돼요.", f"ORDER BY ({order[1]}, {order[0]}) 또는 앞을 toDate({order[0]})로 낮추기", "전화번호부가 성·이름 순인 것과 같아요. 첫 글자가 모두 다르면 둘째 글자는 볼 일이 없어요. 늘 시간으로만 찾으면 지금도 좋아요.")
+            add("주의", "시각이 맨 앞이면 뒤의 칸은 쓸모가 없어요", f"`{order[0]}`은 거의 다 다른 값이라, 그 뒤의 `{order[1]}`로 찾을 때는 순서가 도움이 안 돼요.", f"ORDER BY ({order[1]}, {order[0]}) 또는 ORDER BY (toDate({order[0]}), {order[1]})", "전화번호부가 성·이름 순인 것과 같아요. 첫 글자가 모두 다르면 둘째 글자는 볼 일이 없어요. 늘 시간으로만 찾으면 지금도 좋아요.")
+        low = next(((k, m.group(1)) for i, k in enumerate(plain) if (m := re.match(r"to(?:date|yyyymm\w*|startof\w+|monday)\(\s*`?(\w+)`?[^)]*\)$", k)) and m.group(1) in [x.strip("`") for x in plain[i + 1:]]), None)
+        if low:
+            add("주의", "앞의 날짜가 쓰이지 않을 수 있어요", f"정렬 키에 `{low[1]}`이 따로 있으면, `WHERE {low[1]} >= …` 조건은 뒤의 {low[1]}에만 걸리고 앞의 `{order[plain.index(low[0])]}`은 놀아요. 하루치를 물어도 다 읽어요.", f"ORDER BY에서 뒤의 {low[1]}을 빼거나, 물을 때 toDate({low[1]}) = … 조건을 함께 적기", "ClickHouse 25.8에서 재 보니 100만 줄 가운데 하루를 물었는데 전부 읽었어요. EXPLAIN indexes = 1로 읽는 묶음 수를 확인해 보세요.")
         part = " ".join(t["part"] or [])
         fine = part and not re.search(r"\bto(?:YYYYMM|StartOf(?:Month|Quarter|Year)|Year|Monday|Date|YYYYMMDD|StartOfDay|StartOfWeek|StartOfInterval)\b|^tuple\(\)$|toLastDayOfMonth", part, re.I)
         if part and (fine and re.search(r"_?id\b|user|time|_at\b|\bts\b|uuid|session", part, re.I) or re.search(r"toHour|toStartOf(?:Hour|Minute)|cityHash64\((?![^)]*\)\s*%)", part, re.I)):
