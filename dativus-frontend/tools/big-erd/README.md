@@ -12,5 +12,7 @@ node tools/pipe-diff/big.mjs 5 100 /tmp/made /tmp/pipes    # 상자 20~60개 파
 python tools/pipe-diff/big.py /tmp/pipes                   # 나온 파이썬을 두 번 돌려 화면과 견주기
 ```
 
+node tools/big-erd/marts.mjs /tmp/made/*.json 는 분석용 표 설계(`mart.js`)를 원본과 견준다. 아무 말 없이 “끝”만 나오면 모두 같은 것.
+
 한꺼번에 여러 개를 돌리면 서버가 버거워진다. 도커에 `--cpus 6 --cpu-shares 128`을 걸고 3개씩만.
 실제 프로그램의 ERD는 저장소에 넣지 않는다 (저마다 라이선스가 다르다).
