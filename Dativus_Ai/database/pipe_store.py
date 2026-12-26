@@ -32,6 +32,14 @@ def listing(user_id: str) -> list[dict]:
         return [{**r, "at": float(r["at"])} for r in cur.fetchall()]
 
 
+def flow(user_id: str) -> list[dict]:
+    """파이프라인마다 무엇을 읽고 무엇을 채우나 (흐름 그림). 상자의 내용은 표 이름만 꺼낸다"""
+    names = "ARRAY(SELECT DISTINCT n->'conf'->>'table' FROM jsonb_array_elements(doc->'nodes') n WHERE n->>'kind' = '{}' AND COALESCE(n->'conf'->>'table', '') <> '')"
+    with pg.cursor(_DDL) as cur:
+        cur.execute(f"SELECT id::text AS id, title, {names.format('table')} AS reads, {names.format('save')} AS saves, doc->'schedule' AS schedule FROM pipe_docs WHERE user_id = %s ORDER BY updated_at DESC", (user_id,))
+        return [dict(r) for r in cur.fetchall()]
+
+
 def create(user_id: str, title: str, doc: dict) -> dict:
     with pg.cursor(_DDL) as cur:
         cur.execute("SELECT count(*) AS n FROM pipe_docs WHERE user_id = %s", (user_id,))

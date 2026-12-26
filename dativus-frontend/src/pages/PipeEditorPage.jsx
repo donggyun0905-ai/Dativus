@@ -7,7 +7,9 @@ import PipeReview from '../components/pipe/PipeReview';
 import RunTray from '../components/pipe/RunTray';
 import StepPane from '../components/pipe/StepPane';
 import { askPipe } from '../api/pipeDocs';
+import { pipeFlow } from '../api/pipeDocs';
 import { usePipeDoc } from '../hooks/usePipeDoc';
+import { feeders, readers } from '../utils/pipeFlow';
 import * as P from '../utils/pipe';
 import { review } from '../utils/pipeReview';
 import { ISSUE_COLOR } from '../utils/issueColor';
@@ -43,6 +45,8 @@ function Refill({ doc, slug, say }) {
 
 export default function PipeEditorPage() {
   const { id } = useParams(), navigate = useNavigate();
+  const [others, setOthers] = useState([]);
+  useEffect(() => { pipeFlow().then(setOthers).catch(() => {}); }, [id]);
   const d = usePipeDoc(id), { doc, edit, say, undo, redo } = d;
   const [tab, setTab] = useState('edit');
   const [pick, setPickId] = useState(''), [look, setLook] = useState(null), [showCode, setShowCode] = useState(true), [tray, setTray] = useState(wantTray);
@@ -126,6 +130,7 @@ export default function PipeEditorPage() {
 
   if (d.status === 'missing') return <div className="ed-empty"><p>없는 파이프라인이에요. 지워졌거나 다른 사람의 것이에요.</p><button onClick={() => navigate('/pipes')}>내 파이프라인 목록으로</button></div>;
   if (!doc) return <div className="ed-empty"><p>{d.status === 'offline' ? '불러오지 못했어요. 잠시 뒤 새로고침해 주세요.' : '불러오는 중…'}</p></div>;
+  const named = (kind) => [...new Set(doc.nodes.filter(n => n.kind === kind && n.conf.table).map(n => n.conf.table))], me = { id, reads: named('table'), saves: named('save') }, fed = feeders(others, me), next = readers(others, me);
   const bad = order.filter(n => at[n].errors.length), s = doc.schedule, setS = (change) => edit(x => ({ ...x, schedule: { ...x.schedule, ...change } }), 'type');
 
   return (
@@ -178,9 +183,11 @@ export default function PipeEditorPage() {
             onDrop={() => { edit(x => P.dropNode(x, node.id)); setPick(''); say('상자를 지웠어요. 되돌리기로 살릴 수 있어요.'); }} /> : (
             <div className="ed-side pp-side">
               <h2>언제 돌릴까</h2>
-              <select value={s.every} aria-label="언제 돌릴까" onChange={ev => setS({ every: ev.target.value })}><option value="day">매일</option><option value="week">매주 월요일</option><option value="none">직접 돌릴 때만</option></select>
-              {s.every !== 'none' && <input type="time" value={s.at} aria-label="시각" onChange={ev => ev.target.value && setS({ at: ev.target.value })} />}
-              <p className="ed-hint">{s.every === 'none' ? '예약하지 않아요. Airflow 화면에서 직접 돌려요.' : s.every === 'week' ? '지난 7일을 하루씩 처리해요.' : '어제 하루치를 처리해요. 실패하면 5분 뒤에 세 번까지 다시 해요.'}</p>
+              <select value={s.every} aria-label="언제 돌릴까" onChange={ev => setS({ every: ev.target.value, ...(ev.target.value === 'after' ? { wait: fed.map(f => f.table) } : {}) })}><option value="day">매일</option>{(fed.length > 0 || s.every === 'after') && <option value="after">앞 파이프라인이 끝나면</option>}<option value="week">매주 월요일</option><option value="none">직접 돌릴 때만</option></select>
+              {s.every !== 'none' && s.every !== 'after' && <input type="time" value={s.at} aria-label="시각" onChange={ev => ev.target.value && setS({ at: ev.target.value })} />}
+              <p className="ed-hint">{s.every === 'after' ? `${(s.wait || []).join(', ') || '앞의 표'}이(가) 새로 채워지면 바로 돌아요. 앞에서 처리한 날들을 그대로 이어받아요.` : s.every === 'none' ? '예약하지 않아요. Airflow 화면에서 직접 돌려요.' : s.every === 'week' ? '지난 7일을 하루씩 처리해요.' : '어제 하루치를 처리해요. 실패하면 5분 뒤에 세 번까지 다시 해요.'}</p>
+              {s.every !== 'after' && fed.length > 0 && <p className="ed-hint">{fed.map(f => `${f.table}은(는) “${f.by[0].title}”이 채워요`).join(', ')}. 그것이 끝난 뒤에 돌게 하려면 “앞 파이프라인이 끝나면”을 고르세요.</p>}
+              {next.length > 0 && <p className="ed-hint">여기서 채운 표를 읽는 파이프라인: {next.map(x => x.title).join(', ')}. 칸을 바꾸면 그쪽도 확인하세요.</p>}
               <Refill doc={doc} slug={slugOf(d.title, doc)} say={say} />
               {bad.length > 0 && <><h3>마저 채울 상자 {bad.length}개</h3><ul className="ed-rels">{bad.map(n => <li key={n}><button type="button" onClick={() => { setPick(n); setLook({ id: n }); }}>{nameOf(doc.nodes.find(x => x.id === n))} <small>{at[n].errors[0]}</small></button></li>)}</ul></>}
               <h3>쓰는 법</h3>

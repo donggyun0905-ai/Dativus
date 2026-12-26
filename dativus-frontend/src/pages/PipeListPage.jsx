@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createPipe, getPipe, listPipes, removePipe } from '../api/pipeDocs';
+import FlowMap from '../components/pipe/FlowMap';
+import { createPipe, getPipe, listPipes, pipeFlow, removePipe, savePipe } from '../api/pipeDocs';
 import { blank, sample } from '../utils/pipe';
 import './erdEditor.css';
 
@@ -9,12 +10,13 @@ const today = () => new Date().toLocaleDateString('sv');
 
 export default function PipeListPage() {
   const navigate = useNavigate();
-  const [items, setItems] = useState(null), [error, setError] = useState(''), [asking, setAsking] = useState(''), [busy, setBusy] = useState(false);
-  const load = useCallback(() => listPipes().then(d => { setItems(d); setError(''); }).catch(() => setError('목록을 불러오지 못했어요.')), []);
+  const [items, setItems] = useState(null), [error, setError] = useState(''), [asking, setAsking] = useState(''), [busy, setBusy] = useState(false), [chain, setChain] = useState([]);
+  const load = useCallback(() => Promise.all([listPipes(), pipeFlow().catch(() => [])]).then(([d, f]) => { setItems(d); setChain(f); setError(''); }).catch(() => setError('목록을 불러오지 못했어요.')), []);
   useEffect(() => { load(); }, [load]);
   const make = async (title, doc) => { setBusy(true); try { navigate(`/pipes/${(await createPipe({ title, doc })).id}`); } catch (e) { setError(e.message); setBusy(false); } };
   const copy = async (id) => { setBusy(true); try { const d = await getPipe(id); await createPipe({ title: `${d.title} 사본`.slice(-80), doc: d.doc }); setError(''); await load(); } catch (e) { setError(e.message); } setBusy(false); };
   const remove = async (id) => { try { await removePipe(id); } catch (e) { setError(e.message); } setAsking(''); load(); };
+  const fix = async (i) => { setBusy(true); try { const d = await getPipe(i.fix.id); await savePipe(d.id, { title: d.title, doc: { ...d.doc, schedule: i.fix.schedule }, version: d.version }); await load(); } catch (e) { setError(e.message); } setBusy(false); };
   return (
     <div className="ed-list">
       <header><h1>내 파이프라인</h1><button onClick={() => navigate('/chat')}>채팅방으로</button></header>
@@ -30,6 +32,7 @@ export default function PipeListPage() {
             : <><button disabled={busy} onClick={() => copy(d.id)} aria-label={`${d.title} 복제`}>복제</button><button onClick={() => setAsking(d.id)} aria-label={`${d.title} 지우기`}>지우기</button></>}
         </li>
       ))}</ul>
+      {items?.length > 1 && <FlowMap items={chain} busy={busy} onOpen={id => navigate(`/pipes/${id}`)} onFix={fix} />}
     </div>
   );
 }

@@ -26,9 +26,10 @@ class Edge(BaseModel):
 
 
 class Schedule(BaseModel):
-    every: Literal["day", "week", "none"] = "day"
+    every: Literal["day", "week", "none", "after"] = "day"
     at: str = Field("06:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     start: str = Field("2026-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$")
+    wait: list[Annotated[str, Field(max_length=120)]] | None = Field(None, max_length=20)      # every가 after일 때 기다릴 표
 
 
 class Sample(BaseModel):
@@ -56,4 +57,7 @@ class Doc(BaseModel):
         return self
 
     def plain(self) -> dict:
-        return self.model_dump(by_alias=True, exclude={k for k in ("sample", "ignored") if getattr(self, k) is None})
+        out = self.model_dump(by_alias=True, exclude={k for k in ("sample", "ignored") if getattr(self, k) is None})
+        if out["schedule"].get("wait") is None:
+            out["schedule"].pop("wait", None)
+        return out

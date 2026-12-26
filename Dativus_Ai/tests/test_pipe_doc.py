@@ -22,3 +22,10 @@ def test_round_trip_keeps_the_picture():
 def test_refuses_odd_shapes(bad):
     with pytest.raises(ValidationError):
         Doc(**bad)
+
+
+def test_waiting_for_another_pipeline():
+    doc = Doc(**{"schedule": {"every": "after", "wait": ["daily_sales"]}}).plain()
+    assert doc["schedule"]["wait"] == ["daily_sales"]
+    with pytest.raises(ValidationError):
+        Doc(**{"schedule": {"every": "after", "wait": ["a"] * 21}})

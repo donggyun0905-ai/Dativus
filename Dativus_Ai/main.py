@@ -1412,6 +1412,12 @@ async def pipe_ask(request: Request, body: PipeAsk, token_payload: dict = Depend
         raise HTTPException(status_code=503, detail="지금은 알아듣지 못했어요. 잠시 뒤 다시 해 주세요.")
 
 
+@app.get("/api/v1/assistant/pipes/flow")
+async def pipe_flow(token_payload: dict = Depends(verify_token)):
+    """파이프라인끼리 어떻게 이어지나. /pipes/{doc_id}보다 먼저 있어야 한다"""
+    return {"items": await asyncio.to_thread(_pipe_store.flow, _helper_user(token_payload))}
+
+
 @app.get("/api/v1/assistant/pipes/{doc_id}")
 async def pipe_get(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
     if not (doc := await asyncio.to_thread(_pipe_store.get, _helper_user(token_payload), str(doc_id))):

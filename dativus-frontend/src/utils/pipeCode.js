@@ -225,13 +225,14 @@ if __name__ == "__main__":
     first = sys.argv[1] if len(sys.argv) > 1 else yesterday
     run_between(first, sys.argv[2] if len(sys.argv) > 2 else first)
 `);
-  return { files: [{ name: `${slug}.py`, text: out.join('\n') }, { name: `${slug}_dag.py`, text: dag(title, slug, doc.schedule) }, { name: `${slug}_tables.sql`, text: tables(saves.map(id => ({ ...nodes[id].conf, cols: got[id].cols }))) }], left: doc.nodes.length - fine.length, lines };
+  return { files: [{ name: `${slug}.py`, text: out.join('\n') }, { name: `${slug}_dag.py`, text: dag(title, slug, doc.schedule, [...new Set(saves.map(id => nodes[id].conf.table))]) }, { name: `${slug}_tables.sql`, text: tables(saves.map(id => ({ ...nodes[id].conf, cols: got[id].cols }))) }], left: doc.nodes.length - fine.length, lines };
 }
 
-function dag(title, slug, s) {
+function dag(title, slug, s, saved = []) {
+  const wait = s?.every === 'after' ? [...new Set(s.wait || [])] : [], asset = (t) => `Asset(${py(t)})`;
   const [h, m] = /^\d{2}:\d{2}$/.test(s?.at || '') ? s.at.split(':').map(Number) : [6, 0], cron = { day: `${m} ${h} * * *`, week: `${m} ${h} * * 1` }[s?.every];
   const [y, mo, d] = (/^\d{4}-\d{2}-\d{2}$/.test(s?.start || '') ? s.start : '2026-01-01').split('-').map(Number);
-  const when = !cron ? '# 저절로 돌지 않는다. Airflow 화면에서 직접 돌린다' : s.every === 'week' ? `# 매주 월요일 ${s.at}. 지난 7일을 하루씩 처리한다` : `# 매일 ${s.at}. 어제 하루치를 처리한다`;
+  const when = wait.length ? `# ${wait.join(', ')} 표가 ${wait.length > 1 ? '모두 ' : ''}새로 채워지면 바로 돈다` : !cron ? '# 저절로 돌지 않는다. Airflow 화면에서 직접 돌린다' : s.every === 'week' ? `# 매주 월요일 ${s.at}. 지난 7일을 하루씩 처리한다` : `# 매일 ${s.at}. 어제 하루치를 처리한다`;
   return `"""${say(title) || '파이프라인'} — Airflow 3 예약
 
 ${slug}.py와 함께 dags 폴더에 넣는다. DATABASE_URL 환경 변수가 있어야 한다.
@@ -239,14 +240,14 @@ ${slug}.py와 함께 dags 폴더에 넣는다. DATABASE_URL 환경 변수가 있
 from datetime import timedelta
 
 import pendulum
-from airflow.sdk import Param, dag, task
+from airflow.sdk import ${saved.length || wait.length ? 'Asset, ' : ''}Param, dag, task
 
 TZ = "Asia/Seoul"
 
 
 @dag(
     dag_id=${py(slug)},
-    schedule=${cron ? py(cron) : 'None'},  ${when}
+    schedule=${wait.length ? `[${wait.map(asset).join(', ')}]` : cron ? py(cron) : 'None'},  ${when}
     start_date=pendulum.datetime(${y}, ${mo}, ${d}, tz=TZ),
     catchup=False,  # 켜면 시작 날짜부터 밀린 것을 모두 돌린다
     max_active_runs=1,  # 앞의 것이 끝나기 전에 겹쳐 돌지 않게
@@ -258,11 +259,14 @@ TZ = "Asia/Seoul"
 )
 def pipeline():
     @task
-    def days(params=None, dag_run=None):
+    def days(params=None, dag_run=None${wait.length ? ', triggering_asset_events=None' : ''}):
         if params["first"]:
             first, last = pendulum.parse(params["first"]), pendulum.parse(params["last"] or params["first"])
             return [first.add(days=n).to_date_string() for n in range((last - first).in_days() + 1)]
-        now = pendulum.instance(dag_run.logical_date or dag_run.run_after).in_timezone(TZ)
+${wait.length ? `        told = {day for events in (triggering_asset_events or {}).values() for e in events for day in (e.extra or {}).get("days", [])}
+        if told:  # 앞 파이프라인이 처리한 날들을 그대로 이어받는다
+            return sorted(told)
+` : ''}        now = pendulum.instance(dag_run.logical_date or dag_run.run_after).in_timezone(TZ)
         return [now.subtract(days=n).to_date_string() for n in ${s?.every === 'week' ? 'range(7, 0, -1)' : '(1,)'}]
 
     @task(max_active_tis_per_dagrun=1)
@@ -270,9 +274,17 @@ def pipeline():
         from ${slug} import run  # 여기서 불러야 DAG 파일을 읽을 때 느려지지 않는다
 
         return run(day)
+${saved.length ? `
+    @task(outlets=[${saved.map(asset).join(', ')}])
+    def tell(days, outlet_events=None):
+        for asset in (${saved.map(asset).join(', ')},):  # 이 표를 기다리는 파이프라인에게 알린다
+            outlet_events[asset].extra = {"days": list(days)}
 
+    todo = days()
+    process.expand(day=todo) >> tell(todo)
+` : `
     process.expand(day=days())
-
+`}
 
 pipeline()
 `;
