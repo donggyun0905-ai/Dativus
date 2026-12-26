@@ -160,6 +160,19 @@ def parse_ddl(sql: str) -> dict:
             tables.append({"name": name, "label": "", "columns": cols, "uniques": uniques, "indexes": indexes, "plain": list(indexes), "partial": []})
     pieces = {_bare(m.group(1)).lower() for m in re.finditer(rf"ATTACH\s+PARTITION\s+{_QNAME}", sql, re.I)}      # 나눠 담은 조각은 표 하나다
     tables = [t for t in tables if t["name"].lower() not in pieces]
+    for m in _ALTER_RE.finditer(sql):             # 나중에 더한 칸: ADD COLUMN x INT, 오라클의 ADD (a INT, b INT)
+        t = next((t for t in tables if t["name"].lower() == _bare(m.group(1)).lower()), None)
+        for part in _split(m.group(2)) if t else []:
+            if not (a := re.match(r"\s*ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([\s\S]*)$", part, re.I)):
+                continue
+            for one in _split(a.group(1).strip()[1:-1]) if a.group(1).strip().startswith("(") and a.group(1).strip().endswith(")") else [a.group(1)]:
+                if not _CONSTRAINT_RE.match(one.strip()) and re.match(rf"\s*{_NAME}\s+[A-Za-z]", one):
+                    late = parse_ddl(f"CREATE TABLE {m.group(1)} ({one});")
+                    for c in (late["tables"] or [{"columns": []}])[0]["columns"]:
+                        if c["name"].lower() not in {x["name"].lower() for x in t["columns"]}:
+                            t["columns"].append(c)
+                            if r := _REF_RE.search(one):
+                                rels.append({"from": t["name"], "column": c["name"], "to": _bare(r.group(1)), "guess": False})
     for m in _ALTER_RE.finditer(sql):
         for f in _FK_RE.finditer(m.group(2)):
             joint: set[str] = set()

@@ -98,6 +98,25 @@ function closeLast(sql) {
   return last && sql[last.e - 1] !== ';' ? splice(sql, [{ s: last.e, e: last.e, text: ';' }]) : sql;
 }
 
+/** ALTER TABLE로 더한 칸들을 CREATE TABLE 안으로 옮긴다. 그림에서 고치려면 한자리에 있어야 한다. 없으면 그대로 */
+export function tuckLate(sql) {
+  for (let guard = 0; guard < 400; guard++) {
+    const doc = readDdl(sql), t = doc.tables.find(x => x.columns.some(c => c.late !== undefined));
+    if (!t) return sql;
+    const item = t.columns.find(c => c.late !== undefined), a = doc.alters[item.late], n = a.adds.findIndex(x => x.col === item), ref = item.col.marks.ref, b = item.col.ref && findTable(doc, item.col.ref.table), later = ref && b && b.s > t.s;
+    const text = sql.slice(item.s, item.e), body = later ? `${sql.slice(item.s, ref[0]).trimEnd()}${sql.slice(ref[1], item.e)}` : text, home = t.columns.filter(c => c.late === undefined).at(-1);
+    // ALTER 문장에서는 빼거나, 아래에 있는 표를 가리키면 관계만 남긴다
+    const link = later ? `ALTER TABLE ${fullName(sql, t)} ADD FOREIGN KEY (${sql.slice(item.col.tok.s, item.col.tok.e)}) ${sql.slice(ref[0], ref[1]).replace(/^CONSTRAINT\s+\S+\s+/i, '')};` : '';
+    const rest = a.adds.filter((_, i) => i !== n), whole = a.adds.length === a.parts, others = rest.map(x => `ADD ${sql.slice(x.toks[0].s, x.toks.at(-1).e)}`);
+    if (!whole) fail(`ALTER TABLE ${t.name} 문장에 여러 일이 섞여 있어서 그림에서는 고칠 수 없어요. SQL에서 나눠 적어 주세요.`);
+    let out = rest.length || link ? splice(sql, [{ s: a.s, e: a.e, text: [rest.length ? `ALTER TABLE ${fullName(sql, t)} ${others.join(', ')};` : '', link].filter(Boolean).join('\n') }]) : removeStatement(sql, a);
+    const now = need(readDdl(out), t.name);
+    out = insertItem(out, now, home ? now.items.indexOf(now.columns.find(c => c.late === undefined && same(c.col.name, home.col.name))) : -1, body);
+    sql = out;
+  }
+  return sql;
+}
+
 // ── 표 ───────────────────────────────────────────────────────
 
 const idLine = (sql) => (dialectOf(sql) === 'mysql' ? 'id BIGINT AUTO_INCREMENT PRIMARY KEY' : 'id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY');
@@ -358,6 +377,17 @@ export function dropRelation(sql, id) {
   return { sql: removeStatement(sql, alter) };
 }
 
+/** 부모를 지울 때 자식을 어떻게 할지: CASCADE | SET NULL | RESTRICT | '' (적은 것을 뺀다) */
+export function setOnDelete(sql, id, how) {
+  const doc = readDdl(sql), r = doc.relations.find(x => x.id === id) || fail('관계를 찾지 못했어요'), a = findTable(doc, r.from), h = r.how;
+  const own = h.kind === 'inline' ? findColumn(a, r.column) : h.kind === 'constraint' ? a.items[h.item] : doc.alters[h.alter].adds.find(p => p.con?.ref && same(p.con.ref.table, r.to) && p.con.cols.some(c => same(c.name, r.column)));
+  const ref = own.col?.ref || own.con.ref, toks = own.toks, i = toks.findIndex((t, k) => k > ref.at && k <= ref.end && t.up === 'ON' && toks[k + 1]?.up === 'DELETE');
+  if (i > 0) { const last = ['SET', 'NO'].includes(toks[i + 2]?.up) ? i + 3 : i + 2; return { sql: splice(sql, [how ? { s: toks[i].s, e: toks[last].e, text: `ON DELETE ${how}` } : cut(sql, [toks[i].s, toks[last].e])]) }; }
+  if (!how) return { sql };
+  const names = toks.findIndex((t, k) => k > ref.at && t.text === '('), at = names > 0 && names < ref.end ? closing(toks, names) : toks.indexOf(ref.tok);
+  return { sql: splice(sql, [{ s: toks[at].e, e: toks[at].e, text: ` ON DELETE ${how}` }]) };
+}
+
 // ── 점검에서 온 "고치기" (ai_core/erd_fix.py의 할 일 목록) ───
 
 /** 표 아래쪽에 제약 한 줄 */
@@ -385,6 +415,7 @@ const DO = {
   dropTable: (sql, a) => dropTable(sql, a.table),
   dropColumn: (sql, a) => dropColumn(sql, a.table, a.column),
   dropRelation: (sql, a) => dropRelation(sql, a.id),
+  cascade: (sql, a) => setOnDelete(sql, a.id, a.how),
   default: (sql, a) => setDefault(sql, a.table, a.column, a.value),
   index: (sql, a) => {
     const t = need(readDdl(sql), a.table), col = (c) => { const x = needColumn(t, c).col; return quote(sql, x.name, x.tok.text); };
@@ -395,6 +426,7 @@ const DO = {
 /** 할 일들을 차례로. 그사이 바뀌어서 못 하는 것은 건너뛰고 세어 둔다. 하나도 못 하면 던진다 */
 export function applyActs(sql, acts) {
   let out = sql, done = 0, note, why;
+  try { out = tuckLate(sql); } catch (e) { if (!(e instanceof EditError)) throw e; }
   const did = [];                                               // 할 일마다 했는지
   for (const a of acts) {
     did.push(false);
@@ -432,6 +464,20 @@ export function changedParts(before, after) {
     const old = before.tables.find(x => same(x.name, t.name));
     const cols = old && t.columns.filter(c => { const o = old.columns.find(x => x.name === c.name); return !o || JSON.stringify(o) !== JSON.stringify(c); }).map(c => c.name);
     if (!old) out[t.name] = 'all'; else if (cols.length || old.columns.length !== t.columns.length) out[t.name] = cols;
+  }
+  return out;
+}
+
+/** 두 모습 사이에 달라진 것을 말로: ['orders 표가 생겼어요', …] */
+export function tellChanges(before, after) {
+  const out = [], low = (m) => new Map(m.tables.map(t => [t.name.toLowerCase(), t])), A = low(before), B = low(after);
+  for (const [k, t] of B) if (!A.has(k)) out.push(`${t.name} 표가 생겼어요 (칸 ${t.columns.length}개)`);
+  for (const [k, t] of A) if (!B.has(k)) out.push(`${t.name} 표가 없어졌어요`);
+  for (const [k, t] of B) {
+    const o = A.get(k); if (!o) continue;
+    const C = new Map(o.columns.map(c => [c.name.toLowerCase(), c])), D = new Map(t.columns.map(c => [c.name.toLowerCase(), c])), said = (l) => l.map(c => c.name).join(', ');
+    const more = t.columns.filter(c => !C.has(c.name.toLowerCase())), less = o.columns.filter(c => !D.has(c.name.toLowerCase())), diff = t.columns.filter(c => { const x = C.get(c.name.toLowerCase()); return x && ['type', 'pk', 'notnull', 'unique', 'fk', 'def', 'note'].some(f => String(x[f] ?? '').toLowerCase() !== String(c[f] ?? '').toLowerCase()); });
+    if (more.length) out.push(`${t.name}에 ${said(more)} 칸이 생겼어요`); if (less.length) out.push(`${t.name}에서 ${said(less)} 칸이 없어졌어요`); if (diff.length) out.push(`${t.name}의 ${said(diff)} 칸이 바뀌었어요`);
   }
   return out;
 }

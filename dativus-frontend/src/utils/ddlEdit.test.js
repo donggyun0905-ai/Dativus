@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readDdl, dialectOf } from './ddlRead.js';
 import * as d from './ddlEdit.js';
+const { toModel, tuckLate, addColumn, setOnDelete } = d;
 
 const SHOP = `-- 우리 가게
 -- 회원
@@ -227,4 +228,15 @@ test('표 설명', () => {
 test('방언 짐작', () => {
   assert.equal(dialectOf(SHOP), 'postgres');
   assert.equal(dialectOf('CREATE TABLE `a` (id INT) ENGINE=InnoDB'), 'mysql');
+});
+test('ALTER TABLE로 더한 칸도 보이고, 고치면 표 안으로 옮긴다', () => {
+  const sql = "CREATE TABLE a (\n  id INT PRIMARY KEY\n);\n\nALTER TABLE a ADD COLUMN note TEXT NOT NULL;\nALTER TABLE a ADD COLUMN b_id INT REFERENCES b(id) ON DELETE CASCADE, ADD CONSTRAINT u UNIQUE (note);\n\nCREATE TABLE b (\n  id INT PRIMARY KEY\n);\nALTER TABLE b ADD (x NUMBER(3), y VARCHAR2(10));\nALTER TABLE b ADD COLUMN IF NOT EXISTS a_id INT REFERENCES a(id);\n";
+  const m = toModel(readDdl(sql)); assert.deepEqual(m.tables.map(t => t.columns.map(c => c.name)), [['id', 'note', 'b_id'], ['id', 'x', 'y', 'a_id']]); assert.equal(m.relations.length, 2);
+  const out = tuckLate(sql), n = readDdl(out); assert.deepEqual(toModel(n).tables.map(t => t.columns), m.tables.map(t => t.columns)); assert.ok(n.tables.every(t => t.columns.every(c => c.late === undefined))); assert.equal(toModel(n).relations.length, 2);
+  assert.match(out, /ALTER TABLE a ADD FOREIGN KEY \(b_id\) REFERENCES b\(id\) ON DELETE CASCADE;/); assert.match(out, /ADD CONSTRAINT u UNIQUE/); assert.equal(tuckLate(out), out);
+  assert.match(addColumn(out, 'a', 'z', 'INT').sql, /b_id INT,\n {2}z INT/);
+});
+test('부모를 지울 때', () => {
+  const sql = "CREATE TABLE a (id INT PRIMARY KEY);\nCREATE TABLE b (id INT, a_id INT REFERENCES a(id) ON DELETE SET NULL, c_id INT REFERENCES a, FOREIGN KEY (id) REFERENCES a(id));", go = (id, h) => setOnDelete(sql, id, h).sql;
+  assert.match(go('b.a_id>a', 'CASCADE'), /a_id INT REFERENCES a\(id\) ON DELETE CASCADE,/); assert.match(go('b.a_id>a', ''), /a_id INT REFERENCES a\(id\),/); assert.match(go('b.c_id>a', 'RESTRICT'), /c_id INT REFERENCES a ON DELETE RESTRICT,/); assert.match(go('b.id>a', 'CASCADE'), /REFERENCES a\(id\) ON DELETE CASCADE\);/);
 });

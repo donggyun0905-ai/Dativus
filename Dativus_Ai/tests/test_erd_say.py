@@ -39,7 +39,7 @@ def test_reads_without_model(say, want):
     assert short(say) == want
 
 
-@pytest.mark.parametrize("say,picked", [("회원 표 지우지 마", ""), ("이거 지워줘", "coupons"), ("전부 지워줘", ""), ("전부 지워줘", "orders"), ("지워줘", "orders"), ("회원 탈퇴하면 주문도 지워지게 해줘", ""), ("주문 상태를 필수로 하지 말아줘", ""), ("회원 이메일 유일 제약 빼줘", ""), ("주문에 인덱스 추가해줘", ""), ("배송지 추가", ""), ("표 하나 추가해줘", ""), ("이 설계 어때?", "orders"), ("", ""), ("ㅋㅋㅋ", "")])
+@pytest.mark.parametrize("say,picked", [("회원 표 지우지 마", ""), ("이거 지워줘", "coupons"), ("전부 지워줘", ""), ("전부 지워줘", "orders"), ("지워줘", "orders"), ("주문 상태를 필수로 하지 말아줘", ""), ("회원 이메일 유일 제약 빼줘", ""), ("주문에 인덱스 추가해줘", ""), ("배송지 추가", ""), ("표 하나 추가해줘", ""), ("이 설계 어때?", "orders"), ("", ""), ("ㅋㅋㅋ", "")])
 def test_does_nothing_when_unsure(say, picked):
     got = do(say, picked)
     assert got["acts"] == [] and got["note"]
@@ -103,3 +103,16 @@ def test_exam_files_are_answerable():
     for name in ("cases_erdsay.jsonl", "cases_erdsay_holdout.jsonl"):
         rows = [json.loads(x) for x in (Path(__file__).parent.parent / "evalset" / name).read_text(encoding="utf-8").splitlines()]
         assert rows and all(isinstance(r["want"], list) and r["sql"] for r in rows)
+
+
+MORE = [json.loads(x) for x in (Path(__file__).parents[1] / "evalset" / "cases_erdsay_more.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("c", MORE, ids=[c["query"] for c in MORE])
+def test_index_cascade_and_many_to_many_without_a_model(c):
+    from evalset.say_check import same
+
+    def never(*_):
+        raise AssertionError("모델을 부르면 안 된다")
+    got = erd_say.plan(c["sql"], c["query"], c["picked"], never)
+    assert same(got["acts"], c["want"]), got

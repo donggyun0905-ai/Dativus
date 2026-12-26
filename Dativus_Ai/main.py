@@ -1548,6 +1548,32 @@ async def erd_save(doc_id: uuid.UUID, body: ErdSave, token_payload: dict = Depen
     return doc
 
 
+class ErdKeep(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+
+
+@app.get("/api/v1/assistant/erds/{doc_id}/versions")
+async def erd_versions(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
+    """변경 기록. 고치는 동안 10분에 하나씩 저절로 남고, 이름을 붙여 남길 수도 있다"""
+    return {"items": await asyncio.to_thread(_erd_store.versions, _helper_user(token_payload), str(doc_id))}
+
+
+@app.get("/api/v1/assistant/erds/{doc_id}/versions/{version_id}")
+async def erd_version(doc_id: uuid.UUID, version_id: int, token_payload: dict = Depends(verify_token)):
+    if not 0 < version_id < 2**63 or not (v := await asyncio.to_thread(_erd_store.version, _helper_user(token_payload), str(doc_id), version_id)):
+        raise HTTPException(status_code=404, detail="없는 기록이에요.")
+    return v
+
+
+@app.post("/api/v1/assistant/erds/{doc_id}/versions")
+@limiter.limit("30/minute")
+async def erd_keep(request: Request, doc_id: uuid.UUID, body: ErdKeep, token_payload: dict = Depends(verify_token)):
+    label = " ".join(body.label.replace("\x00", "").split())
+    if not label or not await asyncio.to_thread(_erd_store.keep, _helper_user(token_payload), str(doc_id), label):
+        raise HTTPException(status_code=404 if label else 422, detail="없는 ERD예요." if label else "이름을 적어 주세요.")
+    return {"status": "ok"}
+
+
 @app.delete("/api/v1/assistant/erds/{doc_id}")
 async def erd_delete(doc_id: uuid.UUID, token_payload: dict = Depends(verify_token)):
     if not await asyncio.to_thread(_erd_store.remove, _helper_user(token_payload), str(doc_id)):

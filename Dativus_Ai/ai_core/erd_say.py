@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from ai_core import erd, sql_plan
+from ai_core import erd, sql_label, sql_plan
 from ai_core.erd import snake
 
 MAX_SAY = 500
@@ -34,7 +34,7 @@ _TYPE_WORD = ((r"(?:VAR)?CHAR\s*\(\s*\d+\s*\)|DECIMAL\s*\(\s*\d+\s*,\s*\d+\s*\)|
 
 
 _NOT = r"지\s*(?:마|말|않아도)"
-_CANT = ((r"인덱스|색인|index", "인덱스는 아직 말로 못 만들어요. 왼쪽 SQL에 적어 주세요."), (r"기본\s*값|디폴트|default", "기본값은 표를 눌러 오른쪽 칸에서 바꿔 주세요."), (r"(?:제약|조건|규칙).*(?:빼|지워|없애|풀)|지워지|삭제되", "규칙을 풀거나 함께 지워지게 하는 일은 아직 말로 못 해요. 왼쪽 SQL이나 오른쪽 칸에서 바꿔 주세요."), (r"여러\s*\S+에|다대다|N\s*:\s*M", "여러 개씩 이을 때는 사이에 표가 하나 더 있어야 해요. 예: “회원이랑 상품으로 찜 표 만들어줘”"))
+_CANT = ((r"기본\s*값|디폴트|default", "기본값은 표를 눌러 오른쪽 칸에서 바꿔 주세요."), (r"(?:제약|조건|규칙|인덱스|색인).*(?:빼|지워|없애|풀)", "걸어 둔 규칙이나 인덱스를 푸는 일은 아직 말로 못 해요. 왼쪽 SQL이나 오른쪽 칸에서 바꿔 주세요."), (r"여러\s*\S+에", "여러 개씩 이을 때는 사이에 표가 하나 더 있어야 해요. 예: “회원이랑 상품으로 찜 표 만들어줘”"))
 NONE = "없음"
 _PEOPLE = re.compile(r"^(?:tb?l?_)?(?:users?|members?|customers?|accounts?|students?|patients?)$", re.I)
 
@@ -89,7 +89,7 @@ class _Say:
                 rest = (re.match(r"[가-힣]*", text[m.end():]) or [""])[0]
             else:
                 hit, rest = "", ""
-                for noun in [*self.new, *sorted(sql_plan._WORD, key=len, reverse=True)]:
+                for noun in [*self.new, *sorted({*sql_plan._WORD, *self.db.labels}, key=len, reverse=True)]:
                     if w.startswith(noun) and re.fullmatch(_JOSA, w[len(noun):]):
                         hit, rest = (f"새:{noun}" if noun in self.new else sql_plan.known(noun, self.db)), w[len(noun):]
                         if hit:
@@ -182,6 +182,10 @@ def _read(s: _Say, clause: str, before: dict | None) -> dict | None:
     old = [t for t, *_ in found if not t.startswith("새:")]
     if re.search(_NOT, clause):
         return before
+    if _GONE.search(clause):
+        return _when_gone(s, clause, found)
+    if re.search(r"다대다|N\s*:\s*[MN]|여러\s*(?:개|명|건)\S*.*여러\s*(?:개|명|건)", clause, re.I):
+        return _many(s, old)
     for pat, why in _CANT:
         if re.search(pat, clause, re.I):
             raise _No(why)
@@ -236,6 +240,9 @@ def _read(s: _Say, clause: str, before: dict | None) -> dict | None:
             kid, mom, spare = ref(child), ref(parent), _spare(s, child, parent)
             s.acts.append(lambda a: [{"op": "relation", "table": kid(a), "column": spare, "to": mom(a)}])
             return None
+
+    if re.search(r"인덱스|색인|\bindex\b", clause, re.I):
+        return _index(s, clause, here)
 
     # 새 표
     if m := re.match(rf"(?:.*?\s)?(\S+(?:\s\S+)?)\s*{_TABLE}(?:을|를|도)?\s*(?:하나\s*)?(?:새로\s*|더\s*|좀\s*)*(?:{_ADD})", clause):
@@ -327,6 +334,62 @@ def _read(s: _Say, clause: str, before: dict | None) -> dict | None:
     return None
 
 
+_GONE = re.compile(r"(?:지우|지워지|삭제하|삭제되|없애|없어지|탈퇴하|탈퇴시키)(?:면|거나)|(?:못|안)\s*(?:지우|지워|삭제)|(?:지우|삭제하)지\s*못")
+
+
+def _when_gone(s: _Say, clause: str, found: list) -> None:
+    """"회원 지우면 주문도 같이 지워지게": 부모를 지울 때 자식을 어떻게 할지"""
+    names = [t for t, *_ in found if not t.startswith("새:")]
+    links = [r for r in s.erd["relations"] if not r["guess"] and r["from"] in names and r["to"] in names and r["from"] != r["to"]]
+    if len(links) != 1:
+        raise _No("어느 두 표의 이야기인지 모르겠어요. 이어져 있는 두 표를 적어 주세요. 예: “회원 지우면 주문도 같이 지워지게 해줘”" if not links else "두 표가 여러 번 이어져 있어요. 왼쪽 SQL에서 골라 ON DELETE를 적어 주세요.")
+    r = links[0]
+    how = "RESTRICT" if re.search(r"(?:못|안)\s*(?:지우|지워|삭제)|(?:지우|삭제하)지\s*못|막아", clause) else "SET NULL" if re.search(r"비워|비우|비게|NULL|남", clause, re.I) else "CASCADE"
+    if how == "SET NULL" and next(c for t in s.erd["tables"] if t["name"] == r["from"] for c in t["columns"] if c["name"] == r["column"]).get("notnull"):
+        raise _No(f"`{r['from']}.{r['column']}`는 비울 수 없는 칸이에요. 먼저 “꼭 있어야 함”을 풀어 주세요.")
+    s.acts.append(lambda a: [{"op": "cascade", "id": f"{r['from']}.{r['column']}>{r['to']}", "how": how}])
+
+
+def _many(s: _Say, two: list[str]) -> None:
+    """다대다: 사이에 표를 하나 두고 양쪽을 가리킨다. 같은 짝은 한 번만"""
+    if len(two) != 2:
+        raise _No("서로 여러 개씩 이을 두 표를 적어 주세요. 예: “학생이랑 강의를 다대다로 이어줘”")
+    a, b = sorted(two, key=lambda t: not _PEOPLE.search(t))
+    plain = lambda t: all(re.search(r"_?id$|_at$|_date$", snake(c), re.I) for c in s.db.cols[t])      # 리뷰처럼 제 뜻이 있는 표는 잇기만 하는 표가 아니다
+    done = [t for t in s.db.cols if {p for _, p in s.db.up(t)} >= {a, b} and plain(t) and not re.search(r"lesson|order|class|session", snake(t))]
+    if done:
+        raise _No(f"`{done[0]}` 표가 이미 `{a}`와 `{b}`를 잇고 있어요.")
+    one = lambda t: erd._singular(snake(t))
+    key = lambda t: next((c["name"] for x in s.erd["tables"] if x["name"] == t for c in x["columns"] if c["pk"]), "id")
+    col = lambda t: key(t) if key(t).lower() != "id" and re.search(r"id$", key(t), re.I) else f"{one(t)}_id"
+    name = f"{one(a)}_{one(b)}" if one(b) == snake(b) else f"{one(a)}_{snake(b)}"
+    s.acts.append(lambda _: [{"op": "addTable", "name": name, "columns": [{"name": "created_at", "type": KINDS["날짜와 시각"]}]}, {"op": "relation", "table": name, "column": None, "to": a}, {"op": "relation", "table": name, "column": None, "to": b}, {"op": "unique", "table": name, "cols": [col(a), col(b)]}])
+
+
+def _index(s: _Say, clause: str, here: str) -> None:
+    t = here or (next(iter(s.db.cols)) if len(s.db.cols) == 1 else "")
+    text = re.split(r"인덱스|색인|index", clause, flags=re.I)[0]
+    if not t:
+        hits = [x for x in s.db.cols if s.column(x, text)]
+        t = hits[0] if len(hits) == 1 else ""
+    if not t:
+        raise _No("어느 표의 어느 칸인지 적어 주세요. 예: “주문의 상태에 인덱스 만들어줘”")
+    cols, rest = [], re.sub(rf"\b{re.escape(t)}\b", " ", text)
+    for p in re.split(r"(?:이랑|랑|와|과|하고|,)\s*|\s+", re.sub(r"별로?(?=\s|$)", "", rest)):
+        hit = s.column(t, p) or next((c for c, to in s.db.up(t) if p and (mom := [x for x, *_ in s.tables(p)]) and to in mom), "")
+        if not hit and re.search(r"날짜|시각|시간|날$", p):       # "주문한 날짜": 시각 칸이 하나뿐이면 그것
+            when = [c for c, ty in s.db.cols[t].items() if re.match(r"TIMESTAMP|DATE", ty)]
+            hit = when[0] if len(when) == 1 else ""
+        if hit and hit not in cols:
+            cols.append(hit)
+    if not cols:
+        raise _No(f"`{t}`의 어느 칸으로 찾을지 적어 주세요. 예: “주문의 상태에 인덱스 만들어줘”")
+    name = f"ix_{snake(t)}_{'_'.join(snake(c) for c in cols)}"[:60]
+    if cols in [x[:len(cols)] for x in next(x for x in s.erd["tables"] if x["name"] == t).get("indexes", [])]:
+        raise _No(f"`{t}`에는 이미 그 칸의 인덱스가 있어요.")
+    s.acts.append(lambda a: [{"op": "index", "table": t, "cols": cols, "name": name, "unique": False}])
+
+
 def _known(s: _Say, noun: str) -> str:
     return sql_plan.known(noun, s.db)
 
@@ -354,8 +417,9 @@ def plan(sql: str, say: str, picked: str, fill: Callable[[str, str, dict], str])
     say = " ".join((say or "").split())[:MAX_SAY]
     empty = lambda note: {"acts": [], "doing": [], "note": note}
     s = _Say(sql, picked)
+    say = sql_label.join(say, s.db)
     clauses = _clauses(say)
-    edits = re.search(rf"{_ADD}|{_DROP}|바꿔|바꾸|변경|고쳐|이어|잇|연결|끊|가리키|필수|꼭|겹치|중복|유일|비어|비우|비울|늘려|줄여", say)
+    edits = re.search(rf"{_ADD}|{_DROP}|바꿔|바꾸|변경|고쳐|이어|잇|연결|끊|가리키|{_GONE.pattern}|걸어|막아|필수|꼭|겹치|중복|유일|비어|비우|비울|늘려|줄여", say)
     if not edits or _STOP.search(say) and not re.search(rf"(?:{_ADD}|{_DROP}|바꿔|이어|끊어)\S*?\s*(?:줘|주세요)", say) or re.search(r"SQL|쿼리", say, re.I):
         return empty("여기서는 표와 칸을 고치는 말만 알아들어요. 예: “주문 표에 배송지 칸 추가해줘”, “쿠폰을 회원이랑 이어줘”")
     before, whys = None, []
@@ -427,6 +491,7 @@ def _finish(s: _Say, answers: dict, whys: list[str]) -> dict:
 def _tell(a: dict) -> str:
     t, c = a.get("table", ""), a.get("column", "")
     return {
+        "index": lambda: f"`{t}`에서 `{', '.join(a['cols'])}`(으)로 빨리 찾게 인덱스를 만들어요", "cascade": lambda: f"`{a['id'].split('>')[-1]}`를 지우면 `{a['id'].split('.')[0]}`의 줄은 " + {"CASCADE": "함께 지워져요. 되살릴 수 없으니 조심하세요", "SET NULL": "남고, 번호만 비워져요", "RESTRICT": "그대로 있고, 지우는 쪽이 막혀요"}[a["how"]],
         "add": lambda: f"`{t}`에 `{c}` ({a['type']}) 칸을 넣어요", "dropColumn": lambda: f"`{t}`에서 `{c}` 칸을 지워요", "dropTable": lambda: f"`{t}` 표를 통째로 지워요", "renameTable": lambda: f"`{t}` 표 이름을 `{a['name']}`로 바꿔요",
         "rename": lambda: f"`{t}.{c}` 이름을 `{a['name']}`로 바꿔요", "type": lambda: f"`{t}.{c}` 타입을 {a['type']}로 바꿔요", "unique": lambda: f"`{t}`의 `{', '.join(a.get('cols', []))}` 값이 겹치지 않게 해요", "notnull": lambda: f"`{t}.{c}` 값을 꼭 적게 해요",
         "relation": lambda: f"`{t}`에서 `{a['to']}`로 이어요 (번호 칸이 없으면 새로 생겨요)", "dropRelation": lambda: f"`{a['id'].split('.')[0]}`와 `{a['id'].split('>')[-1]}`의 관계를 끊어요 (칸은 남아요)",

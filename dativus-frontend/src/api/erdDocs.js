@@ -16,3 +16,6 @@ export const saveErd = (id, doc) => call(`/${id}`, 'PUT', doc);
 export const reviewErd = (sql) => call('/review', 'POST', { sql });
 export const askErd = (sql, say, picked) => call('/ask', 'POST', { sql, say, picked });
 export const removeErd = (id) => call(`/${id}`, 'DELETE');
+export const listVersions = (id) => call(`/${id}/versions`).then(d => d.items);
+export const getVersion = (id, v) => call(`/${id}/versions/${v}`);
+export const keepVersion = (id, label) => call(`/${id}/versions`, 'POST', { label });
