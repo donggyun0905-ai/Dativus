@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getErd, listErds } from '../api/erdDocs';
 import { keepTry, listTries } from '../api/sqlGym';
 import Code from '../components/quality/Code';
 import Flow from '../components/stream/Flow';
 import Settings from '../components/stream/Settings';
+import Shape from '../components/stream/Shape';
 import Size from '../components/stream/Size';
 import { START, simulate } from '../utils/stream';
 import { toStreamFiles } from '../utils/streamCode';
+import { cannot, forGym } from '../utils/gymErd';
+import { ownOf, ownTables } from '../utils/streamOwn';
 import { MISSIONS, reviewStream } from '../utils/streamReview';
 import { zip } from '../utils/zip';
 import './erdEditor.css';
@@ -15,7 +19,7 @@ import './mart.css';
 import './quality.css';
 import './stream.css';
 
-const TABS = ['흘려 보기', '문제 풀기', '크기 셈하기', '코드 받기'], KEY = 'dativus.stream';
+const TABS = ['흘려 보기', '문제 풀기', '크기 셈하기', '모양 바꾸기', '코드 받기'], KEY = 'dativus.stream';
 const saved = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return Object.fromEntries(Object.entries(START).map(([k, v]) => [k, typeof s?.[k] === typeof v ? s[k] : v])); } catch { return START; } };
 const BEGIN = Object.fromEntries(MISSIONS.map(m => [m.id, { ...START, ...m.start }])), seen = new WeakMap();
 /** 같은 설정은 한 번만 돌린다 */
@@ -26,13 +30,26 @@ function Tips({ list, lock, onFix }) {
   if (!list.length) return <p>짚을 것이 없어요. 어떤 사고를 내도 매출과 상태가 맞는지 “사고”를 바꿔 가며 보세요.</p>;
   return <ul className="st-tips">{list.map(t => <li key={t.what}><i>{t.level}</i><b>{t.what}</b><p>{t.why}</p>{t.fix && !Object.keys(t.fix).some(k => lock.includes(k)) && <button onClick={() => onFix(t.fix)}>{t.doing}</button>}</li>)}</ul>;
 }
-function Files({ cfg }) {
-  const files = useMemo(() => toStreamFiles(cfg), [cfg]), [name, setName] = useState('consumer.py'), now = files.find(f => f.name === name) || files[0];
+/** 내 ERD에서 나를 표를 고른다 → {erds, id, setId, ...} */
+function useOwn() {
+  const [erds, setErds] = useState([]), [id, setId] = useState(''), [got, setGot] = useState(null), [table, setTable] = useState(''), [key, setKey] = useState('');
+  useEffect(() => { listErds().then(setErds).catch(() => {}); }, []);
+  useEffect(() => { if (!id) return undefined; let on = true; getErd(id).then(d => { if (!on) return; const stop = cannot(d.sql); const ddl = stop ? '' : forGym(d.sql).ddl; setGot({ id, stop, ddl, tables: stop ? [] : ownTables(ddl) }); }, e => on && setGot({ id, stop: e.message, tables: [] })); return () => { on = false; }; }, [id]);
+  const now = id && got?.id === id ? got : null, name = now?.tables.find(t => t.table === table)?.table || now?.tables[0]?.table || '', ddl = now?.ddl || '', own = name ? ownOf(ddl, name, key) : null;
+  return { erds, id, now, name, own, pickErd: (v) => { setId(v); setTable(''); setKey(''); }, pickTable: (v) => { setTable(v); setKey(''); }, setKey };
+}
+function Files({ cfg, onChange }) {
+  const o = useOwn(), files = toStreamFiles(cfg, o.own), [name, setName] = useState('consumer.py'), now = files.find(f => f.name === name) || files[0], waiting = o.id && !o.own;
   return (
     <>
-      <div className="mart-ask"><h2>지금 설정 그대로 도는 코드</h2><button className="ed-main" onClick={() => save(files)}>파일로 받기</button><label>파일 <select value={now.name} onChange={e => setName(e.target.value)}>{files.map(f => <option key={f.name}>{f.name}</option>)}</select></label></div>
-      <p>Docker가 있는 컴퓨터에서 Kafka 한 대와 PostgreSQL, 주문을 보내는 프로그램과 받는 프로그램이 함께 떠요. 돌리는 법과 망가뜨려 보는 법은 README에 있어요.</p>
-      <Code language={now.name.endsWith('.py') ? 'python' : now.name.endsWith('.sql') ? 'sql' : 'yaml'}>{now.text}</Code>
+      <div className="mart-ask"><h2>지금 설정 그대로 도는 코드</h2>{!waiting && <button className="ed-main" onClick={() => save(files)}>파일로 받기</button>}</div>
+      <div className="mart-ask st-pickers"><label>무엇을 <select value={o.id} onChange={e => o.pickErd(e.target.value)}><option value="">연습용 주문</option>{o.erds.map(d => <option key={d.id} value={d.id}>내 ERD: {d.title}</option>)}</select></label>
+        {o.own && <><label>표 <select value={o.name} onChange={e => o.pickTable(e.target.value)}>{o.now.tables.map(t => <option key={t.table} value={t.table}>{t.says === t.table ? t.table : `${t.says} (${t.table})`}</option>)}</select></label>{cfg.key !== 'none' && <label>순서를 지킬 단위 <select value={o.own.key.name} onChange={e => o.setKey(e.target.value)}>{o.own.keys.map(k => <option key={k}>{k}</option>)}</select></label>}</>}
+        <label>브로커 <select value={cfg.brokers} onChange={e => onChange({ brokers: Number(e.target.value) })}><option value="1">1대 (가벼움)</option><option value="3">3대 (메모리 2GB쯤)</option></select></label></div>
+      {o.id && !o.now && <p>ERD를 여는 중…</p>}{o.now?.stop && <p role="alert" className="dq-no">{o.now.stop}</p>}{o.now && !o.now.stop && !o.name && <p role="alert" className="dq-no">기본 키가 한 칸인 표가 없어요. 같은 줄이 다시 왔는지 알아보려면 기본 키가 있어야 해요.</p>}
+      {!waiting && <><p>Docker가 있는 컴퓨터에서 Kafka와 PostgreSQL, {o.own ? `지어낸 ${o.own.says}을(를)` : '주문을'} 보내는 프로그램과 받는 프로그램이 함께 떠요. 돌리는 법과 망가뜨려 보는 법은 README에 있어요.{o.own && ' 줄이 바뀌면 바뀐 줄 전체를 다시 보내는 방식이에요.'}</p>
+        <label className="dq-pick">파일 <select value={now.name} onChange={e => setName(e.target.value)}>{files.map(f => <option key={f.name}>{f.name}</option>)}</select></label>
+        <Code language={now.name.endsWith('.py') ? 'python' : now.name.endsWith('.sql') ? 'sql' : 'yaml'}>{now.text}</Code></>}
     </>
   );
 }
@@ -60,7 +77,8 @@ export default function StreamPage() {
               {result && <div className={`gym-verdict ${result.ok ? 'ok' : 'no'}`} role="status"><b>{result.ok ? '풀었어요' : '아직이에요'}</b><p>{result.ok ? m.why : '아래 결과에서 ! 표시를 보세요.'}</p>{result.ok && next && <button className="ed-main" onClick={() => { setMission(next.id); setHint(''); }}>다음 문제: {next.title}</button>}</div>}</section>}
             {tab < 2 && <Flow key={at ? m.id : 'own'} r={r} />}
             {tab === 2 && <Size />}
-            {tab === 3 && <Files cfg={cfg} />}
+            {tab === 3 && <Shape />}
+            {tab === 4 && <Files cfg={cfg} onChange={change} />}
           </div>
         </main>
         <aside className="gym-side mart-why">
@@ -70,7 +88,7 @@ export default function StreamPage() {
           <p><b>컨슈머</b>는 줄에서 하나씩 꺼내 처리하는 사람이에요. 한 줄은 한 사람만 맡아요.</p>
           <p><b>커밋</b>은 “여기까지 했다”는 책갈피예요. 죽었다 켜지면 책갈피부터 다시 읽어요.</p>
           <h2>흉내와 진짜</h2>
-          <p>이 화면은 브라우저 안에서 흉내 낸 것이에요. 파티션 고르기, 순서, 커밋, 다시 읽기는 진짜 Kafka의 규칙을 그대로 따르고, 네트워크가 느린 것과 여러 대의 브로커는 단순하게 했어요.</p>
+          <p>이 화면은 브라우저 안에서 흉내 낸 것이에요. 파티션 고르기, 순서, 커밋, 다시 읽기는 진짜 Kafka의 규칙을 그대로 따르고, 네트워크가 느린 것과 여러 대의 브로커는 단순하게 했어요. 파티션을 늘리는 사고는 진짜에서는 몇 분 뒤에 나타나는데, 여기서는 바로 보여 줘요.</p>
         </aside>
       </div>
     </div>

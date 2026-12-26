@@ -1,8 +1,8 @@
 // 실시간 연습장의 엔진: 주문이 Kafka를 지나 표에 쌓이는 길을 0.02초씩 흉내 낸다 (순수 함수, 같은 설정이면 늘 같은 결과).
 // 진짜 Kafka와 같은 것: 키 → 파티션 계산(murmur2), 파티션 안에서만 순서 보장, 파티션 하나는 한 컨슈머만, 커밋한 곳부터 다시 읽기.
 // 단순하게 한 것: 네트워크 지연은 0, 다시 나눈 뒤에도 같은 컨슈머가 같은 파티션을 맡는다.
-export const START = { rate: 20, key: 'order', partitions: 3, consumers: 3, work: 60, batch: 50, commit: 'after', sink: 'append', guard: false, bad: 'stop', idempotent: true, acks: 'all', time: 'event', wait: 10, session: 10, named: false, skew: false, late: false, incident: '' };
-export const INCIDENTS = { kill: '컨슈머 하나가 갑자기 죽는다', poison: '읽을 수 없는 메시지가 섞인다', burst: '주문이 갑자기 다섯 배로 몰린다', blip: '보내는 쪽 네트워크가 끊겼다 이어진다', leader: '브로커 한 대가 죽는다' };
+export const START = { rate: 20, key: 'order', partitions: 3, consumers: 3, work: 60, batch: 50, commit: 'after', sink: 'append', guard: false, bad: 'stop', idempotent: true, acks: 'all', time: 'event', wait: 10, session: 10, named: false, skew: false, late: false, from: 'direct', brokers: 1, incident: '' };
+export const INCIDENTS = { kill: '컨슈머 하나가 갑자기 죽는다', poison: '읽을 수 없는 메시지가 섞인다', burst: '주문이 갑자기 다섯 배로 몰린다', blip: '보내는 쪽 네트워크가 끊겼다 이어진다', leader: '복사가 밀린 순간 브로커가 죽는다', app: '주문을 저장한 앱이 보내기 직전에 죽는다', grow: '도는 중에 파티션을 두 배로 늘린다' };
 export const STEPS = ['주문', '결제', '배송'], SECONDS = 120, WINDOW = 10;
 const LIMIT = 300, TICK = 20, AT = 40, POLL = 1;
 
@@ -30,10 +30,12 @@ export function eventsOf(cfg) {
 }
 
 export function simulate(input) {
-  const cfg = { ...START, ...input }, events = eventsOf(cfg), logs = Array.from({ length: cfg.partitions }, () => []), committed = logs.map(() => 0), share = shareOut(cfg.partitions, cfg.consumers), seconds = [];
+  const cfg = { ...START, ...input }, events = eventsOf(cfg), most = cfg.partitions * (cfg.incident === 'grow' ? 2 : 1), logs = Array.from({ length: most }, () => []), committed = logs.map(() => 0), seconds = [];
   let seed = 7; const R = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
   // 결과: 장부(결제마다 한 줄)와 주문 상태
   const ledger = [], seen = new Set(), state = new Map(), dead = [], skipped = [], twice = new Set(), handled = new Map(), windows = new Map(), dropped = [];
+  let open = cfg.partitions, share = shareOut(open, cfg.consumers), regroup = false, lostInApp = 0;
+  const ofPart = (p) => men.find(m => m.parts.includes(p));
   let next = 0, sticky = 0, stickyTill = 0, lostInBroker = 0, sentTwice = 0, slowest = 0, crashes = 0; const marks = new Map();
   const men = share.map((parts, i) => ({ i, parts, pos: new Map(parts.map(p => [p, 0])), hand: [], done: 0, free: 0, down: 0, auto: 5, turn: 0 }));
   const put = (p, e) => logs[p].push(e);
@@ -53,11 +55,19 @@ export function simulate(input) {
   for (let n = 0; t < LIMIT; n++) {
     t = (n * TICK) / 1000;
     const cut = cfg.incident === 'blip' && t >= AT && t < AT + 3;      // 끊긴 동안 모아 두었다가 한꺼번에
-    if (!cut) while (next < events.length && events[next].at <= t) {
-      const e = events[next++]; if (t >= stickyTill) { sticky = Math.floor(R() * cfg.partitions); stickyTill = t + 0.1; }
-      const p = cfg.key === 'none' ? sticky : partitionOf(cfg.key === 'order' ? `order-${e.order}` : `shop-${e.shop}`, cfg.partitions);
+    if (cfg.incident === 'grow' && open < most && t >= AT) { open = most; regroup = true; }
+    if (regroup && men.every(m => !m.down && m.done >= m.hand.length && !m.hand.length)) {      // 모두 손을 비운 뒤 줄을 다시 나눈다. 커밋한 곳부터
+      if (cfg.commit === 'auto') men.forEach(m => m.parts.forEach(p => { committed[p] = m.pos.get(p); }));
+      share = shareOut(open, cfg.consumers); men.forEach((m, i) => { m.parts = share[i]; m.pos = new Map(share[i].map(p => [p, committed[p]])); m.since = null; m.free = t + 1; }); regroup = false;
+    }
+    const box = cfg.from === 'outbox' ? 0.5 : 0, away = cfg.incident === 'app' && box && t >= AT && t < AT + 3;      // 아웃박스: 0.5초마다 옮긴다. 옮기는 쪽이 죽었다 켜지면 마지막 묶음을 다시 보낸다
+    if (!cut && !away) while (next < events.length && events[next].at + box <= t) {
+      const e = events[next++]; if (t >= stickyTill) { sticky = Math.floor(R() * open); stickyTill = t + 0.1; }
+      const p = cfg.key === 'none' ? sticky : partitionOf(cfg.key === 'order' ? `order-${e.order}` : `shop-${e.shop}`, open);
+      if (cfg.incident === 'app' && !box && e.at >= AT && e.at < AT + 0.5) { lostInApp++; continue; }      // DB에는 있는데 Kafka에는 없다
       if (cfg.incident === 'leader' && cfg.acks === '1' && e.at >= AT && e.at < AT + 0.5) { lostInBroker++; continue; }      // 받았다고 했지만 복사하기 전에 죽었다
-      put(p, e); if (cfg.incident === 'blip' && !cfg.idempotent && e.at >= AT && e.at < AT + 3) { put(p, e); sentTwice++; }      // 받았다는 답이 안 와서 한 번 더 보냈다
+      put(p, e); if (cfg.incident === 'app' && box && e.at + box >= AT - 0.5 && e.at + box < AT) { put(p, e); sentTwice++; }
+      if (cfg.incident === 'blip' && !cfg.idempotent && e.at >= AT && e.at < AT + 3) { put(p, e); sentTwice++; }      // 받았다는 답이 안 와서 한 번 더 보냈다
     }
     for (const m of men) {
       if (m.down) { if (t < m.down) continue; m.down = 0; m.free = t; m.parts.forEach(p => m.pos.set(p, committed[p])); }      // 새 컨슈머가 커밋한 곳부터
@@ -74,6 +84,7 @@ export function simulate(input) {
         }
         if (m.hand.length && cfg.commit === 'after' && cfg.sink !== 'tx') for (const { p, o } of m.hand) committed[p] = Math.max(committed[p], o + 1);
         m.hand = []; m.done = 0;
+        if (regroup) { m.free = t + TICK / 1000; m.since = null; break; }
         if (t >= still[0] && t < still[1]) { m.free = t + TICK / 1000; m.since = null; break; }
         const ready = m.parts.reduce((x, p) => x + logs[p].length - m.pos.get(p), 0); m.since ??= t; if (ready < cfg.batch && t < m.since + POLL) { m.free = t + TICK / 1000; break; }      // batch개가 차거나 1초가 지나야 건네준다
         m.since = null;
@@ -83,12 +94,12 @@ export function simulate(input) {
         m.busy = null; m.free = Math.max(m.free, t - TICK / 1000);
       }
     }
-    if (n % (1000 / TICK) === 0) seconds.push({ t: Math.round(t), lag: logs.map((l, p) => { const m = men.find(x => x.parts.includes(p)), inHand = m.hand.slice(m.done).filter(h => h.p === p).length; return l.length - (m.down ? committed[p] : m.pos.get(p) - inHand); }), down: men.filter(m => m.down).map(m => m.i), wait: t >= still[0] && t < still[1], done: handled.size });
-    if (t > SECONDS + 5 && next >= events.length && men.every(m => !m.down && m.done >= m.hand.length) && logs.every((l, p) => men.find(m => m.parts.includes(p)).pos.get(p) >= l.length)) break;
+    if (n % (1000 / TICK) === 0) seconds.push({ t: Math.round(t), share, lag: logs.slice(0, open).map((l, p) => { const m = ofPart(p); if (!m) return l.length; const inHand = m.hand.slice(m.done).filter(h => h.p === p).length; return l.length - (m.down ? committed[p] : m.pos.get(p) - inHand); }), down: men.filter(m => m.down).map(m => m.i), wait: regroup || (t >= still[0] && t < still[1]), done: handled.size });
+    if (t > SECONDS + 5 && next >= events.length && !regroup && men.every(m => !m.down && m.done >= m.hand.length) && logs.every((l, p) => p >= open || ofPart(p).pos.get(p) >= l.length)) break;
   }
   const good = events.filter(e => !e.bad), paid = good.filter(e => e.step === 1), truth = paid.reduce((s, e) => s + e.amount, 0), sum = ledger.reduce((s, e) => s + e.amount, 0), last = new Map(); good.forEach(e => last.set(e.order, Math.max(last.get(e.order) ?? -1, e.step)));
-  const waiting = logs.reduce((s, l, p) => s + l.length - men.find(m => m.parts.includes(p)).pos.get(p), 0) + men.reduce((s, m) => s + m.hand.length - m.done, 0) + men.filter(m => m.down).reduce((s, m) => s + m.parts.reduce((x, p) => x + m.pos.get(p) - committed[p], 0), 0), missing = good.filter(e => !handled.has(e.id)).length;
+  const waiting = logs.reduce((s, l, p) => s + (p < open ? l.length - (ofPart(p)?.pos.get(p) ?? 0) : 0), 0) + men.reduce((s, m) => s + m.hand.length - m.done, 0) + men.filter(m => m.down).reduce((s, m) => s + m.parts.reduce((x, p) => x + m.pos.get(p) - committed[p], 0), 0), missing = good.filter(e => !handled.has(e.id)).length;
   const wrong = [...last].filter(([o, s]) => state.has(o) && state.get(o) !== s).length, right = new Map(); paid.forEach(e => { const w = Math.floor(e.made / WINDOW); right.set(w, (right.get(w) || 0) + e.amount); });
   const peak = Math.max(...seconds.map(s => s.lag.reduce((a, b) => a + b, 0)));
-  return { cfg, truth, sum, sent: events.length, stuck: waiting > 0 && missing > 0, waiting, lost: waiting > 0 ? 0 : missing, lostInBroker, sentTwice, again: twice.size, counted: ledger.length - new Set(ledger.map(e => e.id)).size, wrong, dead: dead.length, skipped: skipped.length, crashes, peak, slowest: Math.round(slowest * 10) / 10, idle: men.filter(m => !m.parts.length).map(m => m.i), sizes: logs.map(l => l.length), share, seconds, tail: Math.round(t), dropped: dropped.length, windows: [...new Set([...right.keys(), ...windows.keys()])].sort((a, b) => a - b).map(w => ({ from: w * WINDOW, right: right.get(w) || 0, got: windows.get(w) || 0 })) };
+  return { cfg, truth, sum, sent: events.length, stuck: waiting > 0 && missing > 0, waiting, lost: waiting > 0 ? 0 : missing, lostInBroker, lostInApp, sentTwice, again: twice.size, counted: ledger.length - new Set(ledger.map(e => e.id)).size, wrong, dead: dead.length, skipped: skipped.length, crashes, peak, slowest: Math.round(slowest * 10) / 10, idle: men.filter(m => !m.parts.length).map(m => m.i), sizes: logs.map(l => l.length), share, seconds, tail: Math.round(t), dropped: dropped.length, windows: [...new Set([...right.keys(), ...windows.keys()])].sort((a, b) => a - b).map(w => ({ from: w * WINDOW, right: right.get(w) || 0, got: windows.get(w) || 0 })) };
 }
