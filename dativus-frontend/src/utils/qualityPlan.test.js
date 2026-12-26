@@ -5,7 +5,7 @@ import { DDL } from './gymData.js';
 import { openErd, openShop, tryMany } from './gymRun.js';
 import { toDbtTests, toQualityDag, toQualityFiles, toRunner } from './qualityCode.js';
 import { incidentsFor, labSetup, labSteps } from './qualityLab.js';
-import { EMPTY, against, badOwn, checksOf, datesOf, labOthers, planOf, readHistory, sourcesOf, withTable } from './qualityPlan.js';
+import { EMPTY, OWN_SQL, against, badOwn, checksOf, datesOf, labOthers, planOf, readHistory, sourcesOf, withTable } from './qualityPlan.js';
 import { withDay } from './quality.js';
 
 const DAY = '2026-12-25';
@@ -22,6 +22,10 @@ test('원본과 줄 수 견주기: 멀쩡하면 조용하고, 두 번 들어오�
   assert.ok(!sourcesOf(DDL, 'orders').some(x => x.table === 'users'));
   const run = async (i) => { const r = await tryMany(db, labSteps(setup, i, [c], [DAY], DAY)); assert.ifError(r.error?.raw); assert.equal(badOwn(r.results[0]), ''); return r.results[0].rows[0]; };
   assert.equal((await run(null))[1], true); const bad = await run(incidentsFor(DDL, 'orders').find(i => i.id === 'twice')); assert.equal(bad[1], false); assert.match(bad[2], /줄, 여기/); await db.close();
+});
+test('직접 만들기의 보기 SQL은 그날 것만 센다', async () => {
+  const db = await PGlite.create(); await openShop(db); const c = { sql: OWN_SQL(DDL, 'orders', '') }, run = async (i) => (await tryMany(db, labSteps(labSetup(DDL, 'orders'), i, [c], [DAY], DAY))).results[0];
+  const fine = await run(null); assert.equal(badOwn(fine), ''); assert.ok(fine.rows[0][0] < 300); assert.equal((await run(incidentsFor(DDL, 'orders').find(i => i.id === 'missing'))).rows[0][1], false); await db.close();
 });
 test('직접 만든 검사의 모양', () => {
   assert.match(badOwn({ cols: ['a'], rows: [[1]], count: 1 }), /세 칸/); assert.match(badOwn({ cols: ['value', 'ok', 'said'], rows: [], count: 0 }), /한 줄만/); assert.match(badOwn({ cols: ['value', 'ok', 'said'], rows: [[1, null, 'x']], count: 1 }), /참이나 거짓/); assert.equal(badOwn({ cols: ['value', 'ok', 'said'], rows: [[1, true, 'x']], count: 1 }), '');

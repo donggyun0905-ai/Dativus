@@ -8,7 +8,7 @@ import Failed from './Failed';
 
 /** 직접 만드는 검사. 실험실에서 돌아가는 것만 넣을 수 있다 */
 function Own({ ddl, table, date, setup, day, ask, onAdd }) {
-  const [title, setTitle] = useState(''), [sql, setSql] = useState(() => OWN_SQL(table)), [other, setOther] = useState(''), [said, setSaid] = useState(null), [busy, setBusy] = useState(false), others = useMemo(() => sourcesOf(ddl, table), [ddl, table]);
+  const [title, setTitle] = useState(''), [sql, setSql] = useState(() => OWN_SQL(ddl, table, date)), [other, setOther] = useState(''), [said, setSaid] = useState(null), [busy, setBusy] = useState(false), others = useMemo(() => sourcesOf(ddl, table), [ddl, table]);
   const add = async () => {
     const no = !title.trim() ? '이름을 적어 주세요.' : refuse(sql) || (/^\s*(?:--[^\n]*\n\s*)*(?:SELECT|WITH)\b/i.test(sql) ? '' : 'SELECT나 WITH로 시작해야 해요. 검사는 자료를 읽기만 해요.') || (/;\s*\S/.test(sql) ? 'SQL은 하나만 적어 주세요.' : '');
     if (no) { setSaid({ no }); return; }
@@ -42,7 +42,7 @@ export default function Choose({ ddl, table, date, setup, lab, checks, day, ask,
         <div className="dq-row"><button aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? '' : c.id)}>{open === c.id ? 'SQL 접기' : 'SQL 보기'}</button>{c.own && <button className="ed-del" onClick={() => onDrop(c)}>지우기</button>}</div>
         {open === c.id && <Code>{c.sql}</Code>}
       </li>)}</ul>
-      <Own key={table} ddl={ddl} table={table} date={date} setup={setup} day={day} ask={ask} onAdd={onAdd} />
+      <Own key={`${table} ${date}`} ddl={ddl} table={table} date={date} setup={setup} day={day} ask={ask} onAdd={onAdd} />
     </>
   );
 }

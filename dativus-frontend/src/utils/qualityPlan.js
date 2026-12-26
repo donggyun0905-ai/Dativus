@@ -41,7 +41,7 @@ export function labOthers(ddl, table, checks) {
   const doc = readForGym(ddl), at = (n) => { const t = doc.tables.find(x => x.name === n), l = t && look(doc, t); return l?.when && [t.tok.text, l.when.tok.text]; }, me = at(table);
   return [...new Set(checks.map(c => c.with).filter(Boolean))].map(at).filter(Boolean).map(([T, d]) => `CREATE TABLE lab.${T} AS SELECT ${me[1]} AS ${d} FROM lab.${me[0]}`);
 }
-export const OWN_SQL = (table) => `-- value, ok, said 세 칸을 한 줄로 돌려주세요. ok가 거짓이면 알려요.\n-- :'day' 자리에 검사할 날이 들어가요.\nSELECT COUNT(*) AS value,\n  COUNT(*) > 0 AS ok,\n  '그날 ' || COUNT(*) || '줄' AS said\nFROM ${table}`;
+export const OWN_SQL = (ddl, table, date) => { const doc = readForGym(ddl), t = doc.tables.find(x => x.name === table), d = (t.columns.map(c => c.col).find(c => c.name === date) || look(doc, t).when).tok.text; return `-- value, ok, said 세 칸을 한 줄로 돌려주세요. ok가 거짓이면 알려요.\n-- :'day' 자리에 검사할 날이 들어가요.\nSELECT COUNT(*) AS value,\n  COUNT(*) > 0 AS ok,\n  '그날 ' || COUNT(*) || '줄' AS said\nFROM ${t.tok.text}\nWHERE ${d} >= ${DAY} AND ${d} < ${DAY} + 1`; };
 /** 직접 만든 검사가 돌려준 것이 맞는 모양인가 → '' 이나 고칠 말 */
 export function badOwn(r) {
   const names = r.cols.map(c => c.toLowerCase());
