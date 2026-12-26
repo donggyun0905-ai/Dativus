@@ -14,7 +14,7 @@ test('사고마다 약한 설정에서 티가 난다', () => {
 });
 test('키가 있으면 순서가 지켜진다', () => { const n = 4, l = eventsOf(START); const at = new Map(); for (const e of l) { const p = partitionOf(`order-${e.order}`, n); assert.equal(at.get(e.order) ?? p, p); at.set(e.order, p); } });
 test('문제: 처음에는 틀리고, 풀 수 있다', () => {
-  const FIX = { twice: { sink: 'upsert' }, lost: { commit: 'after' }, order: { key: 'order' }, slow: { partitions: 6, consumers: 6 }, hot: { key: 'order' }, poison: { bad: 'dlq' }, broker: { acks: 'all' }, late: { time: 'event', wait: 60 }, burst: { partitions: 8, consumers: 8 }, all: { key: 'order', commit: 'after', sink: 'upsert', bad: 'dlq', acks: 'all', idempotent: true, time: 'event', partitions: 5, consumers: 5 } };
+  const FIX = { twice: { sink: 'upsert' }, lost: { commit: 'after' }, order: { key: 'order' }, slow: { partitions: 6, consumers: 6 }, hot: { key: 'order' }, poison: { bad: 'dlq' }, broker: { acks: 'all' }, late: { time: 'event', wait: 60 }, burst: { partitions: 8, consumers: 8 }, all: { key: 'order', commit: 'after', sink: 'upsert', bad: 'dlq', acks: 'all', idempotent: true, time: 'event', named: true, partitions: 5, consumers: 5 } };
   for (const m of MISSIONS) { assert.equal(tryMission(m, {}).ok, false, `${m.id} 처음`); assert.equal(tryMission(m, FIX[m.id]).ok, true, `${m.id} 풀이 ${JSON.stringify(tellStream(tryMission(m, FIX[m.id]).r))}`); }
   assert.equal(tryMission(MISSIONS[0], { incident: '', commit: 'auto' }).ok, false); assert.equal(tryMission(MISSIONS.find(m => m.id === 'order'), { guard: true }).ok, true); assert.equal(tryMission(MISSIONS.find(m => m.id === 'poison'), { bad: 'skip' }).ok, false);
 });
@@ -26,3 +26,4 @@ test('크기 셈', () => { const l = sizeUp({ perDay: 8_640_000, peak: 5, bytes:
 test('코드: 고른 대로, 비밀값 없이', () => {
   for (const sink of ['append', 'upsert', 'tx']) for (const commit of ['before', 'after', 'auto']) for (const bad of ['stop', 'skip', 'dlq']) { const f = Object.fromEntries(toStreamFiles({ sink, commit, bad }).map(x => [x.name, x.text])); assert.ok(!Object.values(f).join('').includes('undefined')); assert.equal(f['consumer.py'].includes('orders.dlq'), bad === 'dlq'); assert.equal(f['tables.sql'].includes('read_upto'), sink === 'tx'); assert.equal((f['consumer.py'].match(/consumer\.commit/g) || []).length, sink === 'tx' || commit === 'auto' ? 0 : 1); }
 });
+test('하나가 죽으면 모두 멈추고, 이름표가 있으면 금방 이어진다', () => { const a = simulate({ ...SAFE, incident: 'kill' }), b = simulate({ ...SAFE, incident: 'kill', named: true }); assert.ok(a.seconds.some(s => s.wait) && !b.seconds.some(s => s.wait)); assert.ok(b.peak < a.peak && b.slowest < a.slowest); });

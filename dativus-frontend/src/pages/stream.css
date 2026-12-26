@@ -28,6 +28,7 @@
 .st-lag.many { fill: #c2410c; }
 .st-man { fill: #4338ca; }
 .st-man.down { fill: #c2410c; }
+.st-man.wait { fill: #b45309; }
 .st-man.idle { fill: #64748b; }
 .st-lagline { min-width: 0; cursor: pointer; touch-action: pan-y; }
 .st-grid { stroke: #e5e9f0; }

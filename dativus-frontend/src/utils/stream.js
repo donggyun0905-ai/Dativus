@@ -1,7 +1,7 @@
 // 실시간 연습장의 엔진: 주문이 Kafka를 지나 표에 쌓이는 길을 0.02초씩 흉내 낸다 (순수 함수, 같은 설정이면 늘 같은 결과).
 // 진짜 Kafka와 같은 것: 키 → 파티션 계산(murmur2), 파티션 안에서만 순서 보장, 파티션 하나는 한 컨슈머만, 커밋한 곳부터 다시 읽기.
-// 단순하게 한 것: 네트워크 지연은 0, 리밸런스 때 살아 있는 컨슈머는 하던 일을 계속한다.
-export const START = { rate: 20, key: 'order', partitions: 3, consumers: 3, work: 60, batch: 50, commit: 'after', sink: 'append', guard: false, bad: 'stop', idempotent: true, acks: 'all', time: 'event', wait: 10, session: 10, skew: false, late: false, incident: '' };
+// 단순하게 한 것: 네트워크 지연은 0, 다시 나눈 뒤에도 같은 컨슈머가 같은 파티션을 맡는다.
+export const START = { rate: 20, key: 'order', partitions: 3, consumers: 3, work: 60, batch: 50, commit: 'after', sink: 'append', guard: false, bad: 'stop', idempotent: true, acks: 'all', time: 'event', wait: 10, session: 10, named: false, skew: false, late: false, incident: '' };
 export const INCIDENTS = { kill: '컨슈머 하나가 갑자기 죽는다', poison: '읽을 수 없는 메시지가 섞인다', burst: '주문이 갑자기 다섯 배로 몰린다', blip: '보내는 쪽 네트워크가 끊겼다 이어진다', leader: '브로커 한 대가 죽는다' };
 export const STEPS = ['주문', '결제', '배송'], SECONDS = 120, WINDOW = 10;
 const LIMIT = 300, TICK = 20, AT = 40, POLL = 1;
@@ -38,7 +38,9 @@ export function simulate(input) {
   const men = share.map((parts, i) => ({ i, parts, pos: new Map(parts.map(p => [p, 0])), hand: [], done: 0, free: 0, down: 0, auto: 5, turn: 0 }));
   const put = (p, e) => logs[p].push(e);
   // 갑자기 죽으면 소식이 끊긴 것을 알 때까지(session), 오류로 끝나면 나간다고 알리므로 3초 만에 이어진다
-  const crash = (m, t, down = cfg.session) => { m.down = t + down; m.hand = []; m.done = 0; crashes++; };
+  // 이름표가 없으면 새 컨슈머가 들어올 때 모두 줄을 내려놓고, 죽은 것이 확인될 때까지 아무도 시작하지 못한다
+  let still = [0, 0];
+  const crash = (m, t, gone = cfg.session) => { const down = cfg.named ? 2 : gone; if (!cfg.named) still = [t >= still[1] ? t + 1 : still[0], Math.max(still[1], t + down)]; m.down = t + down; m.hand = []; m.done = 0; crashes++; };
   const finish = (e, t, p) => {
     slowest = Math.max(slowest, t - e.at); if (handled.has(e.id)) twice.add(e.id); handled.set(e.id, (handled.get(e.id) || 0) + 1);
     const again = seen.has(e.id); seen.add(e.id); if (again && cfg.sink !== 'append') return;
@@ -72,6 +74,7 @@ export function simulate(input) {
         }
         if (m.hand.length && cfg.commit === 'after' && cfg.sink !== 'tx') for (const { p, o } of m.hand) committed[p] = Math.max(committed[p], o + 1);
         m.hand = []; m.done = 0;
+        if (t >= still[0] && t < still[1]) { m.free = t + TICK / 1000; m.since = null; break; }
         const ready = m.parts.reduce((x, p) => x + logs[p].length - m.pos.get(p), 0); m.since ??= t; if (ready < cfg.batch && t < m.since + POLL) { m.free = t + TICK / 1000; break; }      // batch개가 차거나 1초가 지나야 건네준다
         m.since = null;
         for (let k = 0; k < m.parts.length && m.hand.length < cfg.batch; k++) { const p = m.parts[(m.turn + k) % m.parts.length], from = m.pos.get(p), some = logs[p].slice(from, from + cfg.batch - m.hand.length); some.forEach((e, j) => m.hand.push({ e, p, o: from + j })); m.pos.set(p, from + some.length); }
@@ -80,7 +83,7 @@ export function simulate(input) {
         m.busy = null; m.free = Math.max(m.free, t - TICK / 1000);
       }
     }
-    if (n % (1000 / TICK) === 0) seconds.push({ t: Math.round(t), lag: logs.map((l, p) => { const m = men.find(x => x.parts.includes(p)), inHand = m.hand.slice(m.done).filter(h => h.p === p).length; return l.length - (m.down ? committed[p] : m.pos.get(p) - inHand); }), down: men.filter(m => m.down).map(m => m.i), done: handled.size });
+    if (n % (1000 / TICK) === 0) seconds.push({ t: Math.round(t), lag: logs.map((l, p) => { const m = men.find(x => x.parts.includes(p)), inHand = m.hand.slice(m.done).filter(h => h.p === p).length; return l.length - (m.down ? committed[p] : m.pos.get(p) - inHand); }), down: men.filter(m => m.down).map(m => m.i), wait: t >= still[0] && t < still[1], done: handled.size });
     if (t > SECONDS + 5 && next >= events.length && men.every(m => !m.down && m.done >= m.hand.length) && logs.every((l, p) => men.find(m => m.parts.includes(p)).pos.get(p) >= l.length)) break;
   }
   const good = events.filter(e => !e.bad), paid = good.filter(e => e.step === 1), truth = paid.reduce((s, e) => s + e.amount, 0), sum = ledger.reduce((s, e) => s + e.amount, 0), last = new Map(); good.forEach(e => last.set(e.order, Math.max(last.get(e.order) ?? -1, e.step)));

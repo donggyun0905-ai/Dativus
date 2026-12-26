@@ -159,7 +159,7 @@ consumer = Consumer({
     "auto.offset.reset": "earliest",       # 처음 보는 그룹은 맨 앞부터. latest면 켜기 전에 온 것을 말없이 건너뛴다
     "enable.auto.commit": ${PY(mode === 'auto')},${mode === 'auto' ? '\n    "auto.commit.interval.ms": 5000,' : ''}
     "session.timeout.ms": ${c.session * 1000},         # 이만큼 소식이 없으면 죽은 것으로 보고 파티션을 넘긴다
-    "max.poll.interval.ms": 300000,        # 한 묶음을 이 안에 끝내지 못하면 쫓겨난다
+${c.named ? '    "group.instance.id": os.environ.get("HOSTNAME", "consumer"),  # 이름표. 죽었다 켜진 것을 알아보고 맡던 파티션을 바로 돌려준다. 컨슈머마다 달라야 한다\n' : ''}    "max.poll.interval.ms": 300000,        # 한 묶음을 이 안에 끝내지 못하면 쫓겨난다
 })
 ${c.bad === 'dlq' ? 'dead = Producer({"bootstrap.servers": SERVER, "enable.idempotence": True})\n' : ''}running = True
 
@@ -268,7 +268,7 @@ ${c.sink === 'tx' ? '' : '    docker compose exec consumer python lag.py        
 
     docker compose exec --index 1 consumer python crash.py
 
-갑자기 죽었다가 저절로 다시 켜집니다. 맡았던 파티션은 ${c.session}초쯤 멈췄다가 이어집니다.
+갑자기 죽었다가 저절로 다시 켜집니다. ${c.named ? '이름표가 있어서 맡았던 파티션이 몇 초 만에 이어집니다' : `죽은 것이 확인될 때까지 ${c.session}초쯤 **모든** 컨슈머가 멈췄다가 이어집니다`}.
 
 그리고 겹친 것과 빠진 것을 봅니다.
 

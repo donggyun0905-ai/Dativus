@@ -5,14 +5,14 @@ import { tellStream } from '../../utils/streamReview';
 const total = (s) => s.lag.reduce((a, b) => a + b, 0);
 /** 파티션과 컨슈머의 그 순간 */
 function Picture({ r, now }) {
-  const n = r.cfg.partitions, m = r.cfg.consumers, row = 34, h = Math.max(n, m) * row + 34, top = Math.max(20, ...r.seconds.flatMap(s => s.lag)), py = (i) => 30 + (h - 34 - n * row) / 2 + i * row, cy = (i) => 30 + (h - 34 - m * row) / 2 + i * row, down = new Set(now.down);
+  const n = r.cfg.partitions, m = r.cfg.consumers, row = 34, h = Math.max(n, m) * row + 34, top = Math.max(20, ...r.seconds.flatMap(s => s.lag)), py = (i) => 30 + (h - 34 - n * row) / 2 + i * row, cy = (i) => 30 + (h - 34 - m * row) / 2 + i * row, down = new Set(now.down), word = (i) => (down.has(i) ? '멈춤' : now.wait ? '기다림' : r.share[i].length ? '일하는 중' : '노는 중');
   return (
-    <svg className="st-pic" viewBox={`0 0 760 ${h}`} role="img" aria-label={`${now.t}초. 파티션마다 밀린 수: ${now.lag.join(', ')}. ${down.size ? `멈춘 컨슈머 ${down.size}개` : '컨슈머는 모두 돌고 있음'}`}>
+    <svg className="st-pic" viewBox={`0 0 760 ${h}`} role="img" aria-label={`${now.t}초. 파티션마다 밀린 수: ${now.lag.join(', ')}. ${down.size ? `멈춘 컨슈머 ${down.size}개${now.wait ? ', 나머지도 기다리는 중' : ''}` : '컨슈머는 모두 돌고 있음'}`}>
       <text x="150" y="14">파티션에 밀린 주문</text><text x="545" y="14">컨슈머</text>
       <rect x="4" y={h / 2 - 22} width="78" height="44" rx="8" className="st-box" /><text x="43" y={h / 2 + 5} textAnchor="middle">주문</text>
       {r.sizes.map((_, p) => <g key={p}><path d={`M82 ${h / 2}C115 ${h / 2} 110 ${py(p) + 12} 146 ${py(p) + 12}`} className="st-line" /><rect x="150" y={py(p)} width="250" height="24" rx="5" className="st-lane" /><rect x="150" y={py(p)} width={Math.min(250, (250 * now.lag[p]) / top)} height="24" rx="5" className={now.lag[p] > 100 ? 'st-lag many' : 'st-lag'} /><text x="408" y={py(p) + 17}>{now.lag[p]}건</text></g>)}
       {r.share.map((parts, i) => parts.map(p => <path key={p} d={`M455 ${py(p) + 12}C500 ${py(p) + 12} 495 ${cy(i) + 12} 540 ${cy(i) + 12}`} className={down.has(i) ? 'st-line cut' : 'st-line'} />))}
-      {r.share.map((parts, i) => <g key={i}><rect x="545" y={cy(i)} width="118" height="24" rx="5" className={down.has(i) ? 'st-man down' : parts.length ? 'st-man' : 'st-man idle'} /><text x="604" y={cy(i) + 17} textAnchor="middle" className="st-in">{i + 1}번 {down.has(i) ? '멈춤' : parts.length ? '일하는 중' : '노는 중'}</text>{parts.length > 0 && !down.has(i) && <path d={`M663 ${cy(i) + 12}C685 ${cy(i) + 12} 680 ${h / 2} 700 ${h / 2}`} className="st-line" />}</g>)}
+      {r.share.map((parts, i) => <g key={i}><rect x="545" y={cy(i)} width="118" height="24" rx="5" className={down.has(i) ? 'st-man down' : now.wait ? 'st-man wait' : parts.length ? 'st-man' : 'st-man idle'} /><text x="604" y={cy(i) + 17} textAnchor="middle" className="st-in">{i + 1}번 {word(i)}</text>{parts.length > 0 && !down.has(i) && <path d={`M663 ${cy(i) + 12}C685 ${cy(i) + 12} 680 ${h / 2} 700 ${h / 2}`} className="st-line" />}</g>)}
       <rect x="700" y={h / 2 - 22} width="56" height="44" rx="8" className="st-box" /><text x="728" y={h / 2 + 5} textAnchor="middle">표</text>
     </svg>
   );
