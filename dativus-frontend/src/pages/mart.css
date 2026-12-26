@@ -34,3 +34,23 @@
 .mart-why label { display: flex; align-items: center; gap: 7px; padding: 4px 0; overflow-wrap: anywhere; }
 .mart-why label input { flex: none; }
 .mart-empty { padding: 30px 20px; }
+.mart-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 4px 0 14px; }
+.mart-picks label { display: flex; align-items: center; gap: 6px; }
+.ed-page .mart-picks button[aria-selected="true"] { background: #e0e7ff; border-color: #6366f1; color: #312e81; font-weight: 600; }
+.mart-bus { margin-bottom: 14px; }
+.mart-bus tbody th { background: #fff; position: static; }
+.mart-bus small { color: #55607a; font-weight: 400; }
+.mart-bus td { text-align: center; color: #166534; font-weight: 700; }
+.mart-bus td.yes { background: #ecfdf3; }
+.quiz-options { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 8px; max-width: 760px; }
+.ed-page .quiz-options button { display: flex; gap: 12px; width: 100%; padding: 13px 15px; text-align: left; white-space: normal; font-size: 14.5px; line-height: 1.5; }
+.ed-page .quiz-options button:disabled { opacity: 1; cursor: default; }
+.ed-page .quiz-options button.right { background: #ecfdf3; border-color: #16a34a; color: #14532d; font-weight: 600; }
+.ed-page .quiz-options button.wrong { background: #fff4e5; border-color: #ea580c; color: #7c2d12; }
+.quiz-options i { flex: none; width: 1.2em; font-style: normal; color: #55607a; }
+.quiz-needs { list-style: none; margin: 8px 0 0; padding: 0; }
+.quiz-needs li { padding: 5px 0; }
+.quiz-needs b { margin-right: 8px; }
+.quiz .gym-out { flex: 1; }
+.quiz .gym-body { grid-template-columns: 250px minmax(0, 1fr); }
+.quiz .gym-ask ul { margin: 8px 0 0; padding-left: 20px; }

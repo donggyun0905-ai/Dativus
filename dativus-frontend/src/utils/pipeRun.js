@@ -156,10 +156,10 @@ export function makeSample(doc, day) {
   const twice = doc.nodes.some(n => n.kind === 'dedupe');
   for (const n of doc.nodes) {
     if (KINDS[n.kind].group !== '가져오기' || out[sourceKey(n)]) continue;
-    const cols = (n.conf.columns || []).filter(c => c.name), small = looked.has(sourceKey(n)), count = small ? 5 : 8, own = cols.find(c => /^(id|번호)$/i.test(c.name)) || (small ? cols[0] : null);
+    const cols = (n.conf.columns || []).filter(c => c.name), right = looked.has(sourceKey(n)), small = right && !n.conf.day, count = small ? 5 : 8, own = cols.find(c => /^(id|번호)$/i.test(c.name)) || (small ? cols[0] : null);
     const rows = Array.from({ length: count }, (_, i) => Object.fromEntries(cols.map((c, k) => {
       const spin = i * 7 + k * 3, low = c.name.toLowerCase(), hints = said[c.name] || [];
-      if (c === own && (c.kind === 'int' || c.kind === 'num')) return [c.name, String((small ? 1 : 101) + i)];
+      if (c === own && (c.kind === 'int' || c.kind === 'num')) return [c.name, String((right ? 1 : 101) + i)];
       if (c.kind === 'int' && /(_id|Id|번호)$/.test(c.name)) return [c.name, String([3, 1, 4, 1, 5, 9, 2, 3][i % 8])];       // 9번은 짝이 없다
       if (isWhen(c.kind)) {                                    // 앞날 밤 하나, 그날 여럿, 다음 날 새벽 하나
         const slot = small ? day - (i + 3) * 9 * DAY : i === 0 ? day - 10 * 60000 : i === count - 1 ? day + DAY + 10 * 60000 : i === 1 ? day - 5 * 3600000 : day + (8 + i * 2) * 3600000 + ((spin * 11) % 60) * 60000;

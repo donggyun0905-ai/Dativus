@@ -221,6 +221,13 @@ function readTable(sql, all, toks) {
   return table;
 }
 
+/** 오라클의 ADD (a INT, b INT)를 하나씩 */
+function split(toks) {
+  if (toks[0]?.text !== '(' || closing(toks, 0) !== toks.length - 1) return [toks];
+  const out = [[]]; let depth = 0;
+  for (const t of toks.slice(1, -1)) { if (t.text === '(') depth++; if (t.text === ')') depth--; if (t.text === ',' && !depth) out.push([]); else out.at(-1).push(t); }
+  return out;
+}
 /** ALTER TABLE 한 문장에 든 ADD … 들 */
 function readAlter(toks) {
   let i = skip(toks, 2, 'ONLY', 'IF', 'EXISTS');
@@ -234,8 +241,11 @@ function readAlter(toks) {
     if (toks[k].text === '(') depth++;
     if (toks[k].text === ')') depth--;
   }
-  const adds = parts.filter(p => p[0].up === 'ADD').map(p => ({ toks: p.slice(1), con: p.length > 1 && looksLikeConstraint(p.slice(1)) ? readConstraint(p.slice(1)) : null }));
-  return { table: bare(toks[n].text), tok: toks[n], adds, only: parts.length === 1 };
+  const adds = parts.filter(p => p[0].up === 'ADD').flatMap(p => split(p.slice(1))).filter(p => p.length).map(p => {
+    const con = looksLikeConstraint(p) ? readConstraint(p) : null, body = con ? null : p.slice(p[0].up === 'COLUMN' ? skip(p, 1, 'IF', 'NOT', 'EXISTS') : 0);
+    return { toks: p, con, col: body?.length > 1 && isName(body[0]) && TYPES.test(body[1].up) ? { toks: body, s: body[0].s, e: body.at(-1).e, comma: null, edge: body.at(-1).e, tail: null, col: readColumn(body) } : null };
+  });
+  return { table: bare(toks[n].text), tok: toks[n], adds, parts: parts.filter(p => p[0].up !== 'ADD').length + adds.length, only: parts.length === 1 && adds.length === 1 };
 }
 
 /**
@@ -265,6 +275,10 @@ export function readDdl(sql) {
   const last = all.at(-1);
   if (open) doc.errors.push('괄호가 닫히지 않았어요');
   if (last && ((last.kind === 'string' && last.text[0] === "'" && (last.text.length < 2 || !last.text.endsWith("'"))) || (last.kind === 'comment' && last.text.startsWith('/*') && !last.text.endsWith('*/')))) doc.errors.push('따옴표나 주석이 닫히지 않았어요');
+  for (const [n, a] of doc.alters.entries()) for (const x of a.adds) {      // 나중에 더한 칸도 그 표의 칸이다. late: 어느 문장에 있나
+    const t = x.col && findTable(doc, a.table);
+    if (t && !findColumn(t, x.col.col.name)) { x.col.col.note = x.col.col.marks.comment ? sql.slice(x.col.col.marks.comment[0] + 1, x.col.col.marks.comment[1] - 1) : ''; x.col.late = n; t.columns.push(x.col); }
+  }
   relate(doc);
   for (const o of doc.others) {                             // COMMENT ON COLUMN 표.칸 IS '설명'
     if (o.toks[0].up !== 'COMMENT' || !['COLUMN', 'TABLE'].includes(o.toks[2]?.up)) continue;

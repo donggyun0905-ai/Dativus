@@ -4,6 +4,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import ErdCanvas from '../components/erd/ErdCanvas';
 import SqlPane from '../components/erd/SqlPane';
 import Inspector from '../components/erd/Inspector';
+import HistoryPane from '../components/erd/HistoryPane';
 import ReviewPane from '../components/erd/ReviewPane';
 import ExportMenu from '../components/erd/ExportMenu';
 import FindBox from '../components/erd/FindBox';
@@ -216,8 +217,9 @@ export default function ErdEditorPage() {
           <div className="ed-tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'edit'} onClick={() => setTab('edit')}>고치기</button>
             <button role="tab" aria-selected={tab === 'review'} onClick={() => setTab('review')}>점검 {open.length > 0 && <b>{open.length}</b>}{review.checking && <span className="ed-wait" aria-label="점검 중" />}</button>
+            <button role="tab" aria-selected={tab === 'past'} onClick={() => setTab('past')}>기록</button>
           </div>
-          {tab === 'review' ? <ReviewPane review={review} open={open} skipped={skipped} broken={e.errors.length > 0} empty={!model?.tables.length} onLook={goTo} onFix={fix}
+          {tab === 'past' ? <HistoryPane id={id} sql={sql} status={e.status} onRestore={(v) => { e.restore(v); say('옛 모습으로 되돌렸어요. 마음에 안 들면 되돌리기를 누르세요.'); }} /> : tab === 'review' ? <ReviewPane review={review} open={open} skipped={skipped} broken={e.errors.length > 0} empty={!model?.tables.length} onLook={goTo} onFix={fix}
             onIgnore={(f, on) => e.setIgnored(old => (on ? [...new Set([...old, issueKey(f)])].slice(-300) : old.filter(k => k !== issueKey(f))))} /> : group || chosen.length > 1 ? <TidyPane key={groupId} group={group} names={group ? T.tablesIn(extra, group.id, model) : chosen.filter(n => model.tables.some(t => t.name === n))} extra={extra} on={tidyOps} /> : <Inspector model={model} picked={real} dialect={dialect} extra={extra} ops={ops} onPick={pick} onLook={t => { pick(t); setLook({ table: t }); }} />}</>}</aside>
       </div>
     </div>

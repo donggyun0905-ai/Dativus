@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-from ai_core import erd_checks
+from ai_core import erd_checks, mart_review
 from ai_core.erd import snake
 
 LEVELS = ("위험", "주의", "제안")
@@ -71,6 +71,15 @@ def _goods(erd: dict, name: str) -> dict | None:
 
 
 def review(erd: dict) -> list[Finding]:
+    """분석용 표(fact_·dim_)는 좋은 모양이 달라서 mart_review가 보고, 나머지만 여기서 본다"""
+    if kind := mart_review.kinds(erd):
+        rest = {**erd, "tables": [t for t in erd["tables"] if t["name"] not in kind], "relations": [r for r in erd["relations"] if r["from"] not in kind and r["to"] not in kind]}
+        both = [*mart_review.review(erd, kind), *(_review(rest) if len(rest["tables"]) > 1 else [])]
+        return sorted(both, key=lambda f: LEVELS.index(f.level))
+    return _review(erd)
+
+
+def _review(erd: dict) -> list[Finding]:
     tables = {t["name"]: t for t in erd["tables"]}
     fks = {n: [r for r in erd["relations"] if r["from"] == n] for n in tables}
     children = {n: [r["from"] for r in erd["relations"] if r["to"] == n and r["from"] != n] for n in tables}

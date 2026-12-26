@@ -19,6 +19,7 @@ async function real(sql) {
 let seed = 5; const I = n => Math.floor((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 * n), pick = a => a[I(a.length)];
 /** 아무 고침이나 n번. 고침마다 다시 읽어서, 고친 자리만 바뀌었는지 본다 */
 function edits(sql, n) {
+  try { sql = E.tuckLate(sql); } catch (e) { if (!(e instanceof E.EditError)) throw e; }
   const bad = [], types = ['BIGINT', 'VARCHAR(30)', 'TIMESTAMP', 'NUMERIC(12,2)']; let done = 0, slow = 0;
   for (let i = 0; i < n; i++) {
     const doc = readDdl(sql), t = pick(doc.tables), c = t.columns.length && pick(t.columns).col, u = pick(doc.tables), rel = doc.relations.length && pick(doc.relations), what = pick(['addColumn', 'renameColumn', 'renameTable', 'setType', 'dropColumn', 'dropTable', 'setNotNull', 'setUnique', 'setNote', 'setTableNote', 'addRelation', 'dropRelation', 'addTable', 'moveColumn', 'setDefault']), at = Date.now(); if (!c) continue;

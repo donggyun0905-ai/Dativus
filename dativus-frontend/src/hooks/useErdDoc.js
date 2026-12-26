@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { getErd, saveErd } from '../api/erdDocs';
 import { readDdl } from '../utils/ddlRead';
-import { EditError, toModel } from '../utils/ddlEdit';
+import { EditError, toModel, tuckLate } from '../utils/ddlEdit';
 import { placeTables, spotKey } from '../utils/erdPlace';
 import { renamed, tidy } from '../utils/erdTidy';
 import * as H from '../utils/erdHistory';
@@ -89,7 +89,8 @@ export function useErdDoc(id, notes) {
   const edit = useCallback((fn, move, names = []) => {
     if (readDdl(now.sql).errors.length) { say('SQL이 덜 쓰여 있어서 그림에서는 고칠 수 없어요. 왼쪽 SQL을 먼저 마저 고쳐 주세요.', true); return null; }
     try {
-      const out = fn(now.sql);
+      const whole = tuckLate(now.sql), out = fn(whole);
+      if (whole !== now.sql && !out.note) out.note = 'ALTER TABLE로 더한 칸을 표 안으로 옮겨 적고 고쳤어요.';
       const base = Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p]));      // 지금 보이는 자리를 굳혀서, 고친 뒤에 다른 표가 움직이지 않게
       setHist(h => H.commit(h, { sql: out.sql, spots: move ? move(base) : base, extra: names.reduce((x, [a, b]) => renamed(x, a, b), h.now.extra) }));
       say(out.note || '');
@@ -102,10 +103,12 @@ export function useErdDoc(id, notes) {
   }, [now, spots, say]);
   /** 메모·묶음을 고친다. tag가 같으면 한 번에 되돌려진다 */
   const setExtra = useCallback((fn, tag) => setHist(h => H.commit(h, { ...h.now, extra: fn(h.now.extra) }, tag)), []);
+  /** 옛 모습으로. 되돌리기 한 번으로 돌아올 수 있다 */
+  const restore = useCallback((old) => setHist(h => H.commit(h, { sql: old.sql, spots: old.layout || {}, extra: tidy(old.extra) })), []);
   const moveTo = useCallback((change, memos) => setHist(h => H.commit(h, { ...h.now, extra: memos ? { ...h.now.extra, memos: h.now.extra.memos.map(m => (memos[m.id] ? { ...m, ...memos[m.id] } : m)) } : h.now.extra, spots: { ...Object.fromEntries(Object.entries(spots).map(([n, p]) => [spotKey(n), p])), ...change } })), [spots]);
 
   return {
     ready: !!now && !!model, sql: now?.sql ?? '', model, spots, errors: read?.errors || [], title, setTitle, ignored, setIgnored, status, settle, retry: () => push(true), notice, say,
-    extra: now?.extra, setExtra, setSql, edit, moveTo, undo: () => setHist(H.undo), redo: () => setHist(H.redo), canUndo: !!hist?.past.length, canRedo: !!hist?.next.length,
+    extra: now?.extra, setExtra, setSql, edit, moveTo, restore, undo: () => setHist(H.undo), redo: () => setHist(H.redo), canUndo: !!hist?.past.length, canRedo: !!hist?.next.length,
   };
 }
