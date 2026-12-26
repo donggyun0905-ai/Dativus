@@ -6,7 +6,7 @@ from pathlib import Path
 from ai_core import erd, erd_review
 
 found = blamed = extra = n = 0
-for line in (Path(__file__).parent / "cases_mart.jsonl").read_text(encoding="utf-8").splitlines():
+for line in (Path(__file__).parent / "mart_designs.jsonl").read_text(encoding="utf-8").splitlines():
     c = json.loads(line)
     got = erd_review.review(erd.parse_ddl(c["sql"]))
     if c["expect"]:

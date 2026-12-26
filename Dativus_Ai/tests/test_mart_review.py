@@ -1,4 +1,4 @@
-"""분석용 표 봐주기. 문제는 evalset/cases_mart.jsonl"""
+"""분석용 표 봐주기. 문제는 evalset/mart_designs.jsonl"""
 import json
 import re
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 
 from ai_core import erd, erd_fix, erd_review
 
-CASES = [json.loads(x) for x in (Path(__file__).parents[1] / "evalset" / "cases_mart.jsonl").read_text(encoding="utf-8").splitlines()]
+CASES = [json.loads(x) for x in (Path(__file__).parents[1] / "evalset" / "mart_designs.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.mark.parametrize("c", CASES, ids=[c["id"] for c in CASES])
