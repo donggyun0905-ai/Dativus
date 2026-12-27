@@ -1,0 +1,48 @@
+.gym.st.bo .gym-body { grid-template-columns: minmax(0, 1fr) 330px; }
+@media (max-width: 1050px) { .gym.st.bo .gym-body { grid-template-columns: minmax(0, 1fr); } }
+.bo .gym-out { background: #f6f7fa; }
+.bo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+.bo-bar label { display: flex; align-items: center; gap: 6px; color: #334155; }
+.bo-say { display: flex; gap: 8px; flex: 1 1 320px; }
+.bo-say input { flex: 1; }
+.bo-grid12 { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
+.bo-card { background: #fff; border: 1px solid #dfe3ea; border-radius: 9px; padding: 14px 16px; min-width: 0; }
+.bo-grid12 .number { grid-column: span 3; }
+.bo-grid12.n3 .number { grid-column: span 4; }
+.bo-grid12.n2 .number { grid-column: span 6; }
+.bo-grid12 .line, .bo-grid12 .bar { grid-column: span 6; }
+.bo-grid12 .wide { grid-column: span 12; }
+.bo-card.on { border-color: #6366f1; box-shadow: 0 0 0 1px #6366f1; }
+.bo-card > header { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.ed-page .bo-card > header button { flex: 1; padding: 0; border: none; background: none; text-align: left; font-weight: 600; white-space: normal; }
+.bo-card > header em { flex: none; padding: 1px 7px; border-radius: 6px; background: #ffedd5; color: #7c2d12; font-style: normal; font-size: 11.5px; }
+.bo-num b { display: block; font-size: 27px; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bo-num span { display: block; color: #55607a; font-size: 12.5px; }
+.bo-num strong { color: #1e293b; }
+.bo-fig { margin: 0; }
+.bo-fig svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.bo-fig text { font-size: 11px; fill: #55607a; font-variant-numeric: tabular-nums; }
+.bo-fig .bo-end { fill: #1e293b; font-size: 11.5px; }
+.bo-grid { stroke: #e5e9f0; }
+.bo-cross { stroke: #94a3b8; }
+.bo-fig figcaption { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 1.6em; color: #334155; font-size: 12.5px; }
+.bo-fig figcaption i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; border-radius: 2px; }
+.bo-bars > div { display: grid; grid-template-columns: minmax(70px, 30%) minmax(0, 1fr) 62px; align-items: center; gap: 10px; padding: 3px 0; }
+.bo-bars span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-bars i { display: block; height: 16px; border-radius: 0 4px 4px 0; background: #257de0; }
+.bo-bars i.rest { background: #94a3b8; }
+.bo-bars > div:hover i { filter: brightness(0.92); }
+.bo-bars b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+.gym-out .bo-bars p { margin: 6px 0 0; color: #7c2d12; font-size: 12.5px; }
+.gym-out .bo-none { color: #55607a; }
+.bo-edit h2:first-child { margin-top: 0; }
+.bo-edit .st-set, .bo-edit .st-check { padding: 4px 0; }
+.bo-edit .st-set select, .bo-edit .st-set input { max-width: 210px; }
+.bo-edit .dq-row { margin: 10px 0; }
+.bo-sql { max-height: 320px; overflow: auto; padding: 10px; border-radius: 7px; background: #f3f5f9; font: 11.5px/1.55 ui-monospace, 'D2Coding', Consolas, Menlo, monospace; white-space: pre; }
+.bo-trick { max-width: 780px; }
+.bo-trick h2 { margin: 0 0 6px; font-size: 18px; }
+.gym-out .bo-heard { flex: 0 0 100%; margin: 0; }
+@media (max-width: 1250px) { .bo-grid12[class] .number { grid-column: span 6; } .bo-grid12 .line, .bo-grid12 .bar { grid-column: span 12; } }
+@media (max-width: 700px) { .bo-grid12[class] .number { grid-column: span 12; } }
+.gym-out .bo-add { margin-top: 14px; }

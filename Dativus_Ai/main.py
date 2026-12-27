@@ -1395,6 +1395,82 @@ async def dq_keep(request: Request, source: str, body: DqPlan, token_payload: di
     return {"status": "ok"}
 
 
+# 대시보드 만들기 (dativus-frontend/src/pages/BoardPage.jsx). 카드 설정을 저장만 한다
+from uuid import UUID as _BoardId
+
+from database import board_store as _board_store
+
+
+class BoardCard(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    kind: Literal["number", "line", "bar"]
+    fact: str = Field(max_length=200)
+    measure: str = Field(max_length=300)
+    by: str = Field("", max_length=300)
+    split: str = Field("", max_length=300)
+    grain: Literal["day", "week", "month"] = "day"
+    top: int = Field(8, ge=1, le=20)
+    skip: list[str] = Field(default_factory=list, max_length=20)
+    zero: bool = True
+    title: str = Field("", max_length=80)
+
+
+class BoardShape(BaseModel):
+    days: int = Field(28, ge=1, le=730)
+    today: bool = False
+    cards: list[BoardCard] = Field(default_factory=list, max_length=24)
+
+
+class BoardDoc(BaseModel):
+    title: str = Field("새 대시보드", min_length=1, max_length=80)
+    source: str = Field("shop", min_length=1, max_length=100)
+    doc: BoardShape = Field(default_factory=BoardShape)
+
+
+def _board_ok(body: BoardDoc) -> dict:
+    doc = body.doc.model_dump()
+    if "\\u0000" in json.dumps([body.title, body.source, doc]):
+        raise HTTPException(status_code=422, detail="읽을 수 없는 글자가 있어요.")
+    return doc
+
+
+@app.get("/api/v1/assistant/boards")
+async def board_list(token_payload: dict = Depends(verify_token)):
+    return {"items": await asyncio.to_thread(_board_store.listing, _helper_user(token_payload))}
+
+
+@app.post("/api/v1/assistant/boards")
+@limiter.limit("30/minute")
+async def board_create(request: Request, body: BoardDoc, token_payload: dict = Depends(verify_token)):
+    try:
+        return await asyncio.to_thread(_board_store.create, _helper_user(token_payload), body.title, body.source, _board_ok(body))
+    except _board_store.Full:
+        raise HTTPException(status_code=409, detail="대시보드를 100개까지 저장할 수 있어요. 안 쓰는 것을 지워 주세요.")
+
+
+@app.get("/api/v1/assistant/boards/{board_id}")
+async def board_get(board_id: _BoardId, token_payload: dict = Depends(verify_token)):
+    row = await asyncio.to_thread(_board_store.get, _helper_user(token_payload), str(board_id))
+    if not row:
+        raise HTTPException(status_code=404, detail="없는 대시보드예요.")
+    return row
+
+
+@app.put("/api/v1/assistant/boards/{board_id}")
+@limiter.limit("120/minute")
+async def board_save(request: Request, board_id: _BoardId, body: BoardDoc, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_board_store.save, _helper_user(token_payload), str(board_id), body.title, body.source, _board_ok(body)):
+        raise HTTPException(status_code=404, detail="없는 대시보드예요.")
+    return {"status": "ok"}
+
+
+@app.delete("/api/v1/assistant/boards/{board_id}")
+async def board_drop(board_id: _BoardId, token_payload: dict = Depends(verify_token)):
+    if not await asyncio.to_thread(_board_store.drop, _helper_user(token_payload), str(board_id)):
+        raise HTTPException(status_code=404, detail="없는 대시보드예요.")
+    return {"status": "ok"}
+
+
 # 파이프라인 그리기 (dativus-frontend/src/pages/PipeEditorPage.jsx). 저장만 한다. 코드는 화면이 만들고, 서버는 그 코드를 돌리지 않는다
 from ai_core.pipe_doc import Doc as _PipeShape
 from database import pipe_store as _pipe_store
