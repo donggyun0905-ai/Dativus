@@ -1403,9 +1403,9 @@ from database import board_store as _board_store
 
 class BoardCard(BaseModel):
     id: str = Field(min_length=1, max_length=40)
-    kind: Literal["number", "line", "bar"]
+    kind: Literal["number", "line", "bar", "cohort", "funnel"]
     fact: str = Field(max_length=200)
-    measure: str = Field(max_length=300)
+    measure: str = Field("count", max_length=300)
     by: str = Field("", max_length=300)
     split: str = Field("", max_length=300)
     grain: Literal["day", "week", "month"] = "day"
@@ -1413,11 +1413,22 @@ class BoardCard(BaseModel):
     skip: list[str] = Field(default_factory=list, max_length=20)
     zero: bool = True
     title: str = Field("", max_length=80)
+    steps: list[str] = Field(default_factory=list, max_length=6)
+    goal: Optional[float] = Field(None, ge=0, le=1e15)
+    under: bool = True
+    alert: bool = False
+
+
+class BoardOnly(BaseModel):
+    own: str = Field(max_length=300)
+    says: str = Field("", max_length=120)
+    value: str = Field("", max_length=300)
 
 
 class BoardShape(BaseModel):
     days: int = Field(28, ge=1, le=730)
     today: bool = False
+    only: Optional[BoardOnly] = None
     cards: list[BoardCard] = Field(default_factory=list, max_length=24)
 
 

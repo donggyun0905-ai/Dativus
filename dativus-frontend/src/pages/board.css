@@ -46,3 +46,12 @@
 @media (max-width: 1250px) { .bo-grid12[class] .number { grid-column: span 6; } .bo-grid12 .line, .bo-grid12 .bar { grid-column: span 12; } }
 @media (max-width: 700px) { .bo-grid12[class] .number { grid-column: span 12; } }
 .gym-out .bo-add { margin-top: 14px; }
+.bo-goal { stroke: #55607a; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.bo-num .miss { color: #9a3412; font-weight: 600; }
+.bo-grid12 .cohort, .bo-grid12 .funnel { grid-column: span 6; }
+.bo-cohort tbody th { position: static; background: #fff; font-weight: 400; }
+.bo-funnel > div { display: grid; grid-template-columns: minmax(80px, 26%) minmax(0, 1fr) 70px; align-items: center; gap: 4px 10px; padding: 7px 0; }
+.bo-funnel i { display: block; height: 20px; border-radius: 0 4px 4px 0; background: #257de0; }
+.bo-funnel b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.bo-funnel small { grid-column: 2 / -1; color: #55607a; }
+@media (max-width: 1250px) { .bo-grid12 .cohort, .bo-grid12 .funnel { grid-column: span 12; } }

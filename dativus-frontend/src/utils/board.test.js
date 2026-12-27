@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
-import { cardSql, factOf, factTables, fill, goneOf, lastSql, rangeOf, reviewCard, sayCard, suggest, titleOf } from './board.js';
-import { forGrafana, toGrafana, toSqlFile } from './boardGrafana.js';
+import { cardSql, factOf, factTables, fill, goneOf, lastSql, limitsOf, rangeOf, reviewCard, sayCard, stepsOf, suggest, titleOf } from './board.js';
+import { toClickSql } from './boardClick.js';
+import { forGrafana, toAlerts, toGrafana, toSqlFile } from './boardGrafana.js';
 import { TRICKS, orderOfTrick } from './boardQuiz.js';
 import { DDL } from './gymData.js';
 import { openShop, tryMany } from './gymRun.js';
@@ -34,3 +35,20 @@ test('Grafana 파일: 자리표가 남지 않고, 하루는 한국 자정에서 
 });
 test('속는 그래프', () => { for (const t of TRICKS) { assert.equal(t.options.length, 4); assert.deepEqual([...orderOfTrick(t)].sort(), [0, 1, 2, 3]); assert.ok(t.why.length > 30); } assert.ok(new Set(TRICKS.map(t => orderOfTrick(t).indexOf(0))).size > 2); });
 test('사람의 이름은 어떤 이름의 표에서도 나눠 볼 것이 되지 않는다', () => { for (const [t, n] of [['clients', ''], ['tb_cust', '고객'], ['trainers', '강사'], ['accounts', ''], ['p1', '수강생 명단']]) { const f = factOf(`CREATE TABLE ${t} (  -- ${n}\n id INT PRIMARY KEY, name TEXT, city TEXT);\nCREATE TABLE sales (id INT PRIMARY KEY, who_id INT REFERENCES ${t}(id), amount INT, sold_at TIMESTAMP);`, 'sales'); assert.deepEqual(f.dims.map(d => d.id), ['who_id.city'], t); } });
+test('다시 온 비율, 코호트, 전환: 손으로 센 것과 같다', async () => {
+  const O = factOf(DDL, 'orders'), r = rangeOf({ days: 28, today: false }, '2026-12-01'), open = (t) => factOf(DDL, t), base = { fact: 'orders', skip: ['cancelled'] };
+  const [again, all, cohort, funnel, rev] = await ask(fill(cardSql(O, { ...base, kind: 'number', measure: 'again' }), r), "SELECT user_id, ordered_at::text FROM orders WHERE status <> 'cancelled' AND ordered_at < '2026-12-01' ORDER BY ordered_at", fill(cardSql(O, { ...base, kind: 'cohort', grain: 'month' }), r), fill(cardSql(O, { ...base, kind: 'funnel', steps: ['orders', 'reviews'] }, null, open), r), "SELECT user_id, created_at::text FROM reviews WHERE created_at >= '2026-11-03' AND created_at < '2026-12-01'");
+  const now = new Set(), before = new Set(), first = new Map(), began = new Map(), seen = new Set(); for (const [u, at] of all) { if (at >= r.from) { now.add(u); if (!began.has(u)) began.set(u, at); } else before.add(u); if (!first.has(u)) first.set(u, at.slice(0, 7)); seen.add(`${u}|${at.slice(0, 7)}`); }
+  assert.equal(Number(again[0][0]).toFixed(4), ((100 * [...now].filter(u => before.has(u)).length) / now.size).toFixed(4)); assert.equal(Number(again[0][2]), now.size);
+  for (const [c, k, pct, n] of cohort) { const mine = [...first].filter(([, m]) => m === c.slice(0, 7)).map(([u]) => u), [y, m] = c.split('-').map(Number), at = new Date(Date.UTC(y, m - 1 + Number(k), 1)).toISOString().slice(0, 7); assert.equal(Number(n), mine.length); assert.equal(Number(pct), Math.round((1000 * mine.filter(u => seen.has(`${u}|${at}`)).length) / mine.length) / 10); }
+  assert.deepEqual(funnel.map(x => Number(x[2])), [now.size, new Set(rev.filter(([u, at]) => began.has(u) && at >= began.get(u)).map(([u]) => u)).size]); assert.deepEqual(stepsOf(DDL, O).map(x => x.table).sort(), ['order_items', 'orders', 'reviews']); assert.ok(cardSql(factOf(DDL, 'reviews'), { kind: 'funnel', steps: ['orders', 'reviews'] }, null, open).includes('LEFT JOIN') === false);
+});
+test('전체 조건: 걸리는 카드에는 모두 걸리고, 못 거는 카드는 말한다', async () => {
+  const only = { own: 'users.city', says: '도시', value: '서울' }, c = { kind: 'number', measure: 'count' }, [a, b] = await ask(fill(cardSql(F, c, only), R), `SELECT COUNT(*) FROM order_items i JOIN orders o ON o.id = i.order_id JOIN users u ON u.id = o.user_id WHERE u.city = '서울' AND ordered_at >= '${R.from}' AND ordered_at < '${R.to}'`); assert.equal(Number(a[0][0]), Number(b[0][0]));
+  assert.ok(limitsOf([F, factOf(DDL, 'reviews')])[0].n === 2); assert.match(reviewCard(factOf(DDL, 'reviews'), c, { days: 28, only: { own: 'orders.status', says: '상태', value: 'paid' } }, null)[0].what, /걸리지 않은/); assert.ok(cardSql(F, c, { own: 'users.city', value: "a'b" }).includes("'a''b'"));
+});
+test('목표와 경보, ClickHouse용 파일', () => {
+  const b = suggest(DDL); b.cards[0] = { ...b.cards[0], goal: 1000000, alert: true }; const line = b.cards.findIndex(c => c.kind === 'line'); b.cards[line] = { ...b.cards[line], goal: 50000, alert: true, under: false }; b.only = { own: 'users.city', says: '도시', value: '서울' };
+  const y = toAlerts(DDL, b, '가게'); assert.equal((y.match(/- uid: dativus-/g) || []).length, 2); assert.ok(y.includes('type: lt, params: [1000000]') && y.includes('type: gt, params: [50000]') && !/:'(?:from|to|past)'/.test(y)); assert.equal(toAlerts(DDL, suggest(DDL), 'x'), '');
+  for (const db of ['postgres', 'click']) { const g = toGrafana(DDL, b, '가게', db), t = JSON.stringify(g); assert.ok(!/:'(?:from|to|past)'|__PICK__|undefined/.test(t), db); assert.equal(g.templating.list[1].name, 'pick'); assert.ok(t.includes('${pick:sqlstring}')); } assert.ok(toClickSql(cardSql(F, b.cards[0])).includes('AS f FINAL'));
+});
