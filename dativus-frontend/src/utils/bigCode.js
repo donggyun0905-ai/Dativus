@@ -51,9 +51,24 @@ export function toClickFiles(input) {
 }
 
 /** Spark 일: 주문을 회원과 이어 날짜별로 저장한다 */
+const GROUP = (j) => `
+${j.what === 'list' ? `# 회원마다 주문을 모두 모아 시간 순서로 늘어놓는다. 한 회원의 것이 한 조각에 다 들어간다
+# 비회원(0번)처럼 끝없이 많은 키는 빼거나 따로 처리하세요. 개수나 합계면 되는지 먼저 보세요
+result = (orders.where("user_id <> 0").groupBy("user_id")
+          .agg(F.count("*").alias("n"), F.sort_array(F.collect_list(F.struct("ordered_at", "order_id", "amount"))).alias("orders")))` : `# 읽는 쪽에서 먼저 더해 줄인 뒤 보낸다. 비회원(0번)이 많아도 몰리지 않는다
+result = orders.groupBy("user_id").agg(F.count("*").alias("n"), F.sum("amount").alias("amount"), F.max("ordered_at").alias("last_at"))`}
+
+result.withColumn("month", F.lit(month)).write.mode("overwrite").partitionBy("month").parquet("/data/user_months")
+
+before = orders${j.what === 'list' ? '.where("user_id <> 0")' : ''}.count()
+after = spark.read.parquet("/data/user_months").where(F.col("month") == month).agg(F.sum("n")).first()[0] or 0
+print(f"읽은 주문 {before:,}줄, 결과에 든 주문 {after:,}줄")
+if before != after:
+    sys.exit("줄 수가 달라요")
+`;
 export function toSparkFiles(input) {
-  const j = { ...JOB, ...input }, wide = j.join === 'broadcast', salted = !wide && j.salt > 1;
-  return [{ name: 'job.py', text: `"""주문을 회원 표와 이어 날짜별 폴더에 저장한다.  spark-submit job.py <처리할 달> (예: 2026-12)"""
+  const j = { ...JOB, ...input }, group = j.what !== 'join', wide = j.join === 'broadcast', salted = !wide && j.salt > 1;
+  return [{ name: 'job.py', text: `"""${group ? '주문을 회원마다 모은다' : '주문을 회원 표와 이어 날짜별 폴더에 저장한다'}.  spark-submit job.py <처리할 달> (예: 2026-12)"""
 import sys
 
 from pyspark.sql import SparkSession, functions as F
@@ -69,7 +84,7 @@ month = sys.argv[1]
 orders = (spark.read.schema("order_id BIGINT, user_id BIGINT, amount INT, ordered_at TIMESTAMP, memo STRING").parquet("/data/orders")
           .where(F.date_format("ordered_at", "yyyy-MM") == month)
           .withColumn("day", F.to_date("ordered_at")))
-users = spark.read.parquet("/data/users").select("user_id", "city", "grade")
+${group ? GROUP(j) : `users = spark.read.parquet("/data/users").select("user_id", "city", "grade")
 
 ${salted ? `# 한 회원에 몰린 줄을 ${j.salt}조각으로 흩는다. 회원 표는 그만큼 복사해야 짝이 맞는다
 orders = orders.withColumn("salt", F.pmod(F.col("order_id"), F.lit(${j.salt})).cast("int"))
@@ -85,7 +100,7 @@ before, after = orders.count(), spark.read.parquet("/data/orders_with_users").wh
 print(f"읽은 주문 {before:,}줄, 저장한 주문 {after:,}줄")
 if before != after:
     sys.exit("줄 수가 달라요. 회원 표에 같은 회원이 두 번 있으면 늘어납니다")
-` }, { name: 'make_data.py', text: `"""지어낸 주문과 회원.  spark-submit make_data.py [줄 수]"""
+`}` }, { name: 'make_data.py', text: `"""지어낸 주문과 회원.  spark-submit make_data.py [줄 수]"""
 import sys
 
 from pyspark.sql import SparkSession, functions as F
@@ -109,8 +124,8 @@ mkdir -p data && chmod 777 data
 spark() { docker run --rm -p 127.0.0.1:4040:4040 -v "$PWD":/work:ro -v "$PWD/data":/data apache/spark:4.0.1-python3 /opt/spark/bin/spark-submit --master 'local[4]' --driver-memory 2g --conf spark.ui.showConsoleProgress=false "$@" 2>&1 | grep -vE ' (INFO|WARN) |^WARNING|^Using Spark'; }
 [ -d data/orders ] || spark /work/make_data.py 2000000
 spark /work/job.py "\${1:-2026-12}"
-echo "저장된 파일 $(find data/orders_with_users -name '*.parquet' | wc -l)개"
-` }, { name: 'README.md', text: `# Spark로 주문과 회원 잇기\n\n    sh run.sh 2026-12\n\n도는 동안 http://localhost:4040 을 열면 Spark 화면이 보입니다. Stages에서 “Max”가 “Median”보다 몇 배 크면 한 조각에 몰린 것입니다.\n\n같은 달을 다시 돌려도 그 달의 폴더만 바뀝니다. 겹쳐 쌓이지 않습니다.\n\n연습장의 시간은 주문 1억 줄에 코어 ${j.cores}개일 때의 어림입니다. 여기서는 200만 줄이라 훨씬 빨리 끝납니다. 줄 수는 make_data.py에 적습니다.\n${salted ? '\n소금은 이을 때 AQE가 못 쪼개는 경우에 씁니다. 회원 표가 그만큼 커지니, 먼저 AQE로 되는지 보세요.\n' : ''}` }];
+echo "저장된 파일 $(find data/${group ? 'user_months' : 'orders_with_users'} -name '*.parquet' | wc -l)개"
+` }, { name: 'README.md', text: `# Spark로 ${group ? '회원마다 모으기' : '주문과 회원 잇기'}\n\n    sh run.sh 2026-12\n\n도는 동안 http://localhost:4040 을 열면 Spark 화면이 보입니다. Stages에서 “Max”가 “Median”보다 몇 배 크면 한 조각에 몰린 것입니다.\n\n같은 달을 다시 돌려도 그 달의 폴더만 바뀝니다. 겹쳐 쌓이지 않습니다.\n\n연습장의 시간은 주문 1억 줄에 코어 ${j.cores}개일 때의 어림입니다. 여기서는 200만 줄이라 훨씬 빨리 끝납니다. 줄 수는 make_data.py에 적습니다.\n${salted ? '\n소금은 이을 때 AQE가 못 쪼개는 경우에 씁니다. 회원 표가 그만큼 커지니, 먼저 AQE로 되는지 보세요.\n' : ''}` }];
 }
 
 /** 내 ERD의 표를 ClickHouse로 옮기기 */

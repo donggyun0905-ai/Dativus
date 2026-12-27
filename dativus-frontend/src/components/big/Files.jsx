@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getErd, listErds } from '../../api/erdDocs';
+import { ICEBERG } from '../../utils/lakeSim';
 import { clickOwn, clickTables, toClickFiles, toSparkFiles } from '../../utils/bigCode';
 import { cannot, forGym } from '../../utils/gymErd';
 import { zip } from '../../utils/zip';
@@ -26,8 +27,8 @@ export default function Files({ click, job }) {
   const [what, setWhat] = useState('click'), [name, setName] = useState(''), files = what === 'click' ? toClickFiles(click) : what === 'spark' ? toSparkFiles(job) : [], now = files.find(f => f.name === name) || files[0];
   return (
     <>
-      <div className="mart-picks" role="tablist">{[['click', 'ClickHouse 연습'], ['spark', 'Spark 일'], ['own', '내 ERD의 표 옮기기']].map(([k, t]) => <button key={k} role="tab" aria-selected={what === k} onClick={() => { setWhat(k); setName(''); }}>{t}</button>)}</div>
-      {what === 'own' ? <Own /> : <>
+      <div className="mart-picks" role="tablist">{[['click', 'ClickHouse 연습'], ['spark', 'Spark 일'], ['lake', 'Iceberg 표'], ['own', '내 ERD의 표 옮기기']].map(([k, t]) => <button key={k} role="tab" aria-selected={what === k} onClick={() => { setWhat(k); setName(''); }}>{t}</button>)}</div>
+      {what === 'own' ? <Own /> : what === 'lake' ? <><p>Spark 4에서 그대로 돌려 본 SQL이에요. 맨 위에 적힌 대로 시작하면 돼요.</p><Code>{ICEBERG}</Code></> : <>
         <div className="mart-ask"><label>파일 <select value={now.name} onChange={e => setName(e.target.value)}>{files.map(f => <option key={f.name}>{f.name}</option>)}</select></label><button className="ed-main" onClick={() => save(what === 'click' ? 'clickhouse_order' : 'spark_job', files)}>파일로 받기</button></div>
         <p>{what === 'click' ? '고른 순서 그대로 진짜 ClickHouse에 100만 줄을 넣고, 질문마다 몇 묶음을 읽는지 보여 줘요.' : '고른 방법 그대로 진짜 Spark에서 도는 일이에요. 지어낸 주문 200만 줄로 돌려요.'} Docker가 있는 컴퓨터에서 README대로 돌리세요.</p>
         <Code language={now.name.endsWith('.py') ? 'python' : now.name.endsWith('.sql') ? 'sql' : 'yaml'}>{now.text}</Code></>}

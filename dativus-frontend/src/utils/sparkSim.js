@@ -2,7 +2,7 @@
 // Spark의 규칙을 그대로 따른 것: 키 → 조각 계산(murmur3), 파일 묶어 읽기, 자동 조절(AQE)의 합치기와 쪼개기, 작은 표 퍼뜨리기(broadcast)의 기준.
 // 시간은 어림이다: 어느 조각이 오래 걸리는지 견주는 데 쓰고, 진짜 초로 읽지 않는다.
 export const MB = 1024 * 1024, ROWS = 100_000_000, ROW = 120, USERS = 200_000, DATES = 90;
-export const JOB = { files: 100, cores: 16, mem: 4, shuffle: 200, aqe: true, join: 'auto', small: 60, hot: 0, salt: 1, write: 'asis', days: 90 };
+export const JOB = { files: 100, cores: 16, mem: 4, shuffle: 200, aqe: true, join: 'auto', small: 60, hot: 0, salt: 1, write: 'asis', days: 90, what: 'join' };
 
 const rot = (x, r) => (x << r) | (x >>> (32 - r)), k1 = (k) => Math.imul(rot(Math.imul(k, 0xcc9e2d51), 15), 0x1b873593), h1 = (h, k) => (Math.imul(rot(h ^ k, 13), 5) + 0xe6546b64) | 0, fin = (h, n) => { let x = h ^ n; x ^= x >>> 16; x = Math.imul(x, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return x ^ (x >>> 16); };
 /** Spark의 hash(): BIGINT와 INT. seed로 앞 칸의 값을 넘겨 여러 칸을 잇는다 */
@@ -31,16 +31,32 @@ export function coalesce(sizes, cores, advisory = 64 * MB, least = MB) {
 }
 /** AQE의 쪼개기: 읽은 조각(maps)의 결과를 목표 크기까지 묶어 나눈다. 읽은 조각 하나보다 잘게는 못 나눈다 */
 export const cutInto = (size, maps, goal) => Math.ceil(maps / Math.max(1, Math.floor(goal / (size / maps))));
-const mid = (l) => { const s = [...l].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : Math.max((s[k - 1] + s[k]) / 2, 1); };
+const mid = (l) => { const s = [...l].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
 /** 여러 일을 코어에 차례로 맡긴다 → {end, lanes: [[{at, len, i}]]} */
 export function schedule(tasks, cores) {
   const free = new Float64Array(cores), lanes = Array.from({ length: cores }, () => []); tasks.forEach((len, i) => { let c = 0; for (let k = 1; k < cores; k++) if (free[k] < free[c]) c = k; lanes[c].push({ at: free[c], len, i }); free[c] += len; }); return { end: Math.max(0, ...free), lanes };
+}
+
+/** 읽는 조각마다 미리 더한 뒤 보내면, 회원 하나는 조각마다 많아야 한 줄이다. count줄이 tasks조각에 흩어졌을 때 한 줄이라도 있는 조각의 수 */
+export const partial = (count, tasks) => tasks * (1 - (1 - 1 / tasks) ** count);
+/** 회원마다 묶기. sum: 더하기나 세기 (미리 더해서 보낸다), list: 순서대로 늘어놓거나 가운데 값 찾기 (모두 모아야 한다). salt: 흩어서 한 번 줄인 뒤 다시 모은다 */
+function groupJob(j, read, each, stages) {
+  const counts = countsOf(j.hot), wide = j.what === 'list', two = j.salt > 1 && !wide, notes = [], sent = Float64Array.from(counts, c => (c ? (wide ? c : partial(c, read.tasks)) : 0)), room = j.mem * 1024 * 0.3, unit = wide ? ROW : 24;
+  const reduce = (id, name, rowsOf, bytes) => { let size = Array.from(rowsOf, r => (r * bytes) / MB); if (j.aqe) size = coalesce(size.map(s => s * MB), j.cores).map(g => g.reduce((a, i) => a + size[i], 0)); const spill = size.map(m => Math.max(0, m * 3 - room)); stages.push({ id, name, mb: size, spill, tasks: size.map((m, i) => 0.1 + (m * 1.1) / 40 + spill[i] / 60) }); };
+  stages[0].tasks = stages[0].tasks.map(t => t + (wide ? each / 100 : each / 150)); stages[0].name = wide ? '읽기' : '읽고 미리 더하기';
+  if (wide && j.salt > 1) notes.push('순서대로 늘어놓는 일은 흩어 놓으면 답이 달라져서, 소금을 쓰지 못해요.');
+  reduce('join', two ? '흩어서 더하기' : wide ? '모아서 늘어놓기' : '모아서 더하기', spread(sent, j.shuffle, two ? j.salt : 1), unit); if (two) reduce('last', '다시 모아 더하기', spread(Float64Array.from(sent, c => Math.min(c, j.salt)), j.shuffle), 24);
+  if (wide && j.aqe && j.hot) notes.push('자동 조절은 두 표를 이을 때만 큰 조각을 쪼개요. 묶을 때는 한 회원이 한 조각에 있어야 해서 쪼갤 수 없어요.');
+  for (const s of stages) Object.assign(s, schedule(s.tasks, j.cores), { most: Math.max(...s.tasks), mid: mid(s.tasks) });
+  const sum = (l) => l.reduce((a, b) => a + b, 0), time = sum(stages.map(s => s.end)), files = stages.at(-1).tasks.length, rows = sum(Array.from(sent));
+  return { job: j, kind: 'group', failed: '', notes, stages, time, files, size: (USERS * 24) / MB / files, spill: sum(stages.map(s => sum(s.spill || []))), read: read.tasks, shuffled: (rows * unit) / MB, sent: 0, moved: rows, idle: 1 - sum(stages.map(s => sum(s.tasks))) / (time * j.cores) };
 }
 
 export function runJob(input) {
   const j = { ...JOB, ...input }, total = ROWS * ROW, notes = [], read = packFiles(Array(j.files).fill(total / j.files), j.cores), each = total / read.tasks / MB;
   // 1. 읽기: 파일을 여는 데 드는 시간이 파일마다
   const stages = [{ id: 'read', name: '읽기', tasks: Array.from({ length: read.tasks }, () => 0.2 + each / 80 + (0.15 * j.files) / read.tasks), mb: Array(read.tasks).fill(each) }];
+  if (j.what !== 'join') return groupJob(j, read, each, stages);
   const kind = j.join === 'auto' ? (j.small <= 10 ? 'broadcast' : 'shuffle') : j.join, heap = j.mem * 1024;
   let failed = '', rows, mbs;
   if (kind === 'broadcast') {
@@ -49,7 +65,7 @@ export function runJob(input) {
   } else {
     const all = Array.from(spread(countsOf(j.hot), j.shuffle, j.salt)), size = all.map(r => (r * ROW) / MB); let groups = size.map((_, i) => ({ mb: size[i], rows: all[i], from: [i] }));
     if (j.aqe) {
-      const typical = mid(size), skew = size.map(s => s > 256 && s > typical * 5), ok = size.filter((_, i) => !skew[i]), goal = Math.max(64, ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : 64), out = []; let run = [];
+      const typical = Math.max(mid(size), 1 / MB), skew = size.map(s => s > 256 && s > typical * 5), ok = size.filter((_, i) => !skew[i]), goal = Math.max(64, ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : 64), out = []; let run = [];
       const flush = () => { if (run.length) for (const g of coalesce(run.map(i => size[i] * MB), j.cores)) { const from = g.map(k => run[k]); out.push({ mb: from.reduce((s, i) => s + size[i], 0), rows: from.reduce((s, i) => s + all[i], 0), from }); } run = []; };
       size.forEach((s, i) => { if (!skew[i]) { run.push(i); return; } flush(); const n = cutInto(s, read.tasks, goal); for (let k = 0; k < n; k++) out.push({ mb: s / n, rows: all[i] / n, from: [i], cut: n }); }); flush();
       if (skew.some(Boolean)) notes.push(`큰 조각 ${skew.filter(Boolean).length}개를 Spark가 알아서 쪼갰어요.`); groups = out;

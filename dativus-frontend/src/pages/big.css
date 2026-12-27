@@ -28,3 +28,15 @@
 .bd-key { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 2px; }
 .gym-out .bd-note { margin-top: 12px; }
 @media (max-width: 700px) { .bd-sizes > div { grid-template-columns: 110px minmax(0, 1fr) 58px; } .bd-asks header span { margin-left: 0; flex: 0 0 100%; } }
+.bd-acts { margin-bottom: 10px; }
+.bd-did { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 14px; padding: 0; list-style: none; counter-reset: did; }
+.bd-did li { padding: 2px 9px; border-radius: 9px; background: #eef2ff; color: #312e81; font-size: 12.5px; }
+.gym.bd .bd-gap { margin-top: 20px; }
+.bd-parts { display: flex; flex-wrap: wrap; gap: 10px; }
+.bd-parts section { border: 1px solid #c7d2fe; border-radius: 8px; overflow: hidden; }
+.bd-parts header { display: flex; gap: 8px; justify-content: space-between; padding: 5px 10px; background: #eef2ff; color: #312e81; font-size: 12.5px; }
+.bd-parts table { border-collapse: collapse; font-size: 12.5px; }
+.bd-parts td { padding: 3px 10px; }
+.bd-parts .num { text-align: right; }
+.bd-parts .cancel { color: #9a3412; }
+.bd-parts small { color: #55607a; }
