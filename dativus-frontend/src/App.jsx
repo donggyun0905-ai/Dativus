@@ -15,6 +15,7 @@ const PipeEditorPage = lazy(() => import('./pages/PipeEditorPage'));
 const PipeListPage = lazy(() => import('./pages/PipeListPage'));
 const SqlGymPage = lazy(() => import('./pages/SqlGymPage'));
 const MartQuizPage = lazy(() => import('./pages/MartQuizPage'));
+const CloudPage = lazy(() => import('./pages/CloudPage'));
 const BoardPage = lazy(() => import('./pages/BoardPage'));
 const BigPage = lazy(() => import('./pages/BigPage'));
 const StreamPage = lazy(() => import('./pages/StreamPage'));
@@ -54,6 +55,7 @@ function App() {
         <Route path="/pipes" element={<ProtectedRoute><Suspense fallback={null}><PipeListPage /></Suspense></ProtectedRoute>} />
         <Route path="/pipes/:id" element={<ProtectedRoute><Suspense fallback={null}><PipeEditorPage /></Suspense></ProtectedRoute>} />
         <Route path="/marts/quiz" element={<ProtectedRoute><Suspense fallback={null}><MartQuizPage /></Suspense></ProtectedRoute>} />
+        <Route path="/cloud" element={<ProtectedRoute><Suspense fallback={null}><CloudPage /></Suspense></ProtectedRoute>} />
         <Route path="/boards" element={<ProtectedRoute><Suspense fallback={null}><BoardPage /></Suspense></ProtectedRoute>} />
         <Route path="/big" element={<ProtectedRoute><Suspense fallback={null}><BigPage /></Suspense></ProtectedRoute>} />
         <Route path="/stream" element={<ProtectedRoute><Suspense fallback={null}><StreamPage /></Suspense></ProtectedRoute>} />
