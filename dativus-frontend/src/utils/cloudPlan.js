@@ -1,6 +1,7 @@
 // 배포 연습장: Terraform이 무엇을 고치고 무엇을 새로 만드나, 비용, 봐주기, 문제 (순수 함수)
 import { CLOUD } from './cloudCode.js';
 import { DEPLOY, runDeploy } from './deploySim.js';
+import { reviewRestore, runRestore } from './drills.js';
 
 /** 진짜 Terraform 1.14 + AWS 공급자 6으로 하나씩 바꿔 계획을 세운 결과. kind: update(그대로 두고 고침) | replace(지우고 새로 만듦) */
 export const CHANGES = [
@@ -67,7 +68,9 @@ export const MISSIONS = [
   { id: 'rename', kind: 'deploy', title: '되돌렸는데도 오류가 난다', ask: '칸 이름을 바꾼 판에 문제가 있어서 되돌렸더니 옛 판도 오류예요. 되돌린 뒤 오류가 없게 하고, 모두 200건 아래로 막아 주세요.', start: { how: 'canary', bad: 'bug', db: 'rename' }, lock: ['bad'], goal: r => r.failed < 200 && safe(r) && r.cfg.db !== 'none' && r.cfg.db !== 'add', hint: 'DB를 바꾸는 것과 코드를 바꾸는 것이 한 번에 일어나면 안 돼요. 그래도 이름은 바꿔야 해요.', why: '더하고 → 둘 다 쓰고 → 옮기고 → 옛것을 빼요. 어느 순간에 되돌려도 앞뒤의 판이 모두 돌아가요.' },
   { id: 'open', kind: 'cloud', title: '보안 점검에 걸렸다', ask: '점검표의 “위험”과 “주의”를 모두 없애 주세요. 한 달 비용은 $30을 넘으면 안 돼요.', start: { publicDb: true, publicLake: true, secrets: 'code', protect: false, state: 'local', backup: 0, versioning: false, encrypted: false }, lock: ['dbClass'], goal: r => !reviewCloud(r.cfg).some(x => x.level !== '제안') && r.total <= 30, hint: '오른쪽의 짚어 주는 말을 위에서부터 고치세요.', why: '대부분은 돈이 들지 않는 설정이에요. 처음에 켜 두는 것이 나중에 고치는 것보다 훨씬 쉬워요.' },
   { id: 'bill', kind: 'cloud', title: '아무도 안 쓰는데 한 달 $200', ask: '하루 20분 도는 작업 하나뿐인데 청구서가 $200이 넘어요. DB 크기를 쓸 만한 만큼 두고 $30 아래로 줄여 주세요. 위험한 설정은 만들지 마세요.', start: { dbClass: 'db.t4g.medium', multi: true, nat: true, dbGb: 50 }, lock: ['runs', 'minutes', 'cpu', 'mem'], goal: r => r.total <= 30 && !reviewCloud(r.cfg).some(x => x.level === '위험'), hint: '켜 두기만 해도 나가는 것부터 보세요. 디스크는 이미 늘린 것을 줄일 수 없지만, 여기서는 처음부터 정하는 것이에요.', why: '클라우드 비용의 대부분은 “쓴 만큼”이 아니라 “켜 둔 만큼”이에요. 켜 둔 채 잊은 것을 찾는 일이 첫 번째예요.' },
+  { id: 'oops', kind: 'restore', title: '오늘 주문을 다 잃을 뻔했다', ask: '낮에 주문 표를 비워 버렸어요. 잃는 것이 없게, 두 시간 안에 되돌릴 수 있는 준비를 해 두세요.', start: { event: 'delete', pitr: false, how: 'swap', replica: true }, lock: ['event', 'gb', 'noticed'], goal: r => r.lost === 0 && r.down <= 120, hint: '복사본은 도움이 안 돼요. 어느 시각으로 되살릴 수 있는지, 사고 뒤의 주문은 어떻게 되는지, 얼마나 헤매는지 세 가지를 보세요.', why: '새벽 백업 + 바뀐 기록으로 사고 바로 앞까지 되살리고, 지워진 줄만 옮겨요. 미리 해 봤다면 한 시간을 아껴요.' },
+  { id: 'thief', kind: 'restore', title: '백업까지 지워졌다', ask: '계정을 빼앗은 사람이 DB와 백업을 모두 지웠어요. 그래도 새벽의 모습으로는 되살릴 수 있게, 두 시간 안에 되도록 준비해 두세요.', start: { event: 'thief', replica: true }, lock: ['event', 'gb'], goal: r => !r.gone && r.down <= 120, hint: '같은 계정 안에 둔 것은 모두 지울 수 있어요.', why: '백업 하나는 다른 계정에, 정한 날까지 아무도 지울 수 없게 잠가 둬요. 돈을 요구하는 해커는 백업부터 지워요.' },
   ...[['plan1', '한 줄 고쳤을 뿐인데', 'db_name', ['db_gb', 'schedule', 'logs']], ['plan2', '암호화를 켜 달라는 요청', 'db_encrypt', ['db_class', 'versioning', 'schedule']], ['plan3', '이름을 새로 짓자', 'name', ['db_multi', 'db_gb', 'logs']]].map(([id, title, pick, rest]) => ({ id, kind: 'plan', title, ask: '네 가지를 바꾸자고 해요. 이 가운데 그대로 적용하면 데이터를 잃는 것은 무엇일까요?', pick, options: [pick, ...rest].sort((a, b) => a.charCodeAt(1) * 7 % 5 - b.charCodeAt(1) * 7 % 5 || a.localeCompare(b)), why: CHANGES.find(c => c.id === pick).why })),
 ];
 export const runCloud = (cfg, use) => ({ cfg: { ...CLOUD, ...cfg }, ...costOf(cfg, use) });
-export { runDeploy };
+export { reviewRestore, runDeploy, runRestore };

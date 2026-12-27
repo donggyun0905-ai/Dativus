@@ -38,7 +38,7 @@ variable "alert_email" {
 variable "image" {
   type        = string
   default     = "public.ecr.aws/docker/library/python:3.12-slim"
-  description = "날마다 돌릴 작업의 이미지. 배포할 때 태그가 아니라 다이제스트로 넘기는 편이 안전하다"
+  description = "날마다 돌릴 작업의 이미지. 처음에는 빈 이미지고, 배포할 때 GitHub Actions가 새로 만든 것의 다이제스트를 넘긴다"
 }
 ${c.secrets === 'code' ? `variable "db_password" {
   type    = string
@@ -234,9 +234,8 @@ resource "aws_ecs_task_definition" "daily" {
   execution_role_arn       = aws_iam_role.start.arn
   task_role_arn            = aws_iam_role.job.arn
   container_definitions = jsonencode([{
-    name    = "daily"
-    image   = var.image
-    command = ["python", "-c", "print('hello')"] # 내 작업으로 바꾸세요
+    name  = "daily"
+    image = var.image
     environment = [
       { name = "LAKE", value = aws_s3_bucket.lake.bucket },
       { name = "DB_HOST", value = aws_db_instance.main.address }${c.secrets === 'code' ? '' : ',\n      { name = "DB_SECRET", value = try(aws_db_instance.main.master_user_secret[0].secret_arn, "") }'}
@@ -289,6 +288,170 @@ resource "aws_scheduler_schedule" "daily" {
   }
 }
 `;
+const REGISTRY = `# 작업의 이미지를 두는 곳
+resource "aws_ecr_repository" "app" {
+  name                 = "\${var.name}-daily"
+  image_tag_mutability = "IMMUTABLE" # 같은 이름표에 다른 것을 덮어쓰지 못하게. 무엇이 돌고 있는지 늘 안다
+  image_scanning_configuration { scan_on_push = true }
+}
+resource "aws_ecr_lifecycle_policy" "app" {
+  repository = aws_ecr_repository.app.name
+  policy = jsonencode({ rules = [{
+    rulePriority = 1
+    description  = "최근 20개만 남긴다"
+    selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 20 }
+    action       = { type = "expire" }
+  }] })
+}
+`;
+const APP = { docker: `FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY daily.py .
+RUN useradd --no-create-home app
+USER app
+CMD ["python", "-u", "daily.py"]
+`, req: `boto3>=1.40,<2
+psycopg2-binary>=2.9.10,<3
+`, dev: `-r requirements.txt
+pytest>=8,<10
+`, main: `"""날마다 도는 작업: 어제의 원본(JSON 한 줄에 하나)을 S3에서 읽어 PostgreSQL에 넣는다. 같은 날을 다시 돌려도 겹치지 않는다."""
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+
+def clean(lines):
+    """읽을 수 있는 것과 없는 것을 나눈다. 버린 것이 몇 개인지 꼭 남긴다"""
+    good, bad = [], 0
+    for line in lines:
+        try:
+            row = json.loads(line)
+            good.append((int(row["id"]), int(row["amount"]), str(row["at"])))
+        except (ValueError, KeyError, TypeError):
+            bad += 1
+    return good, bad
+
+
+def save(db, day, rows):
+    with db, db.cursor() as cur:  # 지우고 넣기를 한 거래로
+        cur.execute("CREATE TABLE IF NOT EXISTS orders (id BIGINT PRIMARY KEY, amount BIGINT NOT NULL, at TIMESTAMPTZ NOT NULL, day DATE NOT NULL)")
+        cur.execute("DELETE FROM orders WHERE day = %s", (day,))
+        cur.executemany("INSERT INTO orders (id, amount, at, day) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, at = EXCLUDED.at, day = EXCLUDED.day", [(*r, day) for r in rows])
+
+
+def connect():
+    import psycopg2
+    if os.environ.get("DATABASE_URL"):
+        return psycopg2.connect(os.environ["DATABASE_URL"])
+    import boto3
+    secret = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["DB_SECRET"])["SecretString"])
+    return psycopg2.connect(host=os.environ["DB_HOST"], dbname="shop", user=secret["username"], password=secret["password"], sslmode="require", connect_timeout=15)
+
+
+def main():
+    import boto3
+    day = sys.argv[1] if sys.argv[1:] else (datetime.now(ZoneInfo("Asia/Seoul")) - timedelta(days=1)).strftime("%Y-%m-%d")
+    body = boto3.client("s3").get_object(Bucket=os.environ["LAKE"], Key=f"orders/{day}.jsonl")["Body"].read().decode()
+    rows, bad = clean(body.splitlines())
+    if not rows:
+        sys.exit(f"{day}: 넣을 것이 없어요. 원본이 왔는지 보세요")
+    save(connect(), day, rows)
+    print(f"{day}: {len(rows)}건 넣음, 못 읽은 것 {bad}건")
+    if bad > len(rows) * 0.01:
+        sys.exit("못 읽은 것이 1%를 넘어요")
+
+
+if __name__ == "__main__":
+    main()
+`, test: `import os
+
+import psycopg2
+
+import daily
+
+GOOD = ['{"id": 1, "amount": 1000, "at": "2026-12-25T10:00:00+09:00"}', '{"id": 2, "amount": 2000, "at": "2026-12-25T11:00:00+09:00"}']
+
+
+def test_읽을_수_없는_줄은_세어_둔다():
+    assert daily.clean([*GOOD, "아무 말", '{"id": 3}']) == ([(1, 1000, "2026-12-25T10:00:00+09:00"), (2, 2000, "2026-12-25T11:00:00+09:00")], 2)
+
+
+def test_두_번_돌려도_겹치지_않는다():
+    db = psycopg2.connect(os.environ["DATABASE_URL"])
+    rows, _ = daily.clean(GOOD)
+    daily.save(db, "2026-12-25", rows)
+    daily.save(db, "2026-12-25", rows)
+    with db, db.cursor() as cur:
+        cur.execute("SELECT COUNT(*), SUM(amount) FROM orders")
+        assert cur.fetchone() == (2, 3000)
+` };
+export const RESTORE_SH = `#!/bin/sh
+# 백업에서 되살리기 훈련. 이 컴퓨터의 Docker 안에서만 일어난다. 끝나면 모두 지운다
+set -e
+N=restore_drill
+clean() { docker rm -f \${N}_db \${N}_back >/dev/null 2>&1 || true; docker volume rm \${N}_data \${N}_wal \${N}_base \${N}_new >/dev/null 2>&1 || true; }
+clean; trap clean EXIT
+sql() { docker exec -i "$1" psql -U postgres -qtA -c "$2"; }
+ready() { until docker exec "$1" pg_isready -U postgres >/dev/null 2>&1 && docker exec "$1" psql -U postgres -c 'SELECT 1' >/dev/null 2>&1; do sleep 1; done; }
+
+echo "1. 서비스 DB를 켠다. 바뀐 기록(WAL)을 따로 모은다"
+docker run --rm -v \${N}_wal:/wal -v \${N}_base:/base postgres:17-alpine chown postgres /wal /base
+docker run -d --name \${N}_db -e POSTGRES_PASSWORD=drill -v \${N}_data:/var/lib/postgresql/data -v \${N}_wal:/wal -v \${N}_base:/base postgres:17-alpine \\
+  -c archive_mode=on -c archive_command='test ! -f /wal/%f && cp %p /wal/%f' -c archive_timeout=5 >/dev/null
+sleep 4; ready \${N}_db
+sql \${N}_db "CREATE TABLE orders (id SERIAL PRIMARY KEY, amount INT, at TIMESTAMPTZ DEFAULT now()); INSERT INTO orders (amount) SELECT 1000 FROM generate_series(1, 1000)"
+
+echo "2. 새벽 백업"
+docker exec -u postgres \${N}_db pg_basebackup -D /base/night -X none -c fast
+sql \${N}_db "INSERT INTO orders (amount) SELECT 2000 FROM generate_series(1, 500)"
+sleep 2; SAFE=$(sql \${N}_db "SELECT now()"); sleep 2
+echo "   백업 뒤 주문 500건이 더 들어옴 → 모두 $(sql \${N}_db 'SELECT COUNT(*) FROM orders')건"
+
+echo "3. 사고: 조건을 빠뜨린 DELETE"
+sql \${N}_db "DELETE FROM orders"
+sql \${N}_db "INSERT INTO orders (amount) SELECT 3000 FROM generate_series(1, 20)"
+echo "   아무도 모르는 사이 새 주문 20건 → 지금 $(sql \${N}_db 'SELECT COUNT(*) FROM orders')건"
+sql \${N}_db "SELECT pg_switch_wal()" >/dev/null; sleep 7
+
+echo "4. 새벽 백업 + 바뀐 기록으로, 사고 바로 앞($SAFE)까지 되살린 DB를 옆에 하나 더 켠다"
+START=$(date +%s)
+docker run --rm -v \${N}_base:/base -v \${N}_new:/new postgres:17-alpine sh -c "cp -a /base/night/. /new/ && touch /new/recovery.signal && chown -R postgres /new && chmod 700 /new"
+docker run -d --name \${N}_back -v \${N}_new:/var/lib/postgresql/data -v \${N}_wal:/wal:ro postgres:17-alpine \\
+  -c restore_command='cp /wal/%f %p' -c recovery_target_time="$SAFE" -c recovery_target_action=promote -c archive_mode=off >/dev/null
+ready \${N}_back; until [ "$(sql \${N}_back 'SELECT pg_is_in_recovery()')" = f ]; do sleep 1; done
+echo "   되살린 DB: $(sql \${N}_back 'SELECT COUNT(*) FROM orders')건 ($(( $(date +%s) - START ))초 걸림)"
+
+echo "5. 통째로 바꿔 끼우지 않고, 지워진 줄만 가져온다 (사고 뒤의 주문 20건을 지키려고)"
+docker exec \${N}_back psql -U postgres -qc "COPY orders TO STDOUT" | docker exec -i \${N}_db psql -U postgres -qc "CREATE TEMP TABLE came (LIKE orders); COPY came FROM STDIN; INSERT INTO orders SELECT * FROM came ON CONFLICT (id) DO NOTHING"
+LEFT=$(sql \${N}_db 'SELECT COUNT(*) FROM orders'); echo "   지금 \${LEFT}건, 매출 $(sql \${N}_db 'SELECT SUM(amount) FROM orders')"
+[ "$LEFT" = 1520 ] && echo "모두 되살렸어요: 1000 + 500 + 20 = 1520" || { echo "틀렸어요"; exit 1; }
+`;
+export const DRIFT = `name: drift
+on:
+  schedule: [{ cron: "17 23 * * *" }] # 날마다 아침 8시 17분 (한국)
+  workflow_dispatch:
+permissions: { contents: read, id-token: write }
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: infra } }
+    env: { TF_IN_AUTOMATION: "1", TF_VAR_bucket_suffix: "\${{ vars.BUCKET_SUFFIX }}", TF_VAR_alert_email: "\${{ vars.ALERT_EMAIL }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+      - uses: aws-actions/configure-aws-credentials@v5
+        with: { role-to-assume: "\${{ vars.PLAN_ROLE }}", aws-region: ap-northeast-2 }
+      - run: terraform init -input=false
+      - run: echo "TF_VAR_image=$(terraform output -raw image)" >> "$GITHUB_ENV"
+      - name: 누가 화면에서 손으로 바꾼 것이 있으면 빨갛게 (2 = 코드와 다름)
+        run: terraform plan -input=false -lock=false -detailed-exitcode
+`;
 const BUDGET = (c) => `# 한 달 비용이 넘을 것 같으면 메일로 알린다. 막아 주지는 않는다
 resource "aws_budgets_budget" "month" {
   name         = "\${var.name}-month"
@@ -307,6 +470,8 @@ resource "aws_budgets_budget" "month" {
 `;
 const OUT = `output "lake" { value = aws_s3_bucket.lake.bucket }
 output "db_host" { value = aws_db_instance.main.address }
+output "image" { value = var.image }
+output "registry" { value = aws_ecr_repository.app.repository_url }
 `;
 export const WORKFLOW = `name: deploy
 on:
@@ -333,9 +498,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
-        with: { python-version: "3.12", cache: pip }
-      - run: pip install -r requirements.txt
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "app/requirements*.txt" }
+      - run: pip install -r requirements-dev.txt
+        working-directory: app
       - run: python -m pytest -q
+        working-directory: app
         env: { DATABASE_URL: "postgresql://postgres:test@localhost/postgres" }
 
   plan:
@@ -352,14 +519,37 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v5
         with: { role-to-assume: "\${{ vars.PLAN_ROLE }}", aws-region: ap-northeast-2 } # 읽기만 하는 역할
       - run: terraform fmt -check && terraform init -input=false && terraform validate
+      - run: echo "TF_VAR_image=$(terraform output -raw image)" >> "$GITHUB_ENV" # 지금 돌고 있는 이미지로 견준다
       - run: terraform plan -input=false -lock=false -out=plan.bin
       - name: 지우거나 새로 만드는 것이 있으면 눈에 띄게
         run: |
           terraform show -json plan.bin | jq -r '.resource_changes[] | select(.change.actions | index("delete")) | "⚠️ " + .address + ": " + (.change.actions | join(" → "))' > gone.txt
           if [ -s gone.txt ]; then { echo "### 지워지는 것이 있어요"; cat gone.txt; } | tee -a "$GITHUB_STEP_SUMMARY"; else echo "지워지는 것 없음" >> "$GITHUB_STEP_SUMMARY"; fi
 
-  apply:
+  image:
     needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs: { digest: "\${{ steps.push.outputs.digest }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v5
+        with: { role-to-assume: "\${{ vars.PUSH_ROLE }}", aws-region: ap-northeast-2 } # 이미지만 올릴 수 있는 역할
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        id: push
+        with:
+          context: app
+          push: true
+          tags: "\${{ steps.ecr.outputs.registry }}/\${{ vars.IMAGE_REPO }}:\${{ github.sha }}" # 어느 커밋인지 이름표로 남긴다
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  apply:
+    needs: image
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -373,7 +563,9 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v5
         with: { role-to-assume: "\${{ vars.APPLY_ROLE }}", aws-region: ap-northeast-2 }
       - run: terraform init -input=false
-      - run: terraform apply -input=false -auto-approve
+      - name: 방금 만든 바로 그 이미지로 (이름표가 아니라 내용의 지문으로 가리킨다)
+        env: { DIGEST: "\${{ needs.image.outputs.digest }}" }
+        run: terraform apply -input=false -auto-approve -var "image=$(terraform output -raw registry)@$DIGEST"
 `;
 const README = (c) => `# 작은 데이터 플랫폼 (AWS 서울)
 
@@ -397,10 +589,16 @@ AWS를 흉내 내는 서버를 내 컴퓨터에 띄우고 거기에 적용합니
 
 지우기: ${c.protect ? '`deletion_protection`과 `prevent_destroy`를 먼저 false로 바꿔 적용한 뒤 ' : ''}\`terraform destroy\`
 
+## 되살리기 훈련
+
+    sh drill/restore.sh
+
+내 컴퓨터의 Docker 안에서 DB를 켜고, 일부러 지우고, 사고 바로 앞 시각으로 되살립니다. 1분이면 됩니다. 진짜 DB도 석 달에 한 번은 새 이름으로 되살려 보세요.
+
 ## GitHub에서 저절로 배포하기
 
 \`.github/workflows/deploy.yml\`은 시험이 통과해야 계획을 보여 주고, main에 합쳐지면 사람의 승인을 받은 뒤 적용합니다.
-AWS 열쇠를 저장소에 넣지 않습니다. IAM에 GitHub을 믿는 역할(OIDC)을 둘 만들고(읽기만, 적용), 그 주소를 저장소 변수 PLAN_ROLE과 APPLY_ROLE에 넣으세요. 역할은 이 저장소의 main 가지만 쓸 수 있게 좁히세요.
+AWS 열쇠를 저장소에 넣지 않습니다. IAM에 GitHub을 믿는 역할(OIDC)을 셋 만들고(읽기만, 이미지 올리기, 적용), 그 주소를 저장소 변수 PLAN_ROLE과 APPLY_ROLE에 넣으세요. 이미지를 올리는 역할은 PUSH_ROLE, 이미지 저장소 이름(\`${id(c.name)}-daily\`)은 IMAGE_REPO입니다. 첫 배포는 위의 5번까지 손으로 해 두어야 이미지를 올릴 곳이 있습니다. 역할은 이 저장소의 main 가지만 쓸 수 있게 좁히세요.
 `;
 const PRACTICE = { compose: `services:
   aws:
@@ -438,5 +636,5 @@ terraform plan -input=false -detailed-exitcode > again.txt && echo "바뀔 것 �
 ` };
 export function toCloudFiles(input) {
   const c = { ...CLOUD, ...input };
-  return [{ name: 'infra/versions.tf', text: VERSIONS(c) }, { name: 'infra/variables.tf', text: VARS(c) }, { name: 'infra/network.tf', text: NETWORK(c) }, { name: 'infra/lake.tf', text: LAKE(c) }, { name: 'infra/db.tf', text: DB(c) }, { name: 'infra/job.tf', text: JOB(c) }, { name: 'infra/budget.tf', text: BUDGET(c) }, { name: 'infra/outputs.tf', text: OUT }, { name: 'infra/practice/compose.yml', text: PRACTICE.compose }, { name: 'infra/practice/try.sh', text: PRACTICE.sh }, { name: '.github/workflows/deploy.yml', text: WORKFLOW }, { name: 'infra/README.md', text: README(c) }];
+  return [{ name: 'infra/versions.tf', text: VERSIONS(c) }, { name: 'infra/variables.tf', text: VARS(c) }, { name: 'infra/network.tf', text: NETWORK(c) }, { name: 'infra/lake.tf', text: LAKE(c) }, { name: 'infra/db.tf', text: DB(c) }, { name: 'infra/job.tf', text: JOB(c) }, { name: 'infra/registry.tf', text: REGISTRY }, { name: 'infra/budget.tf', text: BUDGET(c) }, { name: 'infra/outputs.tf', text: OUT }, { name: 'infra/practice/compose.yml', text: PRACTICE.compose }, { name: 'infra/practice/try.sh', text: PRACTICE.sh }, { name: 'app/daily.py', text: APP.main }, { name: 'app/test_daily.py', text: APP.test }, { name: 'app/requirements.txt', text: APP.req }, { name: 'app/requirements-dev.txt', text: APP.dev }, { name: 'app/Dockerfile', text: APP.docker }, { name: 'infra/drill/restore.sh', text: RESTORE_SH }, { name: '.github/workflows/deploy.yml', text: WORKFLOW }, { name: '.github/workflows/drift.yml', text: DRIFT }, { name: 'infra/README.md', text: README(c) }];
 }

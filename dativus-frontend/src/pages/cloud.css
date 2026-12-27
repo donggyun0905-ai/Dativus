@@ -12,3 +12,7 @@
 .gym-out .cl-plan { padding: 14px 16px; background: #0f172a; color: #e2e8f0; line-height: 1.7; }
 .gym-out .cl-plan.lost { box-shadow: inset 5px 0 0 #ea580c; }
 @media (max-width: 700px) { .cl-cost > div { grid-template-columns: 120px minmax(0, 1fr) 58px; } }
+.cl-done { margin: 0 0 14px; padding-left: 22px; }
+.cl-done li { margin-bottom: 8px; }
+.gym-out .cl-done p { margin: 2px 0 0; color: #475569; }
+.cl .quiz-options small { display: block; margin-top: 3px; font-size: 13px; }
