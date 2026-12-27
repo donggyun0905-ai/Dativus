@@ -184,6 +184,7 @@ export default function ErdEditorPage() {
         <button disabled={!!trial} onClick={() => { moveTo(Object.fromEntries(Object.entries(arrange(model, notes)).map(([n, p]) => [spotKey(n), p]))); setFitKey(k => k + 1); }}>자리 정리</button>
         <button onClick={() => setShowSql(v => !v)} aria-pressed={showSql}>SQL {showSql ? '숨기기' : '보기'}</button>
         <ExportMenu title={e.title} sql={sql} model={model} spots={e.spots} extra={extra} notes={notes} broken={e.errors.length > 0} disabled={!!trial} onCopy={copy} say={say} />
+        <button onClick={() => navigate(`/link?erd=${id}`)} disabled={!!trial || e.status !== 'saved'} title="이 ERD에서 나온 것들을 함께 보기">이어 보기</button>
         <FindBox model={model} extra={extra} disabled={!!trial} onGo={found} />
         <span className={`ed-status ${e.status}`} role="status">{SAVED[e.status]}{e.status === 'offline' && <button onClick={e.retry}>다시 저장</button>}</span>
       </header>

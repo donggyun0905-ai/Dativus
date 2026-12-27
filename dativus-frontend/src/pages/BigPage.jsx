@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { keepTry, listTries } from '../api/sqlGym';
 import { ClickSettings, ClickView } from '../components/big/Click';
 import Count from '../components/big/Count';
@@ -31,7 +31,7 @@ function Tips({ list, lock, onFix }) {
 }
 
 export default function BigPage() {
-  const navigate = useNavigate(), [tab, setTab] = useState(0), [mineOf, setMine] = useState(FIRST), [mission, setMission] = useState(MISSIONS[0].id), [work, setWork] = useState({}), [tries, setTries] = useState({}), [graded, setGraded] = useState(null), [hint, setHint] = useState(''), [said, setSaid] = useState('');
+  const navigate = useNavigate(), erd = useSearchParams()[0].get('erd') || '', [tab, setTab] = useState(erd ? 6 : 0), [mineOf, setMine] = useState(FIRST), [mission, setMission] = useState(MISSIONS[0].id), [work, setWork] = useState({}), [tries, setTries] = useState({}), [graded, setGraded] = useState(null), [hint, setHint] = useState(''), [said, setSaid] = useState('');
   useEffect(() => { listTries().then(l => setTries(Object.fromEntries(l.map(t => [t.id, t])))).catch(() => setSaid('푼 기록을 열지 못했어요. 문제는 풀 수 있어요.')); }, []);
   const m = MISSIONS.find(x => x.id === mission), at = tab === 4, kind = at ? m.kind : KINDS[tab] || '', mine = work[m.id] || BEGIN[m.id], cfg = at ? mine : mineOf[kind] || CLICK, lock = at ? m.lock : [];
   const far = kind === 'click' || kind === 'lake', seen = useClick(far ? cfg : CLICK, !far, kind === 'lake' ? 'lake' : 'click'), r = kind === 'spark' ? spark(cfg) : kind === 'merge' ? runMerge(cfg, m.acts || []) : seen.r, tips = kind ? REVIEW[kind](cfg) : [], Settings = SETTINGS[kind];
@@ -55,7 +55,7 @@ export default function BigPage() {
             {kind === 'merge' && <MergeView key={at ? m.id : 'own'} cfg={cfg} fixed={at ? m.acts : null} />}
             {kind === 'spark' && <SparkView r={r} />}
             {tab === 5 && <Count />}
-            {tab === 6 && <Files click={mineOf.click} job={mineOf.spark} />}
+            {tab === 6 && <Files click={mineOf.click} job={mineOf.spark} erd={erd} />}
           </div>
         </main>
         <aside className="gym-side mart-why">

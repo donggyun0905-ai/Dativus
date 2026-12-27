@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getErd, listErds } from '../api/erdDocs';
 import { keepTry, listTries } from '../api/sqlGym';
 import Code from '../components/quality/Code';
@@ -31,15 +31,15 @@ function Tips({ list, lock, onFix }) {
   return <ul className="st-tips">{list.map(t => <li key={t.what}><i>{t.level}</i><b>{t.what}</b><p>{t.why}</p>{t.fix && !Object.keys(t.fix).some(k => lock.includes(k)) && <button onClick={() => onFix(t.fix)}>{t.doing}</button>}</li>)}</ul>;
 }
 /** 내 ERD에서 나를 표를 고른다 → {erds, id, setId, ...} */
-function useOwn() {
-  const [erds, setErds] = useState([]), [id, setId] = useState(''), [got, setGot] = useState(null), [table, setTable] = useState(''), [key, setKey] = useState('');
+function useOwn(first) {
+  const [erds, setErds] = useState([]), [id, setId] = useState(first), [got, setGot] = useState(null), [table, setTable] = useState(''), [key, setKey] = useState('');
   useEffect(() => { listErds().then(setErds).catch(() => {}); }, []);
   useEffect(() => { if (!id) return undefined; let on = true; getErd(id).then(d => { if (!on) return; const stop = cannot(d.sql); const ddl = stop ? '' : forGym(d.sql).ddl; setGot({ id, stop, ddl, tables: stop ? [] : ownTables(ddl) }); }, e => on && setGot({ id, stop: e.message, tables: [] })); return () => { on = false; }; }, [id]);
   const now = id && got?.id === id ? got : null, name = now?.tables.find(t => t.table === table)?.table || now?.tables[0]?.table || '', ddl = now?.ddl || '', own = name ? ownOf(ddl, name, key) : null;
   return { erds, id, now, name, own, pickErd: (v) => { setId(v); setTable(''); setKey(''); }, pickTable: (v) => { setTable(v); setKey(''); }, setKey };
 }
-function Files({ cfg, onChange }) {
-  const o = useOwn(), files = toStreamFiles(cfg, o.own), [name, setName] = useState('consumer.py'), now = files.find(f => f.name === name) || files[0], waiting = o.id && !o.own;
+function Files({ cfg, onChange, erd }) {
+  const o = useOwn(erd), files = toStreamFiles(cfg, o.own), [name, setName] = useState('consumer.py'), now = files.find(f => f.name === name) || files[0], waiting = o.id && !o.own;
   return (
     <>
       <div className="mart-ask"><h2>지금 설정 그대로 도는 코드</h2>{!waiting && <button className="ed-main" onClick={() => save(files)}>파일로 받기</button>}</div>
@@ -55,7 +55,7 @@ function Files({ cfg, onChange }) {
 }
 
 export default function StreamPage() {
-  const navigate = useNavigate(), [own, setOwn] = useState(saved), [tab, setTab] = useState(0), [mission, setMission] = useState(MISSIONS[0].id), [work, setWork] = useState({}), [tries, setTries] = useState({}), [graded, setGraded] = useState(null), [said, setSaid] = useState(''), [hint, setHint] = useState('');
+  const navigate = useNavigate(), erd = useSearchParams()[0].get('erd') || '', [own, setOwn] = useState(saved), [tab, setTab] = useState(erd ? 4 : 0), [mission, setMission] = useState(MISSIONS[0].id), [work, setWork] = useState({}), [tries, setTries] = useState({}), [graded, setGraded] = useState(null), [said, setSaid] = useState(''), [hint, setHint] = useState('');
   useEffect(() => { listTries().then(l => setTries(Object.fromEntries(l.map(t => [t.id, t])))).catch(() => setSaid('푼 기록을 열지 못했어요. 문제는 풀 수 있어요.')); }, []);
   const m = MISSIONS.find(x => x.id === mission), at = tab === 1, cfg = at ? work[m.id] || BEGIN[m.id] : own, lock = at ? m.lock : [], { r, tips } = look(cfg);
   const change = (patch) => { const next = { ...cfg, ...patch }; if (at) { setWork({ ...work, [m.id]: next }); setGraded(null); return; } setOwn(next); try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* 저장 못 해도 쓸 수 있다 */ } };
@@ -78,7 +78,7 @@ export default function StreamPage() {
             {tab < 2 && <Flow key={at ? m.id : 'own'} r={r} />}
             {tab === 2 && <Size />}
             {tab === 3 && <Shape />}
-            {tab === 4 && <Files cfg={cfg} onChange={change} />}
+            {tab === 4 && <Files cfg={cfg} onChange={change} erd={erd} />}
           </div>
         </main>
         <aside className="gym-side mart-why">
