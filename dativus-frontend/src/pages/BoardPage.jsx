@@ -31,12 +31,14 @@ function useSource(id) {
   return id === 'shop' ? { id, title: '연습용 가게', ddl: DDL, stop: '' } : got?.id === id ? got : null;
 }
 
+/** SQL 글이 바뀔 때만 돌린다. text: SQL들의 JSON */
+function useTexts(text, ask, ready) { const steps = useMemo(() => { const l = JSON.parse(text); return l.length ? l.map(sql => ({ ask: sql, soft: true })) : null; }, [text]); return { steps, out: useRun(steps, ask, ready) }; }
 /** 카드들을 예시 데이터로 돌린다 → 카드 번호 → {rows, error, sql} */
 function useCards(ddl, cards, days, today, only, ask, ready) {
-  const facts = useMemo(() => (ddl ? [...new Set(cards.map(c => c.fact))].map(t => [t, factOf(ddl, t)]).filter(([, f]) => f) : []), [ddl, cards]);
-  const first = useMemo(() => (facts.length ? facts.map(([, f]) => ({ ask: lastSql(f), soft: true })) : null), [facts]), ends = useRun(first, ask, ready), last = ends?.results?.map(r => (r.cols[0] === 'last' ? r.rows[0]?.[0] : null)).filter(Boolean).sort().at(-1) || '';
+  const names = JSON.stringify([...new Set(cards.map(c => c.fact))].sort()), { facts, first } = useMemo(() => { const l = ddl ? JSON.parse(names).map(t => [t, factOf(ddl, t)]).filter(([, f]) => f) : []; return { facts: l, first: l.length ? l.map(([, f]) => ({ ask: lastSql(f), soft: true })) : null }; }, [ddl, names]);
+  const ends = useRun(first, ask, ready), last = ends?.results?.map(r => (r.cols[0] === 'last' ? r.rows[0]?.[0] : null)).filter(Boolean).sort().at(-1) || '';
   const range = last ? rangeOf({ days, today }, next(last)) : null, jobs = range ? cards.map(c => { const f = facts.find(([t]) => t === c.fact)?.[1], sql = f && cardSql(f, c, only, t => factOf(ddl, t)); return { id: c.id, sql: sql ? fill(sql, range) : '' }; }).filter(x => x.sql) : [];
-  const text = JSON.stringify(jobs.map(x => x.sql)), steps = useMemo(() => { const l = JSON.parse(text); return l.length ? l.map(ask => ({ ask, soft: true })) : null; }, [text]), out = useRun(steps, ask, ready);      // 제목이나 목표만 고칠 때는 다시 세지 않는다
+  const text = JSON.stringify(jobs.map(x => x.sql)), { steps, out } = useTexts(text, ask, ready);      // 제목이나 목표만 고칠 때는 다시 세지 않는다
   const got = {}; if (out?.results) jobs.forEach((j, i) => { const r = out.results[i]; got[j.id] = r.cols[1] === 'ok' ? { sql: j.sql, error: r.rows[0][2] } : { sql: j.sql, rows: r.rows, cols: r.cols }; });
   return { got, range, last, busy: !!steps && !out, failed: out?.error || ends?.error };
 }
